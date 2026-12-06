@@ -531,7 +531,41 @@ balanced 回到 **63.0%**，与 0.13.0 的 63.7 在噪声范围内 —— 提升
 
 ---
 
-## 9. 常见改动入口
+## 9. 发布 / 部署（2026-12-06）
+
+| 项 | 值 |
+|---|---|
+| 仓库 | <https://github.com/t2596/coop-roguelike-td>（**公开**，MIT） |
+| 在线试玩 | <https://t2596.github.io/coop-roguelike-td/>（GitHub Pages，`main` 分支根目录，静态托管） |
+| 默认分支 | `main`（首次提交 `a441ad3`） |
+
+**Pages 只能跑单机**：它只托管静态文件，没有 `/ws` 与 `/api/rooms`。
+联机必须有人起 `node server/server.mjs`（默认 5174），把地址发给队友。
+
+**仓库里有什么 / 没什么**：`src/ server/ tools/ index.html docs/ README.md LICENSE` 等都进仓库；
+`shots/`（16.7MB 截图）、`e2e-shots/`、`.workbuddy/`（工具状态）由 `.gitignore` 排除，
+README 用的 7 张图压到 JPEG 放在 `docs/images/`（共 0.87MB）。`.gitattributes` 统一 LF。
+
+**这台机器上的两个坑**（下次推代码直接看这里）：
+
+1. `~/.ssh/config` 的 ACL 不对（`ssh` 报 *Bad owner or permissions*），所以 SSH 走不通；
+   当前用的是 **gh CLI 的 HTTPS 凭据**（`gh auth login --web` 设备码，存在 keyring 里）。
+   `gh` 是 `winget install GitHub.cli --scope user` 装的，路径在
+   `%LOCALAPPDATA%\Microsoft\WinGet\Packages\GitHub.cli_*\bin\gh.exe`（新开的 shell 才在 PATH 里）。
+2. **`github.com` 偶尔连不上**（`curl https://github.com` 超时、`git push` 报
+   *Failed to connect to github.com port 443*），但 `api.github.com` 与 `*.github.io` 通常还通。
+   遇到就**直接重试一两次**——实测第二次就成功，不需要改任何配置。
+
+**改完代码怎么发**：
+
+```bash
+git add -A && git commit -m "..."
+git push origin main        # 失败就重试；Pages 会在 30–60 秒内自动重建
+```
+
+---
+
+## 10. 常见改动入口
 
 | 我想… | 去改 |
 |---|---|
