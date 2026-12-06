@@ -91,6 +91,8 @@ export class Hud {
     this.toastTimer = 0;
     /** 观战者：只读，所有操作按钮禁用 */
     this.spectator = false;
+    /** 联机会话（0.27.0）：终局浮层的按钮要按它切换（单机给「回主菜单」，联机给「离开房间」） */
+    this.online = false;
 
     this.el = {
       hud: $('hud'),
@@ -127,6 +129,9 @@ export class Hud {
       endSub: $('end-sub'),
       endStats: $('end-stats'),
       endContrib: $('end-contrib'),
+      endNote: $('end-note'),
+      btnToMenu: $('btn-to-menu'),
+      btnEndLeave: $('btn-end-leave'),
       btnSpeed: $('btn-speed'),
       btnPause: $('btn-pause'),
       btnRestart: $('btn-restart'),
@@ -150,6 +155,8 @@ export class Hud {
     this.open = { shop: false, owned: false };
     /** 技能坞里的节点缓存：冷却每帧都在变，只改文本与高度，不重建 DOM（重建会让点击丢失） */
     this.skillNodes = null;
+    /** 倒地时技能坞换成复活按钮，这里存它的倒计时节点（同样每帧只改文本） */
+    this.reviveNode = null;
     /** 锚点尺寸缓存：内容变了才重新量（每帧量会逼浏览器反复重排） */
     this.size = { hero: null, ctx: null };
     this.needMeasure = { hero: true, ctx: true };
@@ -164,6 +171,9 @@ export class Hud {
     $('btn-start').addEventListener('click', () => a.start());
     $('btn-restart').addEventListener('click', () => a.restart());
     $('btn-again').addEventListener('click', () => a.restart());
+    // 0.27.0：终局浮层多一条出路 —— 回主菜单才能换英雄 / 地图 / 模式
+    $('btn-to-menu').addEventListener('click', () => a.toMenu());
+    $('btn-end-leave').addEventListener('click', () => a.leaveRoom());
     $('btn-speed').addEventListener('click', () => a.toggleSpeed());
     $('btn-pause').addEventListener('click', () => a.togglePause());
     $('btn-leave').addEventListener('click', () => a.leaveRoom());
@@ -207,11 +217,29 @@ export class Hud {
       else if (act === 'drawer') this.toggleDrawer(arg);
       else if (act === 'ready') a.ready();
     });
+
+    // 窄屏的「⋯」系统菜单（0.27.0）：底部中间让给技能坞，系统按钮收成一枚。
+    // 点开之后点面板里的任何按钮都会收起（靠下面这个「点别处收起」的监听）。
+    const sys = $('sys');
+    const sysBtn = $('btn-sys');
+    const closeSys = () => {
+      sys.classList.remove('open');
+      sysBtn.setAttribute('aria-expanded', 'false');
+    };
+    sysBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const open = sys.classList.toggle('open');
+      sysBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+    $('app').addEventListener('click', (ev) => {
+      if (!ev.target.closest('#sys')) closeSys();
+    });
   }
 
   /** 联机 / 单机切换时调整顶部按钮与状态栏 */
   setOnline(isOnline, label = '', spectator = false) {
     this.spectator = spectator;
+    this.online = !!isOnline;
     this.el.btnSpeed.classList.toggle('hidden', isOnline);
     this.el.btnPause.classList.toggle('hidden', isOnline);
     this.el.btnRestart.classList.toggle('hidden', isOnline);
@@ -265,78 +293,49 @@ export class Hud {
   /**
    * 每帧由 main.js 调用：把锚点容器摆到地图上某个点的屏幕位置。
    *
-   * @param {{hero: {below:{x:number,y:number}, above:{x:number,y:number}}|null,
-   *          ctx: {x:number,y:number}|null,
-   *          slots: Array<{x:number,y:number}>}} a
-   *   屏幕（CSS 像素）坐标。`hero.below` 是英雄脚下血条再往下的那一点，
-   *   `hero.above` 是头顶再往上的那一点；`slots` 是全部塔位（用来避让）。
+   * @param {{hero: {below:{x:number,y:number}}|null,
+   *          ctx: {x:number,y:number}|null}} a
+   *   屏幕（CSS 像素）坐标。`hero.below` 是英雄脚下血条再往下的那一点。
    *
    * 弹窗的尺寸只在内容变化后量一次（`needMeasure`）：每帧读 offsetWidth 会逼浏览器
    * 在「写 transform」和「读布局」之间来回重排，是掉帧的常见来源。
+   *
+   * 0.27.0：技能坞挪到屏幕底部之后，这里只剩两件东西 —— 英雄名字芯片、塔位弹窗。
+   * 芯片没有按钮（复活按钮也进了技能坞），`pointer-events: none`，压住塔位也不影响点击，
+   * 所以以前那套「六个候选位置 + 塔位避让 + 迟滞」整套删掉了：它只为浮动按钮存在。
    */
   setAnchors(a) {
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const slots = a.slots || [];
 
-    // 英雄：整组（头像芯片 + 技能）围着英雄摆。**绝不能盖住塔位** ——
-    // 技能组是浮在地图上的，不能抢走「点塔位」这个最常用的操作。
-    // 所以按「脚下 → 头顶 → 右侧 → 左侧」依次试，选第一个不压塔位的；全都压就选压得最少的。
-    if (a.hero && !this.el.skillDock.classList.contains('hidden')) {
+    // 状态条会换行（窄屏、联机时多一行「联机」），高度不固定。
+    // 窄屏上的缩放指示要落在它下面，所以把高度写进 CSS 变量 --hud-h。
+    // 每 30 帧量一次：每帧读 offsetHeight 会逼浏览器重排（和 0.26.0 的尺寸缓存同一个理由）。
+    this.hudTick = (this.hudTick || 0) + 1;
+    if (this.hudTick % 30 === 1) {
+      const hh = this.el.hud.offsetHeight;
+      if (hh && this.hudH !== hh) {
+        this.hudH = hh;
+        document.documentElement.style.setProperty('--hud-h', `${hh}px`);
+      }
+    }
+
+    if (a.hero) {
       const box = this.el.heroAnchor;
-      if (this.needMeasure.hero) {
+      // 尺寸在「内容变了」或每 30 帧量一次：窄屏上芯片是 `display: none`（宽 0），
+      // 如果只在内容变化时量，就会每帧都量到一个 0（每帧强制布局）。
+      this.heroTick = (this.heroTick || 0) + 1;
+      if (this.needMeasure.hero || this.heroTick % 30 === 1) {
         const w = box.offsetWidth;
-        if (w > 0) {
-          this.size.hero = { w, h: box.offsetHeight };
-          this.needMeasure.hero = false;
-        }
+        this.size.hero = w > 0 ? { w, h: box.offsetHeight } : null;
+        this.needMeasure.hero = false;
       }
       const sz = this.size.hero;
       if (sz) {
-        const c = a.hero.center;
-        const cands = [
-          { x: c.x - sz.w / 2, y: a.hero.below.y },
-          { x: c.x - sz.w / 2, y: a.hero.above.y - sz.h },
-          { x: c.x + 40, y: c.y - sz.h / 2 },
-          { x: c.x - 40 - sz.w, y: c.y - sz.h / 2 },
-          { x: c.x + 40, y: a.hero.below.y },
-          { x: c.x - 40 - sz.w, y: a.hero.below.y },
-        ];
-        // 塔位在屏幕上的判定半径约等于它的视觉半径，留一点余量
-        const r = 26;
-        // 界面自己的固定件（状态条 / 波次预告 / 队友面板）也算「不能压」的东西：
-        // 技能组盖住金币数就本末倒置了。每 20 帧量一次，量太勤会逼浏览器重排。
-        this.zoneTick = (this.zoneTick || 0) + 1;
-        if (this.zoneTick % 20 === 1 || !this.zones) {
-          const box = (el) => {
-            if (!el || el.classList.contains('hidden')) return null;
-            const b = el.getBoundingClientRect();
-            return b.width > 0 ? { l: b.left, t: b.top, r: b.right, b: b.bottom } : null;
-          };
-          this.zones = [box(this.el.hud), box(this.el.waveInfo), box(this.el.team)].filter(Boolean);
-        }
-        const scored = cands.map((cand) => {
-          const x = Math.max(6, Math.min(vw - sz.w - 6, cand.x));
-          const y = Math.max(6, Math.min(vh - sz.h - 6, cand.y));
-          let hits = 0;
-          for (const s of slots) {
-            if (s.x > x - r && s.x < x + sz.w + r && s.y > y - r && s.y < y + sz.h + r) hits += 1;
-          }
-          for (const z of this.zones) {
-            if (x < z.r && x + sz.w > z.l && y < z.b && y + sz.h > z.t) hits += 1;
-          }
-          return { x, y, hits };
-        });
-        let idx = 0;
-        for (let i = 1; i < scored.length; i++) if (scored[i].hits < scored[idx].hits) idx = i;
-        // 迟滞：上一次选的位置只要没有**变得更差**就原地不动 ——
-        // 否则英雄在塔位之间走动时，这组按钮会在四个位置之间来回跳。
-        if (this.heroCand != null && this.heroCand !== idx && scored[this.heroCand].hits <= scored[idx].hits) {
-          idx = this.heroCand;
-        }
-        this.heroCand = idx;
-        const best = scored[idx];
-        this.place('hero', box, best.x, best.y);
+        // 脚下居中，夹在视口里（英雄走到屏幕边缘时芯片也不会被切掉）
+        const x = Math.max(6, Math.min(vw - sz.w - 6, a.hero.below.x - sz.w / 2));
+        const y = Math.max(6, Math.min(vh - sz.h - 6, a.hero.below.y));
+        this.place('hero', box, x, y);
       }
     }
 
@@ -458,25 +457,25 @@ export class Hud {
   // ───────────────────────── 英雄（跟着英雄走的芯片） ─────────────────────────
 
   /**
-   * 英雄信息压成一枚小芯片，贴在英雄脚下（和技能同一组锚点里）。
+   * 英雄信息压成一枚小芯片，贴在英雄脚下（**跟着英雄走的只剩它**）。
    * 血条由渲染层直接画在英雄脚下，所以这里不再重复血量；
    * 攻击 / 击杀按用户要求不显示 —— 它们不影响当下的操作决策。
+   *
+   * 0.27.0：复活按钮搬进底部技能坞（那里位置固定、拇指够得到），芯片回到纯展示，
+   * 于是它不再有任何可点元素，`pointer-events: none` 也就不会抢走「点塔位」。
    */
   renderHero(g) {
     const h = g.hero;
     const def = g.heroDef(g.viewPid);
-    const sig = [h.level, h.dead, Math.ceil(h.reviveTimer), g.gold, h.heroId].join('|');
+    const sig = [h.level, h.dead, Math.ceil(h.reviveTimer), h.heroId].join('|');
     this.put('hero', sig, () => {
       const sprite = SPRITES[def.id === 'pyro' ? 'hero' : `hero_${def.id}`] || SPRITES.hero;
       const icon = svgMarkup(sprite, { size: 26, palette: { main: PLAYER_COLORS[g.viewPid % PLAYER_COLORS.length] } });
-      // 窄屏上芯片只留倒地时的复活按钮（平时名字和等级画布上都有）
       this.el.hero.classList.toggle('dead', h.dead);
       if (h.dead) {
-        const cost = g.reviveCost();
         this.el.hero.innerHTML = `
           <span class="ico">${icon}</span>
-          <b>倒地</b><em>${Math.ceil(h.reviveTimer)}s</em>
-          <button class="btn primary" data-act="revive" ${g.gold < cost ? 'disabled' : ''}>复活 ${cost}</button>`;
+          <b>倒地</b><em>${Math.ceil(h.reviveTimer)}s</em>`;
       } else {
         this.el.hero.innerHTML = `
           <span class="ico">${icon}</span>
@@ -486,24 +485,38 @@ export class Hud {
     });
   }
 
-  // ───────────────────────── 技能坞（0.14.0） ─────────────────────────
+  // ───────────────────────── 技能坞（0.14.0 / 0.27.0 固定到底部） ─────────────────────────
 
   /**
-   * 英雄脚下的技能组：Q / W / R + 自动开关。
+   * 屏幕底部的技能坞：Q / W / R + 自动开关；倒地时整块换成「复活」。
    *
-   * 0.26.0：它跟着英雄走，而不是固定在画布底部 —— 技能是英雄的，英雄在哪它就该在哪。
-   * 之前放在画布底部是给拇指找落点，但那样它和英雄、和战场是割开的两件事。
+   * 0.27.0 用户实机反馈：0.26.0 让它跟着英雄走是错的 —— 它压在战场正中间、
+   * 跟着英雄移动，想按 R 的时候手指还得先找按钮。**操作按钮的位置必须可预期**，
+   * 所以固定回底部居中，和拇指的落点一致；跟着英雄走的只留一个小名字芯片。
    *
-   * 结构只在「英雄 / 阶段 / 倒地 / 自动开关」变化时重建；冷却每帧只改文本与条高 ——
-   * 每帧重建 innerHTML 会让正在按下的那一指丢点击（本项目已经踩过一次）。
+   * 结构只在「英雄 / 阶段 / 倒地 / 自动开关 / 金币（倒地时）」变化时重建；
+   * 冷却与复活倒计时每帧只改文本与条高 —— 每帧重建 innerHTML 会让正在按下的那一指丢点击
+   * （本项目已经踩过一次）。
    */
   renderSkills(g) {
     const def = g.heroDef(g.viewPid);
     const h = g.hero;
     const p = g.players[g.viewPid];
     const canCast = (g.phase === 'combat' || g.phase === 'prep') && !h.dead && !this.spectator;
-    const sig = [h.heroId, h.dead, g.phase, p.autoCast, canCast].join('|');
+    // 倒地时金币会变（买不买得起复活），所以要进签名
+    const sig = [h.heroId, h.dead, g.phase, p.autoCast, canCast, h.dead ? g.gold : 0].join('|');
     this.put('skills', sig, () => {
+      if (h.dead) {
+        const cost = g.reviveCost();
+        this.skillNodes = [];
+        this.el.skillDock.innerHTML = `
+          <button class="btn primary big revive-btn" data-act="revive"
+                  ${g.gold < cost || this.spectator ? 'disabled' : ''}>复活 · ${cost} 金币</button>
+          <span class="revive-wait"></span>`;
+        this.reviveNode = this.el.skillDock.querySelector('.revive-wait');
+        return;
+      }
+      this.reviveNode = null;
       const btn = (id) => {
         const ab = def.abilities[id];
         if (!ab) return '';
@@ -529,8 +542,18 @@ export class Hud {
         bar: el.querySelector('.cdbar'),
         left: el.querySelector('.left'),
       }));
-      this.needMeasure.hero = true;
     });
+
+    // 倒地：只刷倒计时（每帧进 put 的签名会重建 DOM，正在按的手指会丢点击）
+    if (h.dead) {
+      if (this.reviveNode) {
+        const left = Math.max(0, Math.ceil(h.reviveTimer));
+        const text = `${left}s 后自动复活`;
+        if (this.reviveNode.textContent !== text) this.reviveNode.textContent = text;
+      }
+      return;
+    }
+
     // 冷却每帧刷新（不进 put 的签名，避免 10 次/秒重建 DOM）
     for (const n of this.skillNodes || []) {
       const ab = def.abilities[n.id];
@@ -981,12 +1004,21 @@ export class Hud {
     const dust = this.runDust;
     this.put(
       'end',
-      ended ? `E|${g.phase}|${g.wave}|${g.stats.kills}|${g.playerCount}|${dust ? dust.gain : ''}` : 'E|',
+      ended
+        ? `E|${g.phase}|${g.wave}|${g.stats.kills}|${g.playerCount}|${dust ? dust.gain : ''}|${this.online ? 1 : 0}`
+        : 'E|',
       () => {
         this.el.ovEnd.classList.toggle('hidden', !ended);
         if (!ended) return;
         const win = g.phase === 'victory';
         const endless = !(g.waveMax > 0);
+        // 出路必须两条（0.27.0）：再来一局（同配置换种子）/ 回主菜单（换英雄、地图、模式）。
+        // 联机没有「主菜单」这一层 —— 离开房间就是回大厅。
+        this.el.btnToMenu.classList.toggle('hidden', this.online);
+        this.el.btnEndLeave.classList.toggle('hidden', !this.online);
+        this.el.endNote.textContent = this.online
+          ? '「再来一局」沿用这套英雄 / 地图，由房主发起；想换阵容就离开房间。'
+          : '「再来一局」沿用这套英雄 / 地图 / 模式，只换随机种子。';
         this.el.endTitle.textContent = win ? '守住了' : '基地失守';
         // 无尽模式没有「通关」，只有「撑到第几波」（0.16.0）
         this.el.endSub.textContent = win
@@ -1045,6 +1077,21 @@ export class Hud {
 
   hideStart() {
     this.el.ovStart.classList.add('hidden');
+  }
+
+  /**
+   * 回到主菜单（0.27.0）：关掉所有浮层、把地图换成当前所选模式的菜单背景。
+   *
+   * 终局浮层不能只给「再来一局」—— 想换英雄 / 地图 / 模式时，唯一的出路不该是刷新页面。
+   */
+  showStart() {
+    this.el.ovEnd.classList.add('hidden');
+    this.el.ovDraft.classList.add('hidden');
+    this.el.ovLobby.classList.add('hidden');
+    this.el.ovMeta.classList.add('hidden');
+    this.el.ovStart.classList.remove('hidden');
+    this.runDust = null;
+    this.sig = {};
   }
 
   // ───────────────────────── 局外成长（星尘 / 永久解锁） ─────────────────────────

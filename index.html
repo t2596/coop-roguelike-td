@@ -14,9 +14,10 @@
          右上  波次预告 + 开战按钮
          右缘  商店抽屉（点开 / 收起）
          左缘  强化抽屉（点开 / 收起）
-         英雄  头像 + 技能（跟着英雄走）
+         英雄  头像芯片（跟着英雄走）
+         底部  技能坞 Q / W / R + 自动（固定居中）
          塔位  建塔 / 升级 / 出售弹窗（跟着那个塔位走）
-         右下  系统按钮（倍速 / 暂停 / 重开 / 音效 / 音乐） -->
+         右下  系统按钮（倍速 / 暂停 / 重开 / 音效 / 音乐；窄屏收成「⋯」） -->
   <canvas id="cv"></canvas>
 
   <!-- 左上：状态条 -->
@@ -51,25 +52,32 @@
     <section id="sec-owned" class="drawer-body"></section>
   </div>
 
-  <!-- 英雄锚点：头像芯片 + 技能。位置每帧由 main.js 跟着英雄走 -->
+  <!-- 英雄锚点：只有头像芯片，位置每帧由 main.js 跟着英雄走 -->
   <div id="hero-anchor" class="anchor">
     <section id="sec-hero" class="hero-chip"></section>
-    <div id="skill-dock" class="skill-dock hidden"></div>
   </div>
+
+  <!-- 底部技能坞（0.27.0）：固定在屏幕底部居中，不跟着英雄跑。
+       技能是「随时要按」的操作，位置必须可预期 —— 拇指记住一次就够了。 -->
+  <div id="skill-dock" class="skill-dock hidden"></div>
 
   <!-- 塔位 / 塔 锚点：建塔菜单、塔信息。位置每帧跟着选中的那个点走 -->
   <div id="ctx-anchor" class="anchor">
     <section id="sec-context" class="ctx-pop hidden"></section>
   </div>
 
-  <!-- 右下：系统按钮 -->
-  <div class="hud-right">
-    <button id="btn-speed" class="btn">1×</button>
-    <button id="btn-pause" class="btn">暂停</button>
-    <button id="btn-restart" class="btn">重开</button>
-    <button id="btn-leave" class="btn hidden">离开房间</button>
-    <button id="btn-sfx" class="btn">音效 开</button>
-    <button id="btn-music" class="btn">音乐 关</button>
+  <!-- 右下：系统按钮。窄屏 / 矮屏上收成一枚「⋯」，点开才是这一排
+       （底部中间要留给技能坞，两排按钮并排会互相压住） -->
+  <div id="sys" class="hud-right">
+    <button id="btn-sys" class="btn sys-toggle" aria-label="更多操作" aria-expanded="false">⋯</button>
+    <div id="sys-panel" class="sys-panel">
+      <button id="btn-speed" class="btn">1×</button>
+      <button id="btn-pause" class="btn">暂停</button>
+      <button id="btn-restart" class="btn">重开</button>
+      <button id="btn-leave" class="btn hidden">离开房间</button>
+      <button id="btn-sfx" class="btn">音效 开</button>
+      <button id="btn-music" class="btn">音乐 关</button>
+    </div>
   </div>
 
   <!-- 缩放指示 + 复位（0.15.0）。1× 时隐藏，放大后才出现。 -->
@@ -93,7 +101,7 @@
       <ul class="rules">
         <li>点击空塔位，<b>旁边会弹出建塔菜单</b>；点击已建的塔，旁边弹出升级 / 出售</li>
         <li>点击地面让英雄移动过去，英雄会自动攻击</li>
-        <li><b>技能在英雄脚下</b>：Q / W 默认自动施放（可关），R 大招只能手动点</li>
+        <li><b>技能固定在屏幕底部</b>：Q / W 默认自动施放（可关），R 大招只能手动点</li>
         <li><b>空格</b> 提前开战　<b>滚轮 / 双指</b> 缩放地图</li>
         <li>选好<b>英雄</b>、<b>模式</b>和<b>地图</b>再开始：标准局 10 波，无尽一直打到崩</li>
         <li>每波结束后三选一抽卡，卡牌带<b>标签</b>凑羁绊</li>
@@ -109,7 +117,7 @@
         <button id="btn-meta" class="btn big">成长</button>
       </div>
       <p class="dust" id="start-dust">星尘 0</p>
-      <p class="hint" style="margin-top:10px">联机固定用标准单路地图（人数 = 路数）；多地图只影响单机。<code>node server/server.mjs</code></p>
+      <p class="hint" style="margin-top:10px">联机地图按人数生成（2–4 人是多门合流图，终点同一座城）；多地图只影响单机。<code>node server/server.mjs</code></p>
     </div>
   </div>
 
@@ -176,7 +184,13 @@
       <p class="sub" id="end-sub"></p>
       <div id="end-stats" class="end-stats"></div>
       <div id="end-contrib" class="contrib"></div>
-      <button id="btn-again" class="btn primary big">再来一局</button>
+      <!-- 0.27.0：终局不能只给「再来一局」—— 那样想换英雄 / 地图就只能刷新页面 -->
+      <div class="start-actions end-actions">
+        <button id="btn-again" class="btn primary big">再来一局</button>
+        <button id="btn-to-menu" class="btn big">回主菜单 · 换英雄 / 地图</button>
+        <button id="btn-end-leave" class="btn big hidden">离开房间</button>
+      </div>
+      <p class="hint end-note" id="end-note">「再来一局」沿用这套英雄 / 地图 / 模式，只换随机种子。</p>
     </div>
   </div>
 </div>

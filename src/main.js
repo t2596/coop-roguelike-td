@@ -205,6 +205,7 @@ const actions = {
     hud.hideMeta();
     hud.setOnline(false);
     hud.setPauseLabel(false);
+    hud.setSpeedLabel(state.speed);
     hud.sig = {};
     sfx.play('click');
   },
@@ -302,6 +303,41 @@ const actions = {
     state.paused = false;
     hud.setPauseLabel(false);
     hud.sig = {};
+    sfx.play('click');
+  },
+
+  /**
+   * 回主菜单（0.27.0）：结束当前会话，回到能选英雄 / 地图 / 模式的那一屏。
+   *
+   * 之前终局浮层只有「再来一局」，想换英雄或地图只能刷新页面 —— 这是个死胡同。
+   * 联机没有「主菜单」这一层（地图和英雄由房间决定），所以联机走 `leaveRoom()` 回大厅。
+   */
+  toMenu() {
+    if (!session) return;
+    if (session.kind === 'remote') {
+      actions.leaveRoom();
+      return;
+    }
+    session = null;
+    state.started = false;
+    state.paused = false;
+    state.speed = 1;
+    state.acc = 0;
+    clearSel();
+    pendingSelectSlot = -1;
+    hud.game = menuGame;
+    hud.setDock(false);
+    hud.setOnline(false);
+    hud.setSpeedLabel(1);
+    hud.setPauseLabel(false);
+    // 菜单背景跟着当前选的模式走（Plus 是双路图，一眼就能看出模式换了）
+    renderer.setMap(new Game({ seed: menuSeed, mode: modePick }).map);
+    renderer.resetView();
+    syncZoomBadge();
+    hud.showStart();
+    hud.renderHeroPick(heroPick);
+    hud.renderModePick(modePick);
+    hud.renderMapPick(mapPick, modePick);
     sfx.play('click');
   },
 
@@ -829,10 +865,13 @@ window.addEventListener('resize', () => renderer.resize());
 // ───────────────────────── 界面锚点（0.26.0） ─────────────────────────
 
 /**
- * 每帧把「跟着地图走的界面件」摆到位：英雄脚下的头像 + 技能、选中塔位 / 塔旁边的弹窗。
+ * 每帧把「跟着地图走的界面件」摆到位：英雄名字芯片、选中塔位 / 塔旁边的弹窗。
  *
  * 偏移先在**逻辑坐标**里算，再用渲染层的 `toClient` 换算 —— 这样缩放 / 平移之后
  * 依然贴得准；自己拿 `rect.width / 960` 去算会在有留边或放大时点歪（架构铁律第 4 条）。
+ *
+ * 0.27.0：技能坞固定到屏幕底部后不再参与锚点计算（它不需要每帧换算，
+ * 也就不用把全部塔位的屏幕坐标每帧传一遍界面层）。
  */
 function syncAnchors(g, drawDt) {
   if (!session || !state.started) return;
@@ -840,13 +879,8 @@ function syncAnchors(g, drawDt) {
   let hero = null;
   if (p) {
     const pos = renderer.heroPos(g, p, drawDt);
-    // 脚下 +30 逻辑像素（血条画在 19–25，再往下留空隙）；头顶 -46（精灵高约 40）；中心给左右两侧用
-    const [below, above, center] = renderer.toClientMany([
-      { x: pos.x, y: pos.y + 30 },
-      { x: pos.x, y: pos.y - 46 },
-      { x: pos.x, y: pos.y },
-    ]);
-    hero = { below, above, center };
+    // 脚下 +30 逻辑像素（血条画在 19–25，再往下留空隙）
+    hero = { below: renderer.toClient(pos.x, pos.y + 30) };
   }
   let ctx = null;
   if (sel.towerId) {
@@ -856,9 +890,7 @@ function syncAnchors(g, drawDt) {
     const s = g.map.slotById(sel.slot);
     if (s) ctx = renderer.toClient(s.x, s.y);
   }
-  // 全部塔位的屏幕坐标：英雄脚下的技能组要避开它们（不能抢走「点塔位」这个操作）
-  const slots = renderer.toClientMany(g.map.slots);
-  hud.setAnchors({ hero, ctx, slots });
+  hud.setAnchors({ hero, ctx });
 }
 
 // ───────────────────────── 主循环 ─────────────────────────

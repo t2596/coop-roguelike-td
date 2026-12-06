@@ -196,19 +196,6 @@ export class Renderer {
     };
   }
 
-  /**
-   * 一次换算一批点（0.26.0）。界面每帧要把全部塔位换算成屏幕坐标，
-   * 逐个调 `toClient` 会每帧读几十次 `getBoundingClientRect`。
-   * @param {Array<{x:number,y:number}>} pts
-   */
-  toClientMany(pts) {
-    const { s, ox, oy } = this.xf || this.computeXf();
-    const rect = this.rect || this.canvas.getBoundingClientRect();
-    const kx = rect.width / this.canvas.width;
-    const ky = rect.height / this.canvas.height;
-    return pts.map((p) => ({ x: rect.left + (ox + p.x * s) * kx, y: rect.top + (oy + p.y * s) * ky }));
-  }
-
   // ───────────────────────── 粒子 ─────────────────────────
 
   add(f) {

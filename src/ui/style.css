@@ -249,23 +249,40 @@ html, body {
 }
 .hero-chip b { font-weight: 500; }
 .hero-chip em { font-style: normal; color: var(--text-hint); font-size: 11px; }
-.hero-chip .btn { padding: 3px 10px; }
 
 /* 英雄这组东西浮在地图上，所以只有**按钮本身**拦点击：
-   芯片的文字、技能之间的缝都让给地图（点地面移动英雄、点塔位建塔都还能点）。 */
-.hero-chip,
-.skill-dock { pointer-events: none; }
-.hero-chip .btn,
-.skill-dock .skill-btn,
-.skill-dock .auto-toggle { pointer-events: auto; }
+   芯片的文字让给地图（点地面移动英雄、点塔位建塔都还能点）。 */
+.hero-chip { pointer-events: none; }
+
+/* ───────── 底部技能坞（0.27.0：固定居中，不跟英雄跑） ─────────
+   0.26.0 让它跟着英雄走，实机试下来是错的：它压在战场正中间、跟着英雄移动，
+   想按 R 时手指还得先找按钮。操作按钮的位置必须可预期，所以钉在底部中间。
+   坞本身不拦点击（按钮之间的缝让给地图），只有按钮拦。 */
 .skill-dock {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  z-index: 8;
+  transform: translateX(-50%);
   display: flex;
   align-items: flex-end;
   gap: 6px;
-  padding: 5px 7px;
-  border-radius: 16px;
+  padding: 6px 8px;
+  border-radius: 18px;
+  pointer-events: none;
 }
-/* 有任何浮层打开时把英雄脚下这组东西藏掉（浮层是关键决策，别让按钮抢注意力） */
+.skill-dock .skill-btn,
+.skill-dock .auto-toggle,
+.skill-dock .revive-btn { pointer-events: auto; }
+/* 倒地时坞里只有一个「复活」按钮 + 倒计时（按钮尺寸走 .btn.big） */
+.skill-dock .revive-wait {
+  align-self: center;
+  padding-right: 6px;
+  color: var(--text-hint);
+  font-size: 11px;
+  white-space: nowrap;
+}
+/* 有任何浮层打开时把底部这组东西藏掉（浮层是关键决策，别让按钮抢注意力） */
 #app:has(.overlay:not(.hidden)) .skill-dock,
 #app:has(.overlay:not(.hidden)) .hero-chip,
 #app:has(.overlay:not(.hidden)) .ctx-pop { display: none; }
@@ -274,6 +291,9 @@ html, body {
   position: relative;
   width: 48px;
   height: 48px;
+  /* 浏览器给 <button> 的默认内边距是 1px 6px：不清掉的话「烈焰风暴」在 48px 的圆里
+     放不下一行（内容区只剩 34px），会折成「烈焰风 / 暴」 */
+  padding: 0;
   border-radius: 50%;
   border: 1px solid var(--border);
   background: var(--surface);
@@ -382,17 +402,26 @@ html, body {
 
 /* ───────── 右下：系统按钮 ───────── */
 
+/* 宽屏：一排按钮摆在右下角。窄屏 / 矮屏上收成一枚「⋯」（见文件末尾的媒体查询）——
+   底部中间要留给技能坞，两排并排会互相压住。 */
 .hud-right {
   position: absolute;
   right: 10px;
   bottom: 10px;
-  z-index: 6;
+  z-index: 9;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+.sys-panel {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 6px;
   max-width: calc(100vw - 20px);
 }
+/* 只在窄屏出现：默认藏起来，媒体查询里才放出来 */
+.sys-toggle { display: none; }
 .hud-right .btn {
   padding: 4px 10px;
   font-size: 12px;
@@ -724,6 +753,11 @@ html, body {
 }
 .end-stats span { display: block; font-size: 11px; color: var(--text-hint); }
 .end-stats b { font-weight: 500; font-variant-numeric: tabular-nums; }
+
+/* 终局浮层的出路（0.27.0）：再来一局 / 回主菜单。两个都给，别让人只能刷新页面 */
+.end-actions { margin-top: 6px; }
+.end-actions .btn.big { padding: 9px 20px; font-size: 14px; }
+.end-note { margin-top: 12px; }
 
 /* ───────── 开始界面 / 联机大厅 ───────── */
 
@@ -1145,6 +1179,37 @@ html, body {
 }
 
 /* ════════════════════════════════════════════════════════════════
+   窄屏 / 矮屏：底部只留技能坞，系统按钮收进「⋯」（0.27.0）
+   ────────────────────────────────────────────────────────────────
+   判据用「宽度 or 高度」而不是 `pointer: coarse`：手机竖屏 390×844 与横屏 844×390
+   都要命中，桌面 1440×900 不要命中。coarse 在自动化里模拟不出来，宽度/高度可以。
+   ════════════════════════════════════════════════════════════════ */
+
+@media (max-width: 1100px), (max-height: 560px) {
+  .sys-toggle { display: block; padding: 6px 12px; font-size: 14px; }
+  .sys-panel {
+    display: none;
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 8px);
+    width: max-content;
+    max-width: min(calc(100vw - 16px), 236px);
+    padding: 8px;
+    border-radius: 12px;
+    background: var(--glass-strong);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(6px);
+  }
+  .hud-right.open .sys-panel { display: flex; }
+  /* 缩放指示挪到左上：右下角要让给技能坞和「⋯」。
+     状态条会换行，所以 top 用界面层每 30 帧量出来的 --hud-h 往下推。 */
+  .zoom-badge { left: 10px; right: auto; top: calc(var(--hud-h, 40px) + 14px); bottom: auto; }
+  /* 展开「⋯」时先把技能坞藏起来：面板是从右下往上弹的，会压到坞上 */
+  #app:has(.hud-right.open) .skill-dock { display: none; }
+}
+
+/* ════════════════════════════════════════════════════════════════
    触屏 / 窄屏
    ────────────────────────────────────────────────────────────────
    0.26.0 起没有右栏了，所以窄屏只需要处理三件事：
@@ -1191,8 +1256,9 @@ html, body {
   .team { top: 56px; }
   .skill-btn .n { display: none; }
   .hero-chip em { display: none; }
-  /* 窄屏上英雄芯片只在倒地时出现（复活按钮不能藏），平时把地方让给地图 */
-  .hero-chip:not(.dead) { display: none; }
+  /* 窄屏上英雄芯片整块不显示：它只是「这是谁」，而名字在英雄脚下本来就不缺 ——
+     复活按钮已经搬进底部技能坞，芯片不再承载任何操作。 */
+  .hero-chip { display: none; }
 
   .hero-pick { width: calc(33.33% - 6px); }
   .map-pick { width: calc(50% - 4px); }
@@ -1220,7 +1286,7 @@ html, body {
   .wave { right: 6px; top: 52px; width: 186px; }
   .team { left: 6px; top: 52px; width: 178px; }
   .hud-right { right: 6px; bottom: 6px; }
-  .zoom-badge { right: 6px; bottom: 48px; }
+  .zoom-badge { left: 6px; top: calc(var(--hud-h, 40px) + 12px); }
   .drawer-body { width: 208px; }
   .sheet { padding: 16px 14px; border-radius: 12px; }
   .sheet h1 { font-size: 19px; }

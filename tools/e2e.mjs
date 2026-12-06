@@ -606,15 +606,15 @@ async function main() {
       await sleep(150);
       check('再点一次展开', (await cdp.eval(`document.getElementById('sec-wave').classList.contains('collapsed')`)) === false);
 
-      // 技能：跟着英雄走
+      // 技能：固定在屏幕底部（0.27.0）
       check('开局后技能组出现', (await cdp.hidden('#skill-dock')) === false);
       check('技能组 = Q / W / 大招 三个按钮', (await cdp.count('#skill-dock .skill-btn')) === 3 && (await cdp.count('#skill-dock .skill-btn.ult')) === 1);
       check(
-        '技能组贴在英雄脚下（0.26.0：不再固定在画布底部）',
+        '技能坞固定在屏幕底部居中（0.27.0：不再跟着英雄走）',
         (await cdp.eval(
           `(() => { const d = document.getElementById('skill-dock').getBoundingClientRect();
-                    const c = document.getElementById('cv').getBoundingClientRect();
-                    return d.top > c.top && d.bottom < c.bottom && d.top < c.top + c.height * 0.6; })()`,
+                    const vw = window.innerWidth, vh = window.innerHeight;
+                    return d.bottom > vh - 24 && d.bottom <= vh + 1 && Math.abs((d.left + d.right) / 2 - vw / 2) <= 4; })()`,
         )) === true,
       );
       const box = await cdp.eval(
@@ -631,6 +631,55 @@ async function main() {
       await cdp.clickEl('#skill-dock .auto-toggle');
       await sleep(300);
       check('再点一下打开', (await cdp.eval(`document.querySelector('#skill-dock .auto-toggle').classList.contains('on')`)) === true);
+
+      // 0.27.0 的核心回归：英雄走开之后技能坞**不能跟着动**（0.26.0 就是跟着跑的，
+      // 结果它压在战场中间、想按 R 还得先找按钮）。顺带确认它不压右下角的系统按钮。
+      const dockAt = () =>
+        cdp.eval(
+          `(() => { const r = document.getElementById('skill-dock').getBoundingClientRect();
+                    return [Math.round(r.left), Math.round(r.top)]; })()`,
+        );
+      const dockBefore = await dockAt();
+      const walk = await cdp.toClient(MAP1, 480, 470);
+      await cdp.click(walk.x, walk.y);
+      await sleep(1000);
+      check('走位点是空地（没有误开建塔弹窗）', (await cdp.hidden('#sec-context')) === true);
+      const dockAfter = await dockAt();
+      check(
+        '英雄走开之后技能坞原地不动',
+        dockBefore[0] === dockAfter[0] && dockBefore[1] === dockAfter[1],
+        `${dockBefore} → ${dockAfter}`,
+      );
+      check(
+        '技能坞不和右下角的系统按钮重叠',
+        (await cdp.eval(
+          `(() => { const d = document.getElementById('skill-dock').getBoundingClientRect();
+                    const s = document.getElementById('sys').getBoundingClientRect();
+                    return d.right <= s.left + 1 || d.bottom <= s.top + 1 || d.left >= s.right - 1 || d.top >= s.bottom - 1; })()`,
+        )) === true,
+      );
+
+      // 窄屏：系统按钮收进「⋯」，展开时技能坞让位（底部只容得下一排）
+      check(
+        '窄屏把系统按钮收进「⋯」',
+        (await cdp.eval(`getComputedStyle(document.getElementById('sys-panel')).display === 'none'`)) === true,
+      );
+      await cdp.clickEl('#btn-sys');
+      await sleep(250);
+      check(
+        '点「⋯」展开系统菜单',
+        (await cdp.eval(`getComputedStyle(document.getElementById('sys-panel')).display !== 'none'`)) === true,
+      );
+      check(
+        '展开系统菜单时技能坞让位（不叠在一起）',
+        (await cdp.eval(`getComputedStyle(document.getElementById('skill-dock')).display === 'none'`)) === true,
+      );
+      await cdp.clickEl('#btn-sys');
+      await sleep(250);
+      check(
+        '再点一次「⋯」收起',
+        (await cdp.eval(`getComputedStyle(document.getElementById('sys-panel')).display === 'none'`)) === true,
+      );
 
       // ── 竖屏提示（0.15.0）──
       check(
@@ -1234,6 +1283,38 @@ async function main() {
       check('星尘已写入存档', !!stored && stored.stardust > 0, JSON.stringify(stored));
       check('存档记录了 1 局', !!stored && stored.games === 1, JSON.stringify(stored));
       await cdp.shot('09-meta-end');
+
+      // ── 终局的出路（0.27.0）──
+      // 之前终局只有「再来一局」，想换英雄 / 地图只能刷新页面。
+      check('终局有「再来一局」', (await cdp.hidden('#btn-again')) === false);
+      check('终局有「回主菜单」', (await cdp.hidden('#btn-to-menu')) === false);
+      check('单机终局不显示「离开房间」', (await cdp.hidden('#btn-end-leave')) === true);
+      await cdp.clickEl('#btn-to-menu');
+      await sleep(600);
+      check('点「回主菜单」回到开始界面', (await cdp.hidden('#ov-start')) === false);
+      check('回主菜单后终局浮层关掉', (await cdp.hidden('#ov-end')) === true);
+      check('回主菜单后技能坞隐藏（已经不在局里）', (await cdp.hidden('#skill-dock')) === true);
+      check(
+        '回主菜单后能重新选英雄 / 地图 / 模式',
+        (await cdp.count('#hero-pick [data-act="pick-hero"]')) === 3 &&
+          (await cdp.count('#map-pick [data-act="pick-map"]')) === 4 &&
+          (await cdp.count('#mode-pick [data-act="pick-mode"]')) === 3,
+      );
+      // 换图 + 换英雄再开一局：证明「回主菜单」不是只把浮层关掉而已
+      await cdp.clickEl('#map-pick [data-arg="crossroads"]');
+      await sleep(220);
+      await cdp.clickEl('#hero-pick [data-arg="ranger"]');
+      await sleep(220);
+      await cdp.clickEl('#btn-start');
+      await sleep(600);
+      check('换图换英雄后能直接开新局', (await cdp.hidden('#ov-start')) === true);
+      check(
+        '新局用的是刚选的英雄（游侠）',
+        (await cdp.text('#sec-hero')).includes('游侠'),
+        await cdp.text('#sec-hero'),
+      );
+      check('新局里技能坞又回来了', (await cdp.hidden('#skill-dock')) === false);
+      check('回主菜单再开局全程无报错', errors.length === 0, errors.slice(0, 3).join(' | '));
     }
 
     ws.close();
