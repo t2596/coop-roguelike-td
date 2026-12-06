@@ -252,8 +252,11 @@ docs/CHANGELOG.md       改动记录（append-only）
 | 专属卡数值 | `config.js` 的 `HERO_CARD`（箭雨减速 / 余震区域 / 重锤击晕）；卡上的 `apply` 只写 `mods.hero` 的开关与层数，结算在 `game.js` |
 | 大招 ult | `abilities.r`，带 `ult: true`。三英雄各一个，**只能手动放**（键盘 R / 技能坞的 R 按钮）。冷却字段 `rCd`，技能 id → 字段的映射在 `game.js` 的 `ABILITY_CD_FIELD` |
 | 技能自动施放 autoCast | `players[i].autoCast`（默认开），由 `game.autoCastStep(pid)` 在 `tick()` 的战斗分支里执行。**只放 Q / W，永不放 R**；掉线的玩家不放。指令 `setAutoCast`（参数 0 / 1） |
-| 技能坞 skill-dock | `index.html` 的 `#skill-dock` + `hud.renderSkills()`。结构只在英雄 / 阶段 / 倒地 / 开关变化时重建，冷却每帧只改文本与条高（每帧重建会让正在按的那一指丢点击） |
-| 面板折叠 collapsed | `hud.toggleFold()` 把 `collapsed` 类挂在 `<section>` 上（不是 innerHTML），所以重绘不丢。窄屏的标签页是 `#panel[data-tab=...]` + CSS 显隐 |
+| 技能组 skill-dock | `index.html` 的 `#skill-dock` + `hud.renderSkills()`。**0.26.0 起它跟着英雄走**（锚在 `#hero-anchor` 里）。结构只在英雄 / 阶段 / 倒地 / 开关变化时重建，冷却每帧只改文本与条高（每帧重建会让正在按的那一指丢点击） |
+| 界面锚点 anchor | `main.js` 的 `syncAnchors(g, drawDt)` 每帧用 `renderer.toClient / toClientMany` 算出英雄、选中塔位、全部塔位的屏幕坐标，交给 `hud.setAnchors()`。**换算只走渲染层**，不要自己拿 `rect.width / 960` 算 |
+| 抽屉 drawer | `#drawer-shop`（右缘）/ `#drawer-owned`（左缘），`hud.toggleDrawer()` 开合，两个互斥。展开状态只记在内存里（`hud.open`），不是存档 |
+| 就地弹窗 ctx-pop | `#sec-context` 挂在 `#ctx-anchor` 里：选中塔位 / 塔才显示，贴在那个点右边（放不下翻到左边）。尺寸只在内容变化后量一次（`hud.needMeasure`） |
+| 技能组避让 | 六个候选位置（脚下 / 头顶 / 右 / 左 / 右下 / 左下）里选**不压塔位、不压状态条与波次预告**的；带迟滞（上次的位置没变差就不动）。按钮之外的区域 `pointer-events: none`，不抢「点地面 / 点塔位」 |
 | 相机 cam | `renderer.cam = { z, cx, cy }`：z 是「相对刚好装下整张地图」的倍率（1–3），(cx, cy) 是画布中心对着地图上的哪一点。**只影响 `computeXf()`**，所以 `toLogical` / `toClient` 不用改就跟着缩放走 |
 | 缩放 / 平移 | `renderer.zoomTo(z, clientX, clientY)` / `panClient(dx, dy)` / `resetView()` / `clampCam()`；手势层在 `main.js`（双指捏合 + 单指拖动 + 滚轮 + 复位按钮） |
 | 背景缓存 | `renderer.bg = { canvas, xf, at }`：按**某一次的变换**画好，缩放 / 平移时按「旧变换 → 新变换」的差值贴上去（`draw()` 里算 `k = s / bg.xf.s`），并在 90ms 节流后按新变换重建 |
@@ -326,6 +329,10 @@ git push origin main
 ## 7. 当前状态
 
 **阶段四已做完：商店 / 局外成长 / 多英雄（含专属卡）/ 多地图全部落地。单机与联机都可以完整玩一局。**
+
+**界面（0.26.0）**：整个视口就是地图（画布铺满），界面拆成浮在地图上的小件 —— 左上状态条、
+右上波次预告 + 开战按钮、右缘商店抽屉、左缘强化抽屉、英雄脚下的头像 + 技能、塔位旁的建塔 / 升级 / 出售弹窗、
+右下系统按钮。旧的「顶栏 + 画布 + 右侧 300px 面板」三段式已删除（`#panel` / `#panel-tabs` 不存在了）。
 
 **单机**：10 波 + 精英 + Boss、**8 种塔**（5 座基础塔 + 3 座抽卡解锁，均可升 **4 级**）、3 个英雄（开局选，普攻 + Q + W + R 大招）、**58 张卡**三选一（含 8 张英雄专属卡）、**4 张地图开局选**、6 条羁绊（标签跨方向，门槛 2 / 3）、牌库锁定、精英随机 2 词条 + 提前一波预告、利息、稀有度、重随 / 跳过、塔位上限、**备战阶段商店**、1×/2×/3× 变速、暂停、重开。
 
@@ -487,7 +494,7 @@ balanced 回到 **63.0%**，与 0.13.0 的 63.7 在噪声范围内 —— 提升
 - **竖屏仍然吃亏**（0.15.0）：能放大到 3× 看细节，但整张图的战术视野只有横屏的一半，塔位密集的图建议横屏。
   缩放**不持久化**（换图 / 刷新 / 重开都回 1×），没有双击缩放 / 惯性滑动 / 缩放动画。
   缩放瞬间（手指还在动）背景按旧图放大，会略糊，松手 90ms 内恢复。
-- **`:has()` 依赖**：技能坞在浮层打开时靠 `:has(.overlay:not(.hidden))` 隐藏，需要 Chrome 105+ / Safari 15.4+；
+- **`:has()` 依赖**：技能组 / 英雄芯片 / 就地弹窗在浮层打开时靠 `:has(.overlay:not(.hidden))` 隐藏，需要 Chrome 105+ / Safari 15.4+；
   老浏览器上它会盖在浮层上（不影响逻辑）。
 - **相机是纯客户端的**：联机时各看各的视角（这是对的），但观战看到的也是自己的视角。
 - **大招只有手动**，玩家容易忘。三个英雄的强度差也大（旧基线 pyro 70.3% / ranger 53.3% / guardian 58.0%
@@ -513,7 +520,7 @@ balanced 回到 **63.0%**，与 0.13.0 的 63.7 在噪声范围内 —— 提升
 **商店层（0.9.0）**
 - **AI 每局只买约 2 件**（锋刃 0.50 / 疾风 0.47 / 扩建 0.40 / 塔防秘卷 0.27 / 英雄秘卷 0.23 / 财富秘卷 0.10 件每局）：它把金币优先给建塔与升级，商店只吃「剩下的钱」。真人更可能把商店当主循环，**真人收益可能高于模拟**。
 - **货架可能一波全是买不起的**（第 1 波 300 金币遇上 240/240/180 三件）。没有「保底一件便宜货」。
-- **商店面板在右栏底部**：备战阶段展开，非备战阶段收成一行（不影响操作，但小屏备战时要滚动才看得到全部三件）。
+- **商店在右缘抽屉里**（0.26.0）：默认收起，备战阶段标签高亮 + 角标提示；点开才占地方。非备战阶段抽屉里只留一句说明。
 - **打折卡只影响自己**：联机共享货架时两个玩家看到的价格不同（各自显示自己的价），这是刻意的。
 - 某方向的卡全部叠满时，该方向秘卷会拒绝购买（不扣钱），但这件商品仍占着货架格子。
 - 商店没有音效区分（买什么都是同一个收银音）。
@@ -649,7 +656,7 @@ git push origin main                  # 失败就重试；Pages 会在 30–60 �
 | **改 / 加一个角色或塔的造型** | `src/render/art.js` 的 `SPRITES`（加图层 = 加一段 SVG 路径）。改完用 `node tools/shot.mjs --url tools/art-gallery.html --shot gallery` 看效果 |
 | **改 / 加攻击特效** | `src/render/renderer.js` 的 `consume(events)`（事件 → 粒子）+ `drawFx`（粒子怎么画）。**不要为了特效改 sim 事件** |
 | **改 / 加音效** | `src/audio/sfx.js` 的 `SOUNDS` 表（合成参数）+ `consume()` 的事件映射；界面音在 `src/main.js` 的 `actions` 里 `sfx.play()` |
-| 改界面布局 | `src/ui/hud.js` + `src/ui/style.css`。**先看 style.css 末尾那段「触屏 / 窄屏」注释**：断点、标签页、折叠、技能坞都在那里，改完用 `shot.mjs --size 390x844` 看一眼，并跑 `e2e.mjs`（里面有一整节手机视口断言） |
+| 改界面布局 | `src/ui/hud.js` + `src/ui/style.css` + `index.html`。**0.26.0 起没有右栏了**：整个视口就是地图，界面是浮在地图上的小件（见 §5「界面锚点 / 抽屉 / 就地弹窗」）。位置由 `main.js` 的 `syncAnchors()` 每帧算好交给 `hud.setAnchors()`。改完用 `shot.mjs --size 390x844` / `--size 844x390` / 默认桌面各看一眼，并跑 `e2e.mjs`（有一整节手机视口断言） |
 | **改 / 加一个技能或大招** | `config.js` 的 `HEROES[x].abilities`（`kind` 决定结算，`ult: true` 会变成手动大招）；新 `kind` 要在 `game.js` 的 `cast()` 加分支。**改完跑三个英雄的 `balance.mjs --hero <id>`** |
 | **改自动施放的规则** | `game.js` 的 `autoCastStep(pid)`。它现在是「好了就放」，**别让它开始判断局势**——那就变成 AI 了，难度与平衡都会被悄悄改掉（见 CHANGELOG 0.14.0 决策表） |
 | **改缩放 / 手势** | `renderer.js` 的 `cam` / `zoomTo` / `panClient` / `clampCam`（数学都在 `computeXf`）+ `main.js` 的手势层。**别在 UI 层另算一套坐标**——`toLogical` / `toClient` 是唯一的坐标入口，缩放必须从 `computeXf` 走进去。改完跑 `e2e.mjs`（有「放大后点塔位仍然点中」这条断言兜底） |

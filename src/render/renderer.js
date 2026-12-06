@@ -139,6 +139,8 @@ export class Renderer {
     const dpr = window.devicePixelRatio || 1;
     /** 设备像素比（0.25.0 起要拿它把「逻辑 px」换算成「CSS px」做可读性判断） */
     this.dpr = dpr;
+    /** 画布在页面上的矩形。缓存下来：每帧换算锚点都要用，不能每帧重新量 */
+    this.rect = rect;
     const w = Math.max(1, Math.round(rect.width * dpr));
     const h = Math.max(1, Math.round(rect.height * dpr));
     if (this.canvas.width !== w || this.canvas.height !== h) {
@@ -187,11 +189,24 @@ export class Renderer {
     const { s, ox, oy } = this.xf || this.computeXf();
     const px = ox + lx * s;
     const py = oy + ly * s;
-    const rect = this.canvas.getBoundingClientRect();
+    const rect = this.rect || this.canvas.getBoundingClientRect();
     return {
       x: rect.left + (px / this.canvas.width) * rect.width,
       y: rect.top + (py / this.canvas.height) * rect.height,
     };
+  }
+
+  /**
+   * 一次换算一批点（0.26.0）。界面每帧要把全部塔位换算成屏幕坐标，
+   * 逐个调 `toClient` 会每帧读几十次 `getBoundingClientRect`。
+   * @param {Array<{x:number,y:number}>} pts
+   */
+  toClientMany(pts) {
+    const { s, ox, oy } = this.xf || this.computeXf();
+    const rect = this.rect || this.canvas.getBoundingClientRect();
+    const kx = rect.width / this.canvas.width;
+    const ky = rect.height / this.canvas.height;
+    return pts.map((p) => ({ x: rect.left + (ox + p.x * s) * kx, y: rect.top + (oy + p.y * s) * ky }));
   }
 
   // ───────────────────────── 粒子 ─────────────────────────

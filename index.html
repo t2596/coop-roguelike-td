@@ -8,159 +8,177 @@
 </head>
 <body>
 <div id="app">
-  <header id="hud">
-    <div class="hud-left">
-      <div class="brand">肉鸽塔防 <span id="brand-sub">阶段四原型</span></div>
-      <div class="stat"><span class="stat-label">金币</span><span class="stat-value" id="st-gold">0</span></div>
-      <div class="stat"><span class="stat-label">波次</span><span class="stat-value" id="st-wave">1 / 10</span></div>
-      <div class="stat"><span class="stat-label">基地</span><span class="stat-value" id="st-base">20</span></div>
-      <div class="stat"><span class="stat-label">塔位</span><span class="stat-value" id="st-slots">0 / 8</span></div>
-      <div class="phase" id="st-phase">备战</div>
-      <div class="stat" id="st-net"><span class="stat-label">联机</span><span class="stat-value" id="st-net-text">—</span></div>
+  <!-- 0.26.0：整个视口就是地图。界面不再是「顶栏 + 画布 + 右栏」三段式，
+       而是浮在地图上的若干小件 —— 每个功能待在它该在的位置：
+         左上  状态（金币 / 波次 / 基地 / 塔位 / 阶段）
+         右上  波次预告 + 开战按钮
+         右缘  商店抽屉（点开 / 收起）
+         左缘  强化抽屉（点开 / 收起）
+         英雄  头像 + 技能（跟着英雄走）
+         塔位  建塔 / 升级 / 出售弹窗（跟着那个塔位走）
+         右下  系统按钮（倍速 / 暂停 / 重开 / 音效 / 音乐） -->
+  <canvas id="cv"></canvas>
+
+  <!-- 左上：状态条 -->
+  <div id="hud" class="hud">
+    <div class="stat"><span class="stat-label">金币</span><span class="stat-value" id="st-gold">0</span></div>
+    <div class="stat"><span class="stat-label">波次</span><span class="stat-value" id="st-wave">1 / 10</span></div>
+    <div class="stat"><span class="stat-label">基地</span><span class="stat-value" id="st-base">20</span></div>
+    <div class="stat"><span class="stat-label">塔位</span><span class="stat-value" id="st-slots">0 / 8</span></div>
+    <div class="phase" id="st-phase">备战</div>
+    <div class="stat" id="st-net"><span class="stat-label">联机</span><span class="stat-value" id="st-net-text">—</span></div>
+  </div>
+
+  <!-- 左上（状态条下面）：联机队友 -->
+  <section id="sec-team" class="float team hidden"></section>
+
+  <!-- 右上：波次预告 + 开战 -->
+  <section id="sec-wave" class="float wave"></section>
+
+  <!-- 右缘：商店抽屉 -->
+  <div id="drawer-shop" class="drawer right">
+    <button class="drawer-tab" data-act="drawer" data-arg="shop" title="商店（备战阶段开放）">
+      <b>商店</b><i id="shop-badge"></i>
+    </button>
+    <section id="sec-shop" class="drawer-body"></section>
+  </div>
+
+  <!-- 左缘：强化抽屉 -->
+  <div id="drawer-owned" class="drawer left">
+    <button class="drawer-tab" data-act="drawer" data-arg="owned" title="已获得的强化与羁绊">
+      <b>强化</b><i id="owned-badge"></i>
+    </button>
+    <section id="sec-owned" class="drawer-body"></section>
+  </div>
+
+  <!-- 英雄锚点：头像芯片 + 技能。位置每帧由 main.js 跟着英雄走 -->
+  <div id="hero-anchor" class="anchor">
+    <section id="sec-hero" class="hero-chip"></section>
+    <div id="skill-dock" class="skill-dock hidden"></div>
+  </div>
+
+  <!-- 塔位 / 塔 锚点：建塔菜单、塔信息。位置每帧跟着选中的那个点走 -->
+  <div id="ctx-anchor" class="anchor">
+    <section id="sec-context" class="ctx-pop hidden"></section>
+  </div>
+
+  <!-- 右下：系统按钮 -->
+  <div class="hud-right">
+    <button id="btn-speed" class="btn">1×</button>
+    <button id="btn-pause" class="btn">暂停</button>
+    <button id="btn-restart" class="btn">重开</button>
+    <button id="btn-leave" class="btn hidden">离开房间</button>
+    <button id="btn-sfx" class="btn">音效 开</button>
+    <button id="btn-music" class="btn">音乐 关</button>
+  </div>
+
+  <!-- 缩放指示 + 复位（0.15.0）。1× 时隐藏，放大后才出现。 -->
+  <div id="zoom-badge" class="zoom-badge hidden">
+    <b id="zoom-label">1.0×</b>
+    <button id="btn-zoom-reset" class="zoom-reset" title="回到 1×（双指缩放 / 滚轮缩放）">复位</button>
+  </div>
+
+  <!-- 竖屏提示（0.15.0）：只在窄屏 + 竖屏显示，关掉一次就不再出现 -->
+  <div id="rotate-tip" class="rotate-tip">
+    <span>横屏操作更顺手</span>
+    <button id="btn-rotate-dismiss" class="tip-x" aria-label="知道了">✕</button>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <div id="ov-start" class="overlay">
+    <div class="sheet start-sheet">
+      <h1>肉鸽塔防</h1>
+      <p class="sub">阶段四原型 · 联机合作（1–4 人 = 1–4 路，服务器权威）· 商店 / 局外成长 / 多英雄 / 多地图</p>
+      <ul class="rules">
+        <li>点击空塔位，<b>旁边会弹出建塔菜单</b>；点击已建的塔，旁边弹出升级 / 出售</li>
+        <li>点击地面让英雄移动过去，英雄会自动攻击</li>
+        <li><b>技能在英雄脚下</b>：Q / W 默认自动施放（可关），R 大招只能手动点</li>
+        <li><b>空格</b> 提前开战　<b>滚轮 / 双指</b> 缩放地图</li>
+        <li>选好<b>英雄</b>、<b>模式</b>和<b>地图</b>再开始：标准局 10 波，无尽一直打到崩</li>
+        <li>每波结束后三选一抽卡，卡牌带<b>标签</b>凑羁绊</li>
+        <li>备战阶段点右缘的<b>商店</b>，用金币买秘卷 / 装备 / 塔位，每波刷新</li>
+        <li>基地血量归零即失败；标准局守住 10 波算通关</li>
+      </ul>
+      <div id="hero-pick" class="hero-picks"></div>
+      <div id="mode-pick" class="mode-picks"></div>
+      <div id="map-pick" class="map-picks"></div>
+      <div class="start-actions">
+        <button id="btn-start" class="btn primary big">单机开始</button>
+        <button id="btn-online" class="btn big">联机合作</button>
+        <button id="btn-meta" class="btn big">成长</button>
+      </div>
+      <p class="dust" id="start-dust">星尘 0</p>
+      <p class="hint" style="margin-top:10px">联机固定用标准单路地图（人数 = 路数）；多地图只影响单机。<code>node server/server.mjs</code></p>
     </div>
-    <div class="hud-right">
-      <button id="btn-sfx" class="btn">音效 开</button>
-      <button id="btn-music" class="btn">音乐 关</button>
-      <button id="btn-speed" class="btn">1×</button>
-      <button id="btn-pause" class="btn">暂停</button>
-      <button id="btn-restart" class="btn">重开</button>
-      <button id="btn-leave" class="btn hidden">离开房间</button>
-    </div>
-  </header>
+  </div>
 
-  <main>
-    <div id="stage">
-      <canvas id="cv"></canvas>
-      <div id="toast" class="toast hidden"></div>
-
-      <!-- 技能坞（0.14.0）：浮在画布底部，触屏也能单手按到。
-           Q / W 默认自动施放（可以关），R 是大招、只能手动点。 -->
-      <div id="skill-dock" class="skill-dock hidden"></div>
-
-      <!-- 缩放指示 + 复位（0.15.0）。1× 时隐藏，放大后才出现。 -->
-      <div id="zoom-badge" class="zoom-badge hidden">
-        <b id="zoom-label">1.0×</b>
-        <button id="btn-zoom-reset" class="zoom-reset" title="回到 1×（双指缩放 / 滚轮缩放）">复位</button>
-      </div>
-
-      <!-- 竖屏提示（0.15.0）：只在窄屏 + 竖屏显示，关掉一次就不再出现 -->
-      <div id="rotate-tip" class="rotate-tip">
-        <span>横屏操作更顺手</span>
-        <button id="btn-rotate-dismiss" class="tip-x" aria-label="知道了">✕</button>
-      </div>
-
-      <div id="ov-start" class="overlay">
-        <div class="sheet start-sheet">
-          <h1>肉鸽塔防</h1>
-          <p class="sub">阶段四原型 · 联机合作（1–4 人 = 1–4 路，服务器权威）· 商店 / 局外成长 / 多英雄 / 多地图</p>
-          <ul class="rules">
-            <li>点击空塔位建塔，点击已建的塔升级或出售</li>
-            <li>点击地面让英雄移动过去，英雄会自动攻击</li>
-            <li><b>技能自动放</b>：Q / W 默认自动施放，画布下方可关掉</li>
-            <li><b>R</b> 大招（<b>只能手动点</b>，冷却长、威力大）　<b>空格</b> 提前开战</li>
-            <li>选好<b>英雄</b>、<b>模式</b>和<b>地图</b>再开始：标准局 10 波，无尽一直打到崩</li>
-            <li>每波结束后三选一抽卡，卡牌带<b>标签</b>凑羁绊</li>
-            <li>备战阶段右侧<b>商店</b>可用金币买秘卷 / 装备 / 塔位，每波刷新</li>
-            <li>基地血量归零即失败；标准局守住 10 波算通关</li>
-          </ul>
-          <div id="hero-pick" class="hero-picks"></div>
-          <div id="mode-pick" class="mode-picks"></div>
-          <div id="map-pick" class="map-picks"></div>
-          <div class="start-actions">
-            <button id="btn-start" class="btn primary big">单机开始</button>
-            <button id="btn-online" class="btn big">联机合作</button>
-            <button id="btn-meta" class="btn big">成长</button>
-          </div>
-          <p class="dust" id="start-dust">星尘 0</p>
-          <p class="hint" style="margin-top:10px">联机固定用标准单路地图（人数 = 路数）；多地图只影响单机。<code>node server/server.mjs</code></p>
-        </div>
-      </div>
-
-      <div id="ov-meta" class="overlay hidden">
-        <div class="sheet">
-          <h2>成长 <em id="meta-dust">星尘 0</em></h2>
-          <p class="hint">
-            星尘来自每局结算：存活波数、击杀数、无伤波次、通关奖励（联机按贡献占比分）。<br>
-            <b>永久生效，只在单机开局应用</b>——联机时服务器不持有你的存档。
-          </p>
-          <div id="meta-list" class="meta-list"></div>
-          <div class="start-actions">
-            <button id="btn-meta-close" class="btn primary">返回</button>
-          </div>
-        </div>
-      </div>
-
-      <div id="ov-lobby" class="overlay hidden">
-        <div class="sheet">
-          <h2>联机大厅</h2>
-          <div id="lobby-join">
-            <label class="field">昵称
-              <input id="lobby-name" type="text" maxlength="16" placeholder="玩家">
-            </label>
-            <div class="start-actions">
-              <button id="btn-create" class="btn primary">创建房间</button>
-              <input id="lobby-room" type="text" maxlength="4" placeholder="房间号" class="room-input">
-              <button id="btn-join" class="btn">加入房间</button>
-              <button id="btn-refresh" class="btn">刷新列表</button>
-            </div>
-            <div id="lobby-rooms" class="room-list"></div>
-            <p class="hint" id="lobby-msg"></p>
-            <button id="btn-lobby-back" class="btn block" style="margin-top:10px">返回</button>
-          </div>
-          <div id="lobby-room-view" class="hidden">
-            <div class="room-code">房间号 <b id="room-code">----</b></div>
-            <div id="room-seats" class="seat-list"></div>
-            <div id="room-hero" class="room-hero"></div>
-            <p class="hint" id="room-msg">把房间号发给队友，全员到齐后点「开始」。</p>
-            <div class="start-actions">
-              <button id="btn-room-start" class="btn primary big">开始</button>
-              <button id="btn-room-leave" class="btn big">离开</button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div id="ov-draft" class="overlay hidden">
-        <div class="sheet wide">
-          <h2 id="draft-title">选择一张强化</h2>
-          <p class="hint" id="draft-wait"></p>
-          <div id="draft-cards" class="cards"></div>
-          <p class="hint">塔防强化卡除了强化塔，还会把建塔与升级费用压低 1.5%（可叠）。</p>
-          <div class="draft-actions">
-            <button id="btn-reroll" class="btn">重随</button>
-            <button id="btn-skip" class="btn">跳过，换 40 金币</button>
-          </div>
-        </div>
-      </div>
-
-      <div id="ov-end" class="overlay hidden">
-        <div class="sheet">
-          <h1 id="end-title">胜利</h1>
-          <p class="sub" id="end-sub"></p>
-          <div id="end-stats" class="end-stats"></div>
-          <div id="end-contrib" class="contrib"></div>
-          <button id="btn-again" class="btn primary big">再来一局</button>
-        </div>
+  <div id="ov-meta" class="overlay hidden">
+    <div class="sheet">
+      <h2>成长 <em id="meta-dust">星尘 0</em></h2>
+      <p class="hint">
+        星尘来自每局结算：存活波数、击杀数、无伤波次、通关奖励（联机按贡献占比分）。<br>
+        <b>永久生效，只在单机开局应用</b>——联机时服务器不持有你的存档。
+      </p>
+      <div id="meta-list" class="meta-list"></div>
+      <div class="start-actions">
+        <button id="btn-meta-close" class="btn primary">返回</button>
       </div>
     </div>
+  </div>
 
-    <aside id="panel">
-      <!-- 窄屏（手机 / 竖屏平板）用标签页切换；宽屏全部展开，标签栏自动隐藏 -->
-      <nav id="panel-tabs" class="panel-tabs">
-        <button class="tab" data-act="panel-tab" data-arg="hero">英雄</button>
-        <button class="tab" data-act="panel-tab" data-arg="shop">商店</button>
-        <button class="tab" data-act="panel-tab" data-arg="owned">强化</button>
-        <button class="tab" data-act="panel-tab" data-arg="status">战况</button>
-        <button class="tab fold" data-act="panel-fold" id="btn-panel-fold">收起</button>
-      </nav>
-      <section class="card" id="sec-team"></section>
-      <section class="card" id="sec-hero"></section>
-      <section class="card" id="sec-context"></section>
-      <section class="card" id="sec-shop"></section>
-      <section class="card" id="sec-owned"></section>
-      <section class="card" id="sec-wave"></section>
-    </aside>
-  </main>
+  <div id="ov-lobby" class="overlay hidden">
+    <div class="sheet">
+      <h2>联机大厅</h2>
+      <div id="lobby-join">
+        <label class="field">昵称
+          <input id="lobby-name" type="text" maxlength="16" placeholder="玩家">
+        </label>
+        <div class="start-actions">
+          <button id="btn-create" class="btn primary">创建房间</button>
+          <input id="lobby-room" type="text" maxlength="4" placeholder="房间号" class="room-input">
+          <button id="btn-join" class="btn">加入房间</button>
+          <button id="btn-refresh" class="btn">刷新列表</button>
+        </div>
+        <div id="lobby-rooms" class="room-list"></div>
+        <p class="hint" id="lobby-msg"></p>
+        <button id="btn-lobby-back" class="btn block" style="margin-top:10px">返回</button>
+      </div>
+      <div id="lobby-room-view" class="hidden">
+        <div class="room-code">房间号 <b id="room-code">----</b></div>
+        <div id="room-seats" class="seat-list"></div>
+        <div id="room-hero" class="room-hero"></div>
+        <p class="hint" id="room-msg">把房间号发给队友，全员到齐后点「开始」。</p>
+        <div class="start-actions">
+          <button id="btn-room-start" class="btn primary big">开始</button>
+          <button id="btn-room-leave" class="btn big">离开</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="ov-draft" class="overlay hidden">
+    <div class="sheet wide">
+      <h2 id="draft-title">选择一张强化</h2>
+      <p class="hint" id="draft-wait"></p>
+      <div id="draft-cards" class="cards"></div>
+      <p class="hint">塔防强化卡除了强化塔，还会把建塔与升级费用压低 1.5%（可叠）。</p>
+      <div class="draft-actions">
+        <button id="btn-reroll" class="btn">重随</button>
+        <button id="btn-skip" class="btn">跳过，换 40 金币</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="ov-end" class="overlay hidden">
+    <div class="sheet">
+      <h1 id="end-title">胜利</h1>
+      <p class="sub" id="end-sub"></p>
+      <div id="end-stats" class="end-stats"></div>
+      <div id="end-contrib" class="contrib"></div>
+      <button id="btn-again" class="btn primary big">再来一局</button>
+    </div>
+  </div>
 </div>
 <script type="module" src="src/main.js"></script>
 </body>

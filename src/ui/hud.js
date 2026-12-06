@@ -1,4 +1,5 @@
-// DOM 界面层：HUD、英雄面板、建塔 / 塔信息、已拥有卡牌、波次预告、选卡弹窗、结算提示、终局弹窗。
+// DOM 界面层。0.26.0 起它不再是「右栏里的一堆卡片」，而是浮在地图上的若干小件：
+//   左上状态条 · 右上波次预告 · 右缘商店抽屉 · 左缘强化抽屉 · 英雄脚下头像 + 技能 · 塔位旁弹窗。
 //
 // 铁律：所有对游戏的修改都通过构造时传入的 actions 回调完成，本层不直接改 game 状态。
 // 面板按「签名」增量重绘：签名没变就不碰 DOM，避免每帧重建导致按钮点击丢失。
@@ -92,6 +93,7 @@ export class Hud {
     this.spectator = false;
 
     this.el = {
+      hud: $('hud'),
       gold: $('st-gold'),
       wave: $('st-wave'),
       base: $('st-base'),
@@ -131,21 +133,28 @@ export class Hud {
       btnLeave: $('btn-leave'),
       net: $('st-net'),
       netText: $('st-net-text'),
-      panel: $('panel'),
-      panelTabs: $('panel-tabs'),
       skillDock: $('skill-dock'),
+      // 0.26.0：锚点容器（位置由 main.js 每帧算好传进来）与两个抽屉
+      heroAnchor: $('hero-anchor'),
+      ctxAnchor: $('ctx-anchor'),
+      drawerShop: $('drawer-shop'),
+      drawerOwned: $('drawer-owned'),
+      shopBadge: $('shop-badge'),
+      ownedBadge: $('owned-badge'),
     };
 
     /**
-     * 界面自身的折叠状态（0.14.0）：哪些卡片被收起、当前是哪个标签页。
+     * 界面自身的开合状态（0.26.0）：哪个抽屉是展开的。
      * 只记在内存里 —— 它是「这一次玩的时候我想怎么摆」，不是存档数据。
      */
-    this.folded = {};
-    this.tab = 'hero';
+    this.open = { shop: false, owned: false };
     /** 技能坞里的节点缓存：冷却每帧都在变，只改文本与高度，不重建 DOM（重建会让点击丢失） */
     this.skillNodes = null;
-
-    this.applyTab(this.tab);
+    /** 锚点尺寸缓存：内容变了才重新量（每帧量会逼浏览器反复重排） */
+    this.size = { hero: null, ctx: null };
+    this.needMeasure = { hero: true, ctx: true };
+    /** 上一次写进 style.transform 的字符串：没变就不写，避免每帧触发合成层更新 */
+    this.placed = { hero: '', ctx: '' };
 
     this.bind();
   }
@@ -163,51 +172,41 @@ export class Hud {
     $('btn-meta').addEventListener('click', () => a.openMeta());
     $('btn-meta-close').addEventListener('click', () => a.closeMeta());
 
-    // 面板与选卡用事件委托，重绘后按钮依然有效
-    const delegate = (root) => {
-      root.addEventListener('click', (ev) => {
-        // 点卡片标题 = 收起 / 展开这张卡（标题没有 data-act，单独判断）。
-        // 用 `.card h3` 而不是 `.card > h3`：英雄卡 / 塔信息卡的标题嵌在 .hero-head 里。
-        const head = ev.target.closest('.card h3');
-        if (head) {
-          // 用 closest('.card') 而不是 parentElement：英雄卡的标题嵌在 .hero-head 里
-          this.toggleFold(head.closest('.card'));
-          return;
-        }
-        const btn = ev.target.closest('[data-act]');
-        if (!btn || btn.disabled) return;
-        const act = btn.dataset.act;
-        const arg = btn.dataset.arg;
-        // 冷却中的技能按钮不拦点击会刷一屏「冷却中」，直接吞掉这次点击
-        if (act === 'cast' && btn.classList.contains('cooling')) return;
-        if (act === 'build') a.build(arg);
-        else if (act === 'upgrade') a.upgrade(Number(arg));
-        else if (act === 'sell') a.sell(Number(arg));
-        else if (act === 'cast') a.cast(arg);
-        else if (act === 'revive') a.revive();
-        else if (act === 'pick') a.pickCard(arg);
-        else if (act === 'lock') a.lockCard(arg);
-        else if (act === 'gift') a.giftCard(arg, Number(btn.dataset.to));
-        else if (act === 'buy') a.buyItem(Number(arg));
-        else if (act === 'unlock') a.buyUnlock(arg);
-        else if (act === 'pick-hero') a.pickHero(arg);
-        else if (act === 'pick-mode') a.pickMode(arg);
-        else if (act === 'pick-map') a.pickMap(arg);
-        else if (act === 'pick-room-hero') a.pickRoomHero(arg);
-        else if (act === 'auto-cast') a.toggleAuto();
-        else if (act === 'panel-tab') this.applyTab(arg);
-        else if (act === 'panel-fold') this.togglePanel();
-        else if (act === 'ready') a.ready();
-      });
-    };
-    delegate($('panel'));
-    // 只委托技能坞这一个容器：不要委托整个 #stage —— 浮层都在 #stage 里，
-    // 那样一次点击会被两个委托各处理一次（「买一级解锁」会变成买两级）。
-    delegate(this.el.skillDock);
-    delegate(this.el.ovDraft);
-    delegate(this.el.metaList);
-    delegate(this.el.ovStart);
-    delegate($('lobby-room-view'));
+    // 全局只有一个事件委托（挂在 #app 上）：重绘后按钮依然有效，
+    // 而且一次点击只会被处理一次 —— 之前给每个容器各挂一个委托，
+    // 「买一级解锁」被两个委托各处理一次、买成了两级。
+    $('app').addEventListener('click', (ev) => {
+      // 点波次预告的标题 = 收起 / 展开（它没有 data-act）
+      const waveHead = ev.target.closest('#sec-wave h3');
+      if (waveHead) {
+        this.el.waveInfo.classList.toggle('collapsed');
+        this.needMeasure.ctx = true;
+        return;
+      }
+      const btn = ev.target.closest('[data-act]');
+      if (!btn || btn.disabled) return;
+      const act = btn.dataset.act;
+      const arg = btn.dataset.arg;
+      // 冷却中的技能按钮不拦点击会刷一屏「冷却中」，直接吞掉这次点击
+      if (act === 'cast' && btn.classList.contains('cooling')) return;
+      if (act === 'build') a.build(arg);
+      else if (act === 'upgrade') a.upgrade(Number(arg));
+      else if (act === 'sell') a.sell(Number(arg));
+      else if (act === 'cast') a.cast(arg);
+      else if (act === 'revive') a.revive();
+      else if (act === 'pick') a.pickCard(arg);
+      else if (act === 'lock') a.lockCard(arg);
+      else if (act === 'gift') a.giftCard(arg, Number(btn.dataset.to));
+      else if (act === 'buy') a.buyItem(Number(arg));
+      else if (act === 'unlock') a.buyUnlock(arg);
+      else if (act === 'pick-hero') a.pickHero(arg);
+      else if (act === 'pick-mode') a.pickMode(arg);
+      else if (act === 'pick-map') a.pickMap(arg);
+      else if (act === 'pick-room-hero') a.pickRoomHero(arg);
+      else if (act === 'auto-cast') a.toggleAuto();
+      else if (act === 'drawer') this.toggleDrawer(arg);
+      else if (act === 'ready') a.ready();
+    });
   }
 
   /** 联机 / 单机切换时调整顶部按钮与状态栏 */
@@ -248,30 +247,126 @@ export class Hud {
     }
   }
 
-  // ───────────────────────── 折叠 / 标签页（0.14.0） ─────────────────────────
+  // ───────────────────────── 抽屉 / 锚点（0.26.0） ─────────────────────────
 
-  /** 收起 / 展开一张卡；`collapsed` 类挂在 section 上，重绘 innerHTML 不会丢 */
-  toggleFold(section) {
-    if (!section) return;
-    const id = section.id;
-    this.folded[id] = !this.folded[id];
-    section.classList.toggle('collapsed', this.folded[id]);
+  /** 开 / 关一个抽屉。两个抽屉互斥：屏幕上同时展开两块边栏会把地图挤没 */
+  toggleDrawer(name) {
+    if (!(name in this.open)) return;
+    const next = !this.open[name];
+    for (const k of Object.keys(this.open)) this.open[k] = k === name ? next : false;
+    this.syncDrawers();
   }
 
-  /** 窄屏切换标签页；宽屏由 CSS 忽略这个属性，六张卡照旧全展开 */
-  applyTab(tab) {
-    this.tab = tab;
-    this.el.panel.dataset.tab = tab;
-    this.el.panelTabs.querySelectorAll('.tab').forEach((b) => {
-      if (b.dataset.arg) b.classList.toggle('on', b.dataset.arg === tab);
-    });
+  syncDrawers() {
+    this.el.drawerShop.classList.toggle('open', this.open.shop);
+    this.el.drawerOwned.classList.toggle('open', this.open.owned);
   }
 
-  /** 整块面板收起（窄屏用；宽屏照样能点，只是没什么意义） */
-  togglePanel() {
-    const folded = this.el.panel.classList.toggle('folded');
-    const btn = this.el.panelTabs.querySelector('.tab.fold');
-    if (btn) btn.textContent = folded ? '展开' : '收起';
+  /**
+   * 每帧由 main.js 调用：把锚点容器摆到地图上某个点的屏幕位置。
+   *
+   * @param {{hero: {below:{x:number,y:number}, above:{x:number,y:number}}|null,
+   *          ctx: {x:number,y:number}|null,
+   *          slots: Array<{x:number,y:number}>}} a
+   *   屏幕（CSS 像素）坐标。`hero.below` 是英雄脚下血条再往下的那一点，
+   *   `hero.above` 是头顶再往上的那一点；`slots` 是全部塔位（用来避让）。
+   *
+   * 弹窗的尺寸只在内容变化后量一次（`needMeasure`）：每帧读 offsetWidth 会逼浏览器
+   * 在「写 transform」和「读布局」之间来回重排，是掉帧的常见来源。
+   */
+  setAnchors(a) {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const slots = a.slots || [];
+
+    // 英雄：整组（头像芯片 + 技能）围着英雄摆。**绝不能盖住塔位** ——
+    // 技能组是浮在地图上的，不能抢走「点塔位」这个最常用的操作。
+    // 所以按「脚下 → 头顶 → 右侧 → 左侧」依次试，选第一个不压塔位的；全都压就选压得最少的。
+    if (a.hero && !this.el.skillDock.classList.contains('hidden')) {
+      const box = this.el.heroAnchor;
+      if (this.needMeasure.hero) {
+        const w = box.offsetWidth;
+        if (w > 0) {
+          this.size.hero = { w, h: box.offsetHeight };
+          this.needMeasure.hero = false;
+        }
+      }
+      const sz = this.size.hero;
+      if (sz) {
+        const c = a.hero.center;
+        const cands = [
+          { x: c.x - sz.w / 2, y: a.hero.below.y },
+          { x: c.x - sz.w / 2, y: a.hero.above.y - sz.h },
+          { x: c.x + 40, y: c.y - sz.h / 2 },
+          { x: c.x - 40 - sz.w, y: c.y - sz.h / 2 },
+          { x: c.x + 40, y: a.hero.below.y },
+          { x: c.x - 40 - sz.w, y: a.hero.below.y },
+        ];
+        // 塔位在屏幕上的判定半径约等于它的视觉半径，留一点余量
+        const r = 26;
+        // 界面自己的固定件（状态条 / 波次预告 / 队友面板）也算「不能压」的东西：
+        // 技能组盖住金币数就本末倒置了。每 20 帧量一次，量太勤会逼浏览器重排。
+        this.zoneTick = (this.zoneTick || 0) + 1;
+        if (this.zoneTick % 20 === 1 || !this.zones) {
+          const box = (el) => {
+            if (!el || el.classList.contains('hidden')) return null;
+            const b = el.getBoundingClientRect();
+            return b.width > 0 ? { l: b.left, t: b.top, r: b.right, b: b.bottom } : null;
+          };
+          this.zones = [box(this.el.hud), box(this.el.waveInfo), box(this.el.team)].filter(Boolean);
+        }
+        const scored = cands.map((cand) => {
+          const x = Math.max(6, Math.min(vw - sz.w - 6, cand.x));
+          const y = Math.max(6, Math.min(vh - sz.h - 6, cand.y));
+          let hits = 0;
+          for (const s of slots) {
+            if (s.x > x - r && s.x < x + sz.w + r && s.y > y - r && s.y < y + sz.h + r) hits += 1;
+          }
+          for (const z of this.zones) {
+            if (x < z.r && x + sz.w > z.l && y < z.b && y + sz.h > z.t) hits += 1;
+          }
+          return { x, y, hits };
+        });
+        let idx = 0;
+        for (let i = 1; i < scored.length; i++) if (scored[i].hits < scored[idx].hits) idx = i;
+        // 迟滞：上一次选的位置只要没有**变得更差**就原地不动 ——
+        // 否则英雄在塔位之间走动时，这组按钮会在四个位置之间来回跳。
+        if (this.heroCand != null && this.heroCand !== idx && scored[this.heroCand].hits <= scored[idx].hits) {
+          idx = this.heroCand;
+        }
+        this.heroCand = idx;
+        const best = scored[idx];
+        this.place('hero', box, best.x, best.y);
+      }
+    }
+
+    // 塔位 / 塔：弹窗贴在那个点旁边，右边放不下就翻到左边；上下夹在视口里
+    if (a.ctx && !this.el.context.classList.contains('hidden')) {
+      const box = this.el.ctxAnchor;
+      if (this.needMeasure.ctx) {
+        const w = box.offsetWidth;
+        if (w > 0) {
+          this.size.ctx = { w, h: box.offsetHeight };
+          this.needMeasure.ctx = false;
+        }
+      }
+      const sz = this.size.ctx;
+      if (sz) {
+        const gap = 30;
+        const right = a.ctx.x + gap;
+        const x = right + sz.w <= vw - 8 ? right : Math.max(8, a.ctx.x - gap - sz.w);
+        const y = Math.max(8, Math.min(vh - sz.h - 8, a.ctx.y - sz.h / 2));
+        this.place('ctx', box, x, y);
+      }
+    }
+  }
+
+  /** 只在真的挪了位置时才写 style（相机没动时零 DOM 写入） */
+  place(key, el, x, y) {
+    const sig = `${Math.round(x)},${Math.round(y)}`;
+    if (this.placed[key] === sig) return;
+    this.placed[key] = sig;
+    el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
   }
 
   /** 技能坞显隐：只在真的有对局（且不在看浮层）时出现，由 main.js 每帧对齐 */
@@ -280,6 +375,7 @@ export class Hud {
     if (this.dockShown === show) return;
     this.dockShown = show;
     this.el.skillDock.classList.toggle('hidden', !show);
+    this.needMeasure.hero = true;
   }
 
   put(key, sig, render) {
@@ -351,66 +447,52 @@ export class Hud {
             </div>`;
         })
         .join('');
-      const canReady = g.phase === 'prep' && !me.ready && !this.spectator;
-      const readyBtn = g.phase === 'prep' && !this.spectator
-        ? `<button class="btn primary block" data-act="ready" ${canReady ? '' : 'disabled'}>
-             ${me.ready ? '已就绪，等待队友…' : `准备就绪（空格）· ${Math.ceil(g.phaseTimer)}s`}
-           </button>`
-        : '';
+      // 「准备就绪」按钮跟着波次走（右上角），这里只管队友状态
       this.el.team.innerHTML = `
         <h3>队伍 <em>${g.players.filter((p) => p.online).length} / ${g.playerCount} 在线 · 金币共享</em></h3>
         <div class="mate-list">${rows}</div>
-        ${readyBtn}
       `;
     });
   }
 
-  // ───────────────────────── 英雄 ─────────────────────────
+  // ───────────────────────── 英雄（跟着英雄走的芯片） ─────────────────────────
 
+  /**
+   * 英雄信息压成一枚小芯片，贴在英雄脚下（和技能同一组锚点里）。
+   * 血条由渲染层直接画在英雄脚下，所以这里不再重复血量；
+   * 攻击 / 击杀按用户要求不显示 —— 它们不影响当下的操作决策。
+   */
   renderHero(g) {
     const h = g.hero;
-    const maxHp = g.heroMaxHp();
     const def = g.heroDef(g.viewPid);
-    const sig = [
-      h.level, Math.ceil(h.hp), maxHp, h.dead, Math.ceil(h.reviveTimer),
-      g.phase, g.gold, Math.round(g.heroAtk()),
-      g.mods.hero.meteor, g.mods.hero.commanderAura, g.mods.hero.summon, h.heroId,
-    ].join('|');
+    const sig = [h.level, h.dead, Math.ceil(h.reviveTimer), g.gold, h.heroId].join('|');
     this.put('hero', sig, () => {
-      const ratio = maxHp > 0 ? Math.max(0, h.hp / maxHp) : 0;
-      const reviveCost = g.reviveCost();
       const sprite = SPRITES[def.id === 'pyro' ? 'hero' : `hero_${def.id}`] || SPRITES.hero;
-      // 技能按钮在画布底部的技能坞里（0.14.0），这里只留属性与复活
-      const auto = g.players[g.viewPid].autoCast;
-
-      this.el.hero.innerHTML = `
-        <div class="hero-head">
-          <span class="ico">${svgMarkup(sprite, { size: 48, palette: { main: PLAYER_COLORS[g.viewPid % PLAYER_COLORS.length] } })}</span>
-          <h3>英雄 <em>${def.name} · Lv${h.level}</em></h3>
-        </div>
-        <div class="hpbar ${ratio <= 0.4 ? 'low' : ''}"><i style="width:${(ratio * 100).toFixed(1)}%"></i></div>
-        <div class="kv">
-          <div><span>生命</span><b>${Math.ceil(h.hp)} / ${maxHp}</b></div>
-          <div><span>攻击</span><b>${Math.round(g.heroAtk())}</b></div>
-          <div><span>击杀</span><b>${g.me.stats.kills}</b></div>
-        </div>
-        <p class="hint">技能在画布下方：<b>Q / W</b> ${auto ? '自动施放中' : '手动'}，<b>R</b> 大招永远手动。</p>
-        ${h.dead ? `
-          <p class="hint" style="margin-top:8px">英雄倒地，${Math.ceil(h.reviveTimer)} 秒后自动复活</p>
-          <button class="btn primary block" data-act="revive" ${g.gold < reviveCost ? 'disabled' : ''}>
-            立即复活（${reviveCost} 金币）
-          </button>` : ''}
-      `;
+      const icon = svgMarkup(sprite, { size: 26, palette: { main: PLAYER_COLORS[g.viewPid % PLAYER_COLORS.length] } });
+      // 窄屏上芯片只留倒地时的复活按钮（平时名字和等级画布上都有）
+      this.el.hero.classList.toggle('dead', h.dead);
+      if (h.dead) {
+        const cost = g.reviveCost();
+        this.el.hero.innerHTML = `
+          <span class="ico">${icon}</span>
+          <b>倒地</b><em>${Math.ceil(h.reviveTimer)}s</em>
+          <button class="btn primary" data-act="revive" ${g.gold < cost ? 'disabled' : ''}>复活 ${cost}</button>`;
+      } else {
+        this.el.hero.innerHTML = `
+          <span class="ico">${icon}</span>
+          <b>${def.name}</b><em>Lv${h.level}</em>`;
+      }
+      this.needMeasure.hero = true;
     });
   }
 
   // ───────────────────────── 技能坞（0.14.0） ─────────────────────────
 
   /**
-   * 画布底部的技能坞：Q / W / R + 自动开关。
+   * 英雄脚下的技能组：Q / W / R + 自动开关。
    *
-   * 为什么放在画布上而不是右栏：手机上右栏是抽屉，战斗中要翻两层才够得着技能，
-   * 而技能是「随时要用」的东西。放在画布底部 = 拇指自然落点，桌面上也顺手。
+   * 0.26.0：它跟着英雄走，而不是固定在画布底部 —— 技能是英雄的，英雄在哪它就该在哪。
+   * 之前放在画布底部是给拇指找落点，但那样它和英雄、和战场是割开的两件事。
    *
    * 结构只在「英雄 / 阶段 / 倒地 / 自动开关」变化时重建；冷却每帧只改文本与条高 ——
    * 每帧重建 innerHTML 会让正在按下的那一指丢点击（本项目已经踩过一次）。
@@ -447,6 +529,7 @@ export class Hud {
         bar: el.querySelector('.cdbar'),
         left: el.querySelector('.left'),
       }));
+      this.needMeasure.hero = true;
     });
     // 冷却每帧刷新（不进 put 的签名，避免 10 次/秒重建 DOM）
     for (const n of this.skillNodes || []) {
@@ -461,8 +544,12 @@ export class Hud {
     }
   }
 
-  // ───────────────────────── 建塔 / 塔信息 ─────────────────────────
+  // ───────────────────────── 建塔 / 塔信息（就地弹窗） ─────────────────────────
 
+  /**
+   * 0.26.0：这块不再是右栏里的固定卡片，而是**贴在选中的那个塔位 / 那座塔旁边**的弹窗。
+   * 什么都没选中时它整个隐藏 —— 地图上不该常驻一块和当前操作无关的面板。
+   */
   renderContext(g) {
     const { slot, towerId } = this.sel;
     const tower = towerId ? g.towers.find((t) => t.id === towerId) : null;
@@ -477,7 +564,7 @@ export class Hud {
       ? `T|${tower.id}|${tower.level}|${g.gold}|${g.canBuild}|${g.architectUsed}|${g.phase}|${tower.owner}|${myTowers}|${unlocked}`
       : slot >= 0
         ? `S|${slot}|${g.gold}|${g.canBuild}|${myTowers}|${g.mods.build.slotCap}|${g.mods.build.costMul}|${unlocked}`
-        : `N|${g.phase}`;
+        : 'N';
 
     this.put('context', sig, () => {
       if (tower) {
@@ -500,7 +587,7 @@ export class Hud {
           rows.push(['每波产金', `+${st.goldPerWave}`]);
         } else {
           if (st.dmg > 0) rows.push(['伤害', Math.round(st.dmg)]);
-          if (st.chain > 0) rows.push(['电弧连锁', `${st.chain} 个目标（跳 ${st.jumpR}）`]);
+          if (st.chain > 0) rows.push(['电弧连锁', `${st.chain} 个（跳 ${st.jumpR}）`]);
           if (st.stun > 0) rows.push(['瘫痪', `${st.stun.toFixed(2)} 秒`]);
           if (st.poisonDps > 0) rows.push(['每秒毒伤', `${Math.round(st.poisonDps * mt.poisonDmgMul)} × ${st.poisonStacks} 层`]);
           rows.push(['攻速', `${def.rate} 次/秒`]);
@@ -512,9 +599,9 @@ export class Hud {
         }
         const canMove = mine && g.mods.build.architect && g.phase === 'prep' && !g.architectUsed;
         this.el.context.innerHTML = `
-          <div class="hero-head">
-            <span class="ico">${towerIcon(tower.type, 44, tower.level)}</span>
-            <h3>${def.name} <em>Lv${tower.level} / ${MAX_TOWER_LEVEL}${mine ? '' : ' · 队友的塔'}</em></h3>
+          <div class="ctx-head">
+            <span class="ico">${towerIcon(tower.type, 32, tower.level)}</span>
+            <h3>${def.name} <em>Lv${tower.level} / ${MAX_TOWER_LEVEL}${mine ? '' : ' · 队友的'}</em></h3>
           </div>
           <div class="stat-rows">
             ${rows.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('')}
@@ -522,51 +609,44 @@ export class Hud {
             ${tower.level >= 3 ? `<div><span>3 级质变</span><b>${TOWER_LV3[tower.type].desc}</b></div>` : ''}
             ${tower.level >= MAX_TOWER_LEVEL ? '<div><span>等级</span><b>已满级（传奇）</b></div>' : ''}
           </div>
-          ${up !== null
-            ? `<button class="btn primary block" data-act="upgrade" data-arg="${tower.id}" ${!mine || !g.canBuild || g.gold < up ? 'disabled' : ''}>升级到 Lv${tower.level + 1}（${up} 金币）</button>`
-            : '<button class="btn block" disabled>已满级</button>'}
-          <button class="btn danger block" data-act="sell" data-arg="${tower.id}" ${!mine || !g.canBuild ? 'disabled' : ''}>出售（返还 ${g.sellValue(tower)} 金币）</button>
-          ${canMove ? '<p class="hint" style="margin-top:8px">「建筑师」：点击任意空塔位可把这座塔挪过去（每回合一次）</p>' : ''}
+          <div class="ctx-foot">
+            ${up !== null
+              ? `<button class="btn primary" data-act="upgrade" data-arg="${tower.id}" ${!mine || !g.canBuild || g.gold < up ? 'disabled' : ''}>升级到 Lv${tower.level + 1}（${up} 金币）</button>`
+              : '<button class="btn" disabled>已满级</button>'}
+            <button class="btn danger" data-act="sell" data-arg="${tower.id}" ${!mine || !g.canBuild ? 'disabled' : ''}>出售（返还 ${g.sellValue(tower)} 金币）</button>
+          </div>
+          ${canMove ? '<p class="hint" style="margin-top:6px">「建筑师」：点任意空塔位把这座塔挪过去（每回合一次）</p>' : ''}
         `;
-        return;
-      }
-
-      if (slot >= 0) {
+      } else if (slot >= 0) {
         const cap = g.mods.build.slotCap;
         const full = myTowers >= cap;
         // 塔卡会把造价压下来（0.21.0 的「工程折扣」），压了就明说一句，否则玩家只会觉得「价格怎么变了」
         const costMul = g.mods.build.costMul;
         this.el.context.innerHTML = `
           <h3>建塔 <em>塔位 ${slot + 1}</em></h3>
-          ${full ? `<p class="hint" style="margin-bottom:8px">塔位已达上限（${cap}）。「扩建」卡可提高上限。</p>` : ''}
-          ${costMul < 0.999 ? `<p class="hint" style="margin-bottom:8px">塔卡带来的工程折扣：建塔与升级费用 ×${costMul.toFixed(2)}</p>` : ''}
+          ${full ? `<p class="hint" style="margin-bottom:6px">塔位已达上限（${cap}）。「扩建」卡可提高上限。</p>` : ''}
+          ${costMul < 0.999 ? `<p class="hint" style="margin-bottom:6px">工程折扣：建塔与升级费用 ×${costMul.toFixed(2)}</p>` : ''}
           <div class="build-list">
-            ${g.unlockedTowers(g.viewPid).map((type) => {
+            ${g.unlockedTowers(g.viewPid).map((type, i) => {
               const def = TOWERS[type];
               const cost = g.buildCost(type);
               const dis = !g.canBuild || full || g.gold < cost;
               return `
                 <button class="btn build-item" data-act="build" data-arg="${type}" ${dis ? 'disabled' : ''}>
-                  <span class="ico">${towerIcon(type, 38, 1)}</span>
+                  <span class="ico">${towerIcon(type, 30, 1)}</span>
                   <span class="info">${def.name}<small>${def.desc}</small></span>
                   <span class="cost">${cost}</span>
+                  <span class="key">${i + 1}</span>
                 </button>`;
             }).join('')}
           </div>
         `;
-        return;
       }
-
-      this.el.context.innerHTML = `
-        <h3>操作</h3>
-        <p class="hint">
-          点击空塔位建塔（选中后按 <b>1</b>–<b>8</b> 快速建），点击已建的塔升级 / 出售。<br>
-          点击地面移动英雄，英雄会自动攻击。<br>
-          <b>Q</b> 火球　<b>W</b> 烈焰风暴　<b>空格</b> 准备就绪<br>
-          选卡时可以<b>锁定</b>一张，它会留到下次选卡。<br>
-          <b>Esc</b> 取消选择
-        </p>
-      `;
+      // 什么都没选中：弹窗整个收掉
+      const show = !!tower || slot >= 0;
+      this.el.context.classList.toggle('hidden', !show);
+      this.needMeasure.ctx = true;
+      this.placed.ctx = '';
     });
   }
 
@@ -589,16 +669,19 @@ export class Hud {
     ].join('|');
 
     this.put('shop', sig, () => {
-      // 只有备战阶段才有购买意义。战斗 / 结算时收成一行，把右栏空间让给英雄与塔信息。
+      // 抽屉标签上的角标：还剩几件能买；备战阶段给标签一个高亮，提示「现在能买」
+      const left = items.filter((o) => o.stock > 0).length;
+      this.el.shopBadge.textContent = left > 0 ? String(left) : '';
+      this.el.drawerShop.classList.toggle('hot', g.phase === 'prep' && left > 0);
+
+      // 只有备战阶段才有购买意义。战斗 / 结算时只留一句说明。
       if (g.phase !== 'prep') {
-        this.el.shop.classList.add('slim');
         this.el.shop.innerHTML = `
           <h3>商店 <em>已收起</em></h3>
           <p class="hint">备战阶段开放 · 每波刷新</p>
         `;
         return;
       }
-      this.el.shop.classList.remove('slim');
       const canBuy = !this.spectator;
       const rows = items
         .map((o, i) => {
@@ -757,6 +840,7 @@ export class Hud {
           </div>`;
       }).join('');
 
+      this.el.ownedBadge.textContent = ids.length > 0 ? String(ids.length) : '';
       this.el.owned.innerHTML = `
         <h3>已获得强化 <em>${ids.length} 种 · 重随 ${g.rerolls} 次</em></h3>
         ${ids.length ? `<div class="owned-list">${chips}</div>` : '<p class="hint">每波结束后三选一抽卡</p>'}
@@ -769,7 +853,8 @@ export class Hud {
   // ───────────────────────── 波次预告 ─────────────────────────
 
   renderWave(g) {
-    const sig = `${g.wave}|${g.phase}`;
+    const me = g.me;
+    const sig = `${g.wave}|${g.phase}|${me.ready}|${Math.ceil(g.phaseTimer)}|${this.spectator}`;
     this.put('wave', sig, () => {
       // 备战：看本波。战斗 / 结算 / 选卡：看下一波，方便提前调整塔阵。
       const upcoming = g.phase !== 'prep';
@@ -793,10 +878,17 @@ export class Hud {
         })
         .join('');
       const label = upcoming ? '下一波预告' : '本波敌人';
+      // 开战按钮属于「这一波」，所以就放在这块预告里，而不是另找地方
+      const canReady = g.phase === 'prep' && !me.ready && !this.spectator;
+      const readyBtn = g.phase === 'prep' && !this.spectator
+        ? `<button class="btn primary block wave-foot" data-act="ready" ${canReady ? '' : 'disabled'}>
+             ${me.ready ? '已就绪，等待队友…' : `开始这一波（空格）· ${Math.ceil(g.phaseTimer)}s`}
+           </button>`
+        : '';
       this.el.waveInfo.innerHTML = `
         <h3>${label} <em>第 ${showWave} 波</em></h3>
         <div class="wave-tags">${tags}</div>
-        <p class="hint" style="margin-top:8px">护甲减免物理伤害，魔抗减免魔法与毒伤害，飞行兵只有箭塔、冰塔和英雄能打。精英会随机带 2 个词条。</p>
+        ${readyBtn}
       `;
     });
   }

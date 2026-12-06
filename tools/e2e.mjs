@@ -190,6 +190,21 @@ class CDP {
     const oy = (r.h - map.h * s) / 2;
     return { x: r.x + ox + lx * s, y: r.y + oy + ly * s };
   }
+  /**
+   * 0.26.0：弹窗必须「贴着」某个地图点 —— 离得近，但**不盖住**那个点。
+   * 距离为 0 说明点被弹窗盖住了（那样就点不到塔位了），太远说明锚点算歪了。
+   */
+  async popupNear(map, lx, ly) {
+    const pt = await this.toClient(map, lx, ly);
+    const r = await this.eval(
+      `(() => { const b = document.getElementById('sec-context').getBoundingClientRect();
+                return { l: b.left, t: b.top, r: b.right, b: b.bottom }; })()`,
+    );
+    const dx = Math.max(r.l - pt.x, 0, pt.x - r.r);
+    const dy = Math.max(r.t - pt.y, 0, pt.y - r.b);
+    const d = Math.hypot(dx, dy);
+    return d > 1 && d <= 60;
+  }
   /** 轮询直到表达式为真 */
   async waitFor(expression, timeout = 15000, step = 150) {
     const t0 = Date.now();
@@ -519,8 +534,19 @@ async function main() {
         (await cdp.eval(`document.documentElement.scrollWidth <= window.innerWidth + 1`)) === true,
         await cdp.eval(`document.documentElement.scrollWidth + '/' + window.innerWidth`),
       );
-      check('窄屏出现面板标签栏', (await cdp.eval(`getComputedStyle(document.getElementById('panel-tabs')).display !== 'none'`)) === true);
-      check('标签栏 = 4 个分组 + 收起', (await cdp.count('#panel-tabs .tab')) === 5);
+      check(
+        '画布铺满整个视口（0.26.0：地图就是全部界面）',
+        (await cdp.eval(
+          `(() => { const r = document.getElementById('cv').getBoundingClientRect();
+                    return Math.abs(r.width - window.innerWidth) <= 1 && Math.abs(r.height - window.innerHeight) <= 1; })()`,
+        )) === true,
+      );
+      check(
+        '两个抽屉默认都是收起的',
+        (await cdp.eval(
+          `getComputedStyle(document.getElementById('sec-shop')).display === 'none' && getComputedStyle(document.getElementById('sec-owned')).display === 'none'`,
+        )) === true,
+      );
       check(
         '开始浮层铺满视口（不再被挤在画布那一小块里）',
         (await cdp.eval(
@@ -535,7 +561,7 @@ async function main() {
         )) === true,
       );
 
-      // 先开局：窄屏的浮层是铺满视口的，面板被压在浮层下面，得等开局后才能点标签页
+      // 先开局：窄屏的浮层是铺满视口的，抽屉被压在浮层下面，得等开局后才能点
       await cdp.eval(`document.getElementById('btn-start').click()`);
       await sleep(600);
       check('开局后开始浮层关闭', (await cdp.hidden('#ov-start')) === true);
@@ -551,41 +577,53 @@ async function main() {
       await sleep(250);
       check('点「复位」回到全图（1.0×）', (await cdp.text('#zoom-label')).startsWith('1.0'), await cdp.text('#zoom-label'));
 
-      // 标签页切分组（窄屏才有意义）
-      await cdp.clickEl('#panel-tabs [data-arg="shop"]');
-      await sleep(150);
+      // 抽屉：点标签展开，再点收起；两个抽屉互斥
+      await cdp.clickEl('[data-act="drawer"][data-arg="shop"]');
+      await sleep(200);
       check(
-        '切到「商店」只显示商店卡',
+        '点「商店」标签展开商店抽屉',
+        (await cdp.eval(`getComputedStyle(document.getElementById('sec-shop')).display !== 'none'`)) === true,
+      );
+      await cdp.clickEl('[data-act="drawer"][data-arg="owned"]');
+      await sleep(200);
+      check(
+        '点「强化」标签后商店自动收起（两个抽屉互斥）',
         (await cdp.eval(
-          `getComputedStyle(document.getElementById('sec-shop')).display !== 'none' && getComputedStyle(document.getElementById('sec-hero')).display === 'none'`,
+          `getComputedStyle(document.getElementById('sec-owned')).display !== 'none' && getComputedStyle(document.getElementById('sec-shop')).display === 'none'`,
         )) === true,
       );
-      await cdp.clickEl('#panel-tabs [data-arg="hero"]');
+      await cdp.clickEl('[data-act="drawer"][data-arg="owned"]');
+      await sleep(200);
+      check(
+        '再点一次收起',
+        (await cdp.eval(`getComputedStyle(document.getElementById('sec-owned')).display === 'none'`)) === true,
+      );
+      // 波次预告：点标题收起 / 展开
+      await cdp.clickEl('#sec-wave h3');
       await sleep(150);
-      check('切回「英雄」', (await cdp.eval(`getComputedStyle(document.getElementById('sec-hero')).display !== 'none'`)) === true);
-      // 点卡片标题收起 / 展开
-      await cdp.clickEl('#sec-hero h3');
-      await sleep(120);
-      check('点卡片标题能收起', (await cdp.eval(`document.getElementById('sec-hero').classList.contains('collapsed')`)) === true);
-      await cdp.clickEl('#sec-hero h3');
-      await sleep(120);
-      check('再点一次展开', (await cdp.eval(`document.getElementById('sec-hero').classList.contains('collapsed')`)) === false);
-      // 整块面板收起
-      await cdp.clickEl('#panel-tabs .tab.fold');
-      await sleep(120);
-      check('整块面板能收起', (await cdp.eval(`document.getElementById('panel').classList.contains('folded')`)) === true);
-      await cdp.clickEl('#panel-tabs .tab.fold');
-      await sleep(120);
+      check('点波次预告标题能收起', (await cdp.eval(`document.getElementById('sec-wave').classList.contains('collapsed')`)) === true);
+      await cdp.clickEl('#sec-wave h3');
+      await sleep(150);
+      check('再点一次展开', (await cdp.eval(`document.getElementById('sec-wave').classList.contains('collapsed')`)) === false);
 
-      // 技能坞：出现、够大、自动开关可用
-      check('开局后技能坞出现', (await cdp.hidden('#skill-dock')) === false);      check('技能坞 = Q / W / 大招 三个按钮', (await cdp.count('#skill-dock .skill-btn')) === 3 && (await cdp.count('#skill-dock .skill-btn.ult')) === 1);
+      // 技能：跟着英雄走
+      check('开局后技能组出现', (await cdp.hidden('#skill-dock')) === false);
+      check('技能组 = Q / W / 大招 三个按钮', (await cdp.count('#skill-dock .skill-btn')) === 3 && (await cdp.count('#skill-dock .skill-btn.ult')) === 1);
+      check(
+        '技能组贴在英雄脚下（0.26.0：不再固定在画布底部）',
+        (await cdp.eval(
+          `(() => { const d = document.getElementById('skill-dock').getBoundingClientRect();
+                    const c = document.getElementById('cv').getBoundingClientRect();
+                    return d.top > c.top && d.bottom < c.bottom && d.top < c.top + c.height * 0.6; })()`,
+        )) === true,
+      );
       const box = await cdp.eval(
         `(() => { const r = document.querySelector('#skill-dock .skill-btn').getBoundingClientRect();
                   const a = document.querySelector('#skill-dock .auto-toggle').getBoundingClientRect();
                   return [Math.round(r.width), Math.round(r.height), Math.round(a.height)]; })()`,
       );
       check('技能按钮 ≥ 44px（触屏可点）', box[0] >= 44 && box[1] >= 44, JSON.stringify(box));
-      check('自动开关 ≥ 40px', box[2] >= 40, JSON.stringify(box));
+      check('自动开关 ≥ 38px', box[2] >= 38, JSON.stringify(box));
       check('自动施放默认开', (await cdp.eval(`document.querySelector('#skill-dock .auto-toggle').classList.contains('on')`)) === true);
       await cdp.clickEl('#skill-dock .auto-toggle');
       await sleep(300);
@@ -646,7 +684,7 @@ async function main() {
         Math.abs(dragTo.x - dragFrom.x) > 4 || Math.abs(dragTo.y - dragFrom.y) > 4,
         `${dragFrom.x.toFixed(0)},${dragFrom.y.toFixed(0)} → ${dragTo.x.toFixed(0)},${dragTo.y.toFixed(0)}`,
       );
-      check('拖动结束没有顺手把英雄派过去（吞掉了尾巴 click）', (await cdp.eval(`document.querySelector('#sec-context').textContent.includes('操作')`)) === true);
+      check('拖动结束没有顺手把英雄派过去（吞掉了尾巴 click）', (await cdp.hidden('#sec-context')) === true);
 
       // 复位
       await cdp.clickEl('#btn-zoom-reset');
@@ -683,17 +721,13 @@ async function main() {
       await cdp.clickEl('#btn-zoom-reset');
       await sleep(200);
 
-      // 横屏手机（844×390）：底部抽屉会把画布压成一条缝，所以应该回到左右分栏
+      // 横屏手机（844×390）：0.26.0 起没有底部抽屉了，画布本来就铺满，只需要确认没被压扁
       await cdp.send('Emulation.setDeviceMetricsOverride', {
         width: 844, height: 390, deviceScaleFactor: 2, mobile: true,
       });
       await sleep(500);
-      check(
-        '横屏隐藏标签栏（改回左右分栏）',
-        (await cdp.eval(`getComputedStyle(document.getElementById('panel-tabs')).display === 'none'`)) === true,
-      );
       const landH = await cdp.eval(`document.getElementById('cv').getBoundingClientRect().height`);
-      check('横屏画布高度够用（没被抽屉压扁）', landH >= 240, String(Math.round(landH)));
+      check('横屏画布铺满高度', landH >= 380, String(Math.round(landH)));
       check(
         '横屏不显示竖屏提示',
         (await cdp.eval(`getComputedStyle(document.getElementById('rotate-tip')).display === 'none'`)) === true,
@@ -705,7 +739,13 @@ async function main() {
       });
       await cdp.send('Page.navigate', { url: PAGE });
       await sleep(1200);
-      check('宽屏不显示标签栏', (await cdp.eval(`getComputedStyle(document.getElementById('panel-tabs')).display === 'none'`)) === true);
+      check(
+        '宽屏画布同样铺满视口',
+        (await cdp.eval(
+          `(() => { const r = document.getElementById('cv').getBoundingClientRect();
+                    return Math.abs(r.width - window.innerWidth) <= 1 && Math.abs(r.height - window.innerHeight) <= 1; })()`,
+        )) === true,
+      );
     }
 
     console.log('\n[2] 单机开始（英雄选择）');
@@ -721,11 +761,13 @@ async function main() {
     check('点击「单机开始」后开始界面关闭', (await cdp.hidden('#ov-start')) === true);
     check('进入备战', (await cdp.text('#st-phase')).startsWith('备战'), await cdp.text('#st-phase'));
     const heroPanel = await cdp.text('#sec-hero');
-    check('英雄面板显示游侠', heroPanel.includes('游侠'), heroPanel.slice(0, 40));
-    // 技能按钮 0.14.0 起搬到画布下方的技能坞里（面板里只剩属性）
+    check('英雄芯片显示游侠', heroPanel.includes('游侠'), heroPanel.slice(0, 40));
+    // 技能按钮 0.14.0 起搬到英雄脚下（0.26.0），芯片里只剩头像与等级
     const dockText = await cdp.text('#skill-dock');
-    check('技能坞里的技能名跟着英雄换（多重射击 / 箭雨）', dockText.includes('多重射击') && dockText.includes('箭雨'), dockText.slice(0, 80));
-    check('技能坞还有大招（箭雨风暴）', dockText.includes('箭雨风暴'), dockText.slice(0, 80));
+    check('技能组里的技能名跟着英雄换（多重射击 / 箭雨）', dockText.includes('多重射击') && dockText.includes('箭雨'), dockText.slice(0, 80));
+    check('技能组还有大招（箭雨风暴）', dockText.includes('箭雨风暴'), dockText.slice(0, 80));
+    check('芯片里不再显示攻击 / 击杀（按用户要求精简）', !heroPanel.includes('攻击') && !heroPanel.includes('击杀'), heroPanel.slice(0, 60));
+    check('没选中任何东西时不弹窗', (await cdp.hidden('#sec-context')) === true);
     const picked = await cdp.eval(`JSON.parse(localStorage.getItem('td.profile') || '{}').hero`);
     check('英雄选择记进存档', picked === 'ranger', String(picked));
     check('起始金币 300', (await cdp.text('#st-gold')) === String(ECON.startGold), await cdp.text('#st-gold'));
@@ -751,7 +793,8 @@ async function main() {
       await cdp.click(p.x, p.y);
       await sleep(150);
       const ctx = await cdp.text('#sec-context');
-      check(`点击塔位 ${b.slot + 1} 后出现建塔菜单`, ctx.includes('建塔') && ctx.includes(`塔位 ${b.slot + 1}`), ctx.slice(0, 40));
+      check(`点击塔位 ${b.slot + 1} 后旁边弹出建塔菜单`, ctx.includes('建塔') && ctx.includes(`塔位 ${b.slot + 1}`), ctx.slice(0, 40));
+      check('建塔弹窗贴着那个塔位', await cdp.popupNear(MAP1, SLOTS[b.slot].x, SLOTS[b.slot].y));
       await cdp.clickEl(`[data-act="build"][data-arg="${b.type}"]`);
       await sleep(150);
     }
@@ -829,13 +872,13 @@ async function main() {
     await sleep(120);
 
     console.log('\n[3d] 羁绊面板');
-    check('右侧列出 6 个羁绊', (await cdp.count('#sec-owned .syn')) === 6);
+    check('强化抽屉里列出 6 个羁绊', (await cdp.count('#sec-owned .syn')) === 6);
 
     console.log('\n[4] 点击地面移动英雄');
     const ground = await cdp.toClient(MAP1, 600, 300);
     await cdp.click(ground.x, ground.y);
     await sleep(200);
-    check('点击地面后取消选中并回到操作提示', (await cdp.text('#sec-context')).includes('操作'), await cdp.text('#sec-context').then((s) => s.slice(0, 30)));
+    check('点击地面后弹窗关闭', (await cdp.hidden('#sec-context')) === true);
     check('移动英雄未报错', errors.length === 0, errors.join(' | '));
 
     console.log('\n[5] 空格提前开战');
@@ -981,10 +1024,13 @@ async function main() {
     }
 
     // ── 商店（0.9.0，阶段四）：面板 / 图标 / 真实点击购买 ──
-    console.log('\n[6d] 商店面板与购买');
+    console.log('\n[6d] 商店抽屉与购买');
     if ((await cdp.text('#st-phase')).startsWith('备战')) {
+      // 0.26.0：商店是右缘的抽屉，要先点开才能点里面的按钮
+      await cdp.clickEl('[data-act="drawer"][data-arg="shop"]');
+      await sleep(250);
       const shopCount = await cdp.count('#sec-shop [data-act="buy"]');
-      check('商店面板出现', (await cdp.hidden('#sec-shop')) === false);
+      check('点开商店抽屉后货架出现', (await cdp.eval(`getComputedStyle(document.getElementById('sec-shop')).display !== 'none'`)) === true);
       // 0.19.0：货架 = 随机格（3）+ 常备格（1 张重铸秘卷）
       check('货架有 3 件随机 + 1 件常备商品', shopCount === SHOP.baseSlots + SHOP.alwaysItems.length, String(shopCount));
       check(

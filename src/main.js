@@ -663,9 +663,13 @@ function syncZoomBadge() {
   badge.classList.toggle('hidden', !show);
 }
 
-canvas.addEventListener(
+// 0.26.0：滚轮挂在 #app 上而不是画布上 —— 现在界面件浮在地图上，
+// 鼠标停在英雄脚下的技能组上时也该能缩放地图。
+// 例外：能滚动的容器（抽屉内容、浮层）里滚轮是「滚动」，不缩放。
+$('app').addEventListener(
   'wheel',
   (ev) => {
+    if (ev.target.closest('.drawer-body, .sheet')) return;
     ev.preventDefault();
     // 指数缩放：deltaY 大也不会有突兀的一跳
     renderer.zoomTo(renderer.zoom * Math.exp(-ev.deltaY * 0.0016), ev.clientX, ev.clientY);
@@ -822,6 +826,41 @@ window.addEventListener('keydown', (ev) => {
 
 window.addEventListener('resize', () => renderer.resize());
 
+// ───────────────────────── 界面锚点（0.26.0） ─────────────────────────
+
+/**
+ * 每帧把「跟着地图走的界面件」摆到位：英雄脚下的头像 + 技能、选中塔位 / 塔旁边的弹窗。
+ *
+ * 偏移先在**逻辑坐标**里算，再用渲染层的 `toClient` 换算 —— 这样缩放 / 平移之后
+ * 依然贴得准；自己拿 `rect.width / 960` 去算会在有留边或放大时点歪（架构铁律第 4 条）。
+ */
+function syncAnchors(g, drawDt) {
+  if (!session || !state.started) return;
+  const p = g.players[g.viewPid];
+  let hero = null;
+  if (p) {
+    const pos = renderer.heroPos(g, p, drawDt);
+    // 脚下 +30 逻辑像素（血条画在 19–25，再往下留空隙）；头顶 -46（精灵高约 40）；中心给左右两侧用
+    const [below, above, center] = renderer.toClientMany([
+      { x: pos.x, y: pos.y + 30 },
+      { x: pos.x, y: pos.y - 46 },
+      { x: pos.x, y: pos.y },
+    ]);
+    hero = { below, above, center };
+  }
+  let ctx = null;
+  if (sel.towerId) {
+    const t = g.towers.find((x) => x.id === sel.towerId);
+    if (t) ctx = renderer.toClient(t.x, t.y);
+  } else if (sel.slot >= 0) {
+    const s = g.map.slotById(sel.slot);
+    if (s) ctx = renderer.toClient(s.x, s.y);
+  }
+  // 全部塔位的屏幕坐标：英雄脚下的技能组要避开它们（不能抢走「点塔位」这个操作）
+  const slots = renderer.toClientMany(g.map.slots);
+  hud.setAnchors({ hero, ctx, slots });
+}
+
 // ───────────────────────── 主循环 ─────────────────────────
 
 /**
@@ -898,6 +937,7 @@ function frameBody(now) {
 
   hud.setSelection(sel);
   hud.refresh();
+  syncAnchors(g, drawDt);
 
   /**
    * 只在**这一帧完整跑完**之后才计数：e2e 用它判定「画面有没有卡死」
