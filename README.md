@@ -2,6 +2,8 @@
 
 一个**零依赖、零构建**的网页塔防：Canvas 2D + 原生 ES Module，打开就能玩，支持 **1–4 人联机合作**（服务器权威 + WebSocket）、58 张卡牌的肉鸽抽卡、4 张地图 + 3 种模式（标准 / 无尽 / Plus）、3 位英雄、8 座塔、商店与局外成长。
 
+**▶ [在线试玩（单机 / GitHub Pages）](https://t2596.github.io/coop-roguelike-td/)** —— 联机模式需要本地起 `node server/server.mjs`（Pages 只托管静态文件）。
+
 ![单机实战](docs/images/plus.jpg)
 
 > 全部美术是代码画出来的扁平矢量（SVG 路径数据 + Canvas 2D），没有一个位图素材、没有一张贴图。
