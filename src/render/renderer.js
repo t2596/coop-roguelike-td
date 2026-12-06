@@ -1449,7 +1449,8 @@ export class Renderer {
     for (const z of game.zones) {
       if (z.kind === 'firestorm') {
         const left = z.until - game.time;
-        const a = Math.min(1, left / 0.5);
+        // 夹到 0–1：`left` 可能是负数（已过期的那一帧），负数会拼出非法颜色串
+        const a = clamp(left / 0.5, 0, 1);
         ctx.beginPath();
         ctx.arc(z.x, z.y, z.radius, 0, TAU);
         ctx.fillStyle = `rgba(239,159,39,${0.16 * a})`;
@@ -1469,9 +1470,18 @@ export class Renderer {
           });
         }
       } else if (z.kind === 'meteor') {
-        const total = 1.0;
-        const left = Math.max(0, z.until - game.time);
-        const k = 1 - left / total;
+        /**
+         * 落地进度：0 = 还挂在天上（刚标记落点），1 = 砸到地上。
+         *
+         * ⚠️ 0.25.2 修的崩溃：这里原来写死 `total = 1.0`、`k = 1 - left / total`，
+         * 而大招「陨石雨」的三颗是**错开落地**的（`gap = 0.35`，第三颗 `until` 在 1.25 秒后），
+         * 于是 `k = -0.25` → `z.radius * k` 是负半径 → `ctx.arc()` 抛 IndexSizeError →
+         * 整个 `draw()` 中断 → `frame()` 没走到 `requestAnimationFrame` → **游戏直接卡死**。
+         * 所以：用「下落窗口」算进度并夹到 0–1，负数永远不可能出现。
+         */
+        const foll = 0.9; // 最后 0.9 秒才是「下落」阶段
+        const left = z.until - game.time;
+        const k = clamp(1 - left / foll, 0, 1);
         ctx.beginPath();
         ctx.arc(z.x, z.y, z.radius, 0, TAU);
         ctx.setLineDash([6, 5]);
@@ -1480,7 +1490,7 @@ export class Renderer {
         ctx.stroke();
         ctx.setLineDash([]);
         ctx.beginPath();
-        ctx.arc(z.x, z.y, z.radius * k, 0, TAU);
+        ctx.arc(z.x, z.y, Math.max(0.1, z.radius * k), 0, TAU);
         ctx.fillStyle = 'rgba(216,90,48,0.14)';
         ctx.fill();
         // 十字准星
@@ -1492,8 +1502,9 @@ export class Renderer {
         ctx.strokeStyle = 'rgba(216,90,48,0.9)';
         ctx.lineWidth = 1.4;
         ctx.stroke();
-        // 下落的陨石
-        if (k < 0.92) {
+        // 下落的陨石：只在下落窗口里画（还早的那几颗只显示落点准星，
+        // 否则三颗陨石会同时挂在天上，看不出「一颗接一颗」）
+        if (k > 0 && k < 0.92) {
           const d = (1 - k) * 260;
           const mx = z.x + d * 0.5;
           const my = z.y - d;

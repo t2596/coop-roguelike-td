@@ -824,7 +824,13 @@ window.addEventListener('resize', () => renderer.resize());
 
 // ───────────────────────── 主循环 ─────────────────────────
 
-function frame(now) {
+/**
+ * 一帧的全部工作。**拆成独立函数是为了让崩溃能被兜住**（0.25.2）：
+ * 之前 `renderer.draw()` 抛出过一次（陨石雨第三颗算出了负半径 → `ctx.arc` 抛
+ * IndexSizeError），异常一出，函数末尾的 `requestAnimationFrame(frame)` 就没执行，
+ * 主循环彻底断掉 —— 玩家看到的就是「卡死」。
+ */
+function frameBody(now) {
   const dtReal = Math.min(0.1, (now - last) / 1000);
   last = now;
   const g = currentGame();
@@ -893,7 +899,32 @@ function frame(now) {
   hud.setSelection(sel);
   hud.refresh();
 
-  requestAnimationFrame(frame);
+  /**
+   * 只在**这一帧完整跑完**之后才计数：e2e 用它判定「画面有没有卡死」
+   * （渲染抛异常时这个数会停住）。纯只读的测试镜像，和 `dataset.cam` 同一个性质。
+   */
+  canvas.dataset.frames = String((Number(canvas.dataset.frames) || 0) + 1);
+}
+
+/** 渲染异常计数（只在控制台报前 3 次，之后只累加），暴露在 `canvas.dataset.frameErrors` */
+let frameErrors = 0;
+function reportFrameError(err) {
+  frameErrors += 1;
+  canvas.dataset.frameErrors = String(frameErrors);
+  if (frameErrors <= 3) console.error(`[frame] 第 ${frameErrors} 次渲染异常，已跳过这一帧保持循环：`, err);
+}
+
+function frame(now) {
+  try {
+    frameBody(now);
+  } catch (err) {
+    // 一帧画崩不该让整个游戏停摆：记下来、跳过这一帧、继续下一帧。
+    // 注意仍然走 console.error —— e2e 的「控制台无 error」会因此失败，这是故意的：
+    // 玩家不该被卡死，但开发时必须知道这里崩过。
+    reportFrameError(err);
+  } finally {
+    requestAnimationFrame(frame);
+  }
 }
 
 requestAnimationFrame(frame);

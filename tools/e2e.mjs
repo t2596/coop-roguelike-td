@@ -874,6 +874,21 @@ async function main() {
       await cdp.eval(`document.querySelector('#skill-dock .skill-btn.ult .left').textContent`),
     );
 
+    // 0.25.2 的回归：陨石雨的第三颗要 1.25 秒后才落地，之前那段代码把「落地进度」算成了负数
+    // → `ctx.arc` 抛 IndexSizeError → 主循环断掉 → 整个游戏卡死（用户实测「手机上开大直接卡死」）。
+    // 这里跨过 1.25 秒再看两件事：帧数还在涨、没有渲染异常。
+    {
+      const f0 = Number(await cdp.eval(`document.getElementById('cv').dataset.frames || 0`));
+      await sleep(1600);
+      const f1 = Number(await cdp.eval(`document.getElementById('cv').dataset.frames || 0`));
+      check('大招落地后画面没有卡死（帧号继续前进）', f1 - f0 > 30, `${f0} → ${f1}`);
+      check(
+        '大招落地后没有渲染异常',
+        (await cdp.eval(`document.getElementById('cv').dataset.frameErrors || '0'`)) === '0',
+        await cdp.eval(`document.getElementById('cv').dataset.frameErrors`),
+      );
+    }
+
     await cdp.clickEl('#btn-speed');
     await cdp.clickEl('#btn-speed');
     check('倍速切到 3×', (await cdp.text('#btn-speed')) === '3×', await cdp.text('#btn-speed'));

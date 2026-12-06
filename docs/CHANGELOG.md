@@ -2838,3 +2838,73 @@ Plus --only balanced --runs 100 → 72.0%（100 局的噪声，300 局基准仍�
 ### 验证
 
 - 这条提交本身就是按 §6.1 走的：文档写完 → `git commit` → `git push origin main` → `git status -sb` 无 `ahead`。
+---
+
+## [0.25.2] 2026-12-06 — 修复：放大招直接卡死（`ctx.arc` 负半径打断主循环）
+
+**用户报告：「在手机上用烈焰术士开大，会直接卡死」。**
+
+### 根因（不是性能问题，是崩溃）
+
+`renderer.drawZones()` 画陨石落点时写了：
+
+```js
+const total = 1.0;
+const left = Math.max(0, z.until - game.time);  // 三颗里第三颗的 until 在 1.25 秒后
+const k = 1 - left / total;                     // → 1 - 1.25 = -0.25
+ctx.arc(z.x, z.y, z.radius * k, ...)            // → 半径 -27.5
+```
+
+`ctx.arc()` 收到负半径会抛 `IndexSizeError`（浏览器实测报文：
+`Failed to execute 'arc': The radius provided (-22) is negative`）。异常从 `draw()` 冒出去，
+`frame()` 末尾的 `requestAnimationFrame(frame)` 就没执行 —— **主循环彻底断掉**，
+画面定格在最后一帧，玩家看到的就是「卡死」。sim 也一起停了，因为 tick 和渲染在同一个循环里。
+
+**为什么是「手机」**：其实桌面也必现（我用 CDP 探针在 1280×900 上复现了同一条异常）。
+只是手机上更容易刚好在放大招时看画面，而且手机没有控制台、看不出是崩了。
+
+**触发条件**：烈焰术士的大招「陨石雨」是**错开落地**的（`gap: 0.35`），
+第三颗的 `until = time + 1.25`，超过了写死的 1 秒窗口。所以只有这个大招会炸，Q / W 不会。
+
+### 修复
+
+1. **`drawZones` 的陨石进度**改成按「下落窗口 0.9 秒」算，并夹到 `[0, 1]`：
+   `const k = clamp(1 - left / 0.9, 0, 1)`；半径再兜一层 `Math.max(0.1, ...)`。
+   顺带把「下落的陨石」限制成只在 `k > 0` 时画 —— 之前三颗会同时挂在天上，看不出是一颗接一颗。
+2. **`firestorm` 的 alpha** 也夹到 `[0, 1]`：`left` 可能是负数，负数会拼出非法颜色串
+   （不抛异常，但会让上一次的 fillStyle 残留）。
+3. **主循环加固**（这类问题真正的教训）：`main.js` 把一帧的工作拆成 `frameBody(now)`，
+   外面套 `try / catch / finally`，**`finally` 里无条件 `requestAnimationFrame(frame)`**。
+   以后渲染层再崩，玩家只是掉一帧，而不是整局游戏死掉。
+   异常仍然走 `console.error`（前 3 次），并累加到 `canvas.dataset.frameErrors` ——
+   **e2e 的「控制台无 error」会因为崩溃失败，这是故意的**：玩家不该被卡死，但开发必须知道。
+
+### 新增：帧号的只读测试镜像
+
+`canvas.dataset.frames` 只在**一帧完整跑完**之后 +1（和已有的 `dataset.cam` 同一个性质，
+纯只读、不参与逻辑）。渲染崩了它就不涨，于是「画面有没有卡死」变成可断言的东西。
+
+e2e 加了两条回归（大招那段之后，跨过第三颗落地）：
+
+```
+✓ 大招落地后画面没有卡死（帧号继续前进）
+✓ 大招落地后没有渲染异常
+```
+
+### 验证
+
+- 复现：修复前 `node tools/shot.mjs --eval ...` 的探针报
+  `IndexSizeError: ... radius (-22) is negative at Renderer.drawZones (renderer.js:1483)`。
+- 修复后同一探针（1280×900 与 **390×844 手机视口**各跑一次）：
+  `game frames: 203 → 336（2.2 秒 133 帧，≈60fps）frameErrors: 0 → 0` → `ALIVE`。
+  手机上大招正常进入冷却（截图 `shots/ult-mobile.png` 里显示剩余 92 秒）。
+- `selftest` 646 ✓ / `nettest` 70 ✓ / `e2e` **169** ✓（+2 条卡死回归）。
+- 所有自动化断言里，**只有 e2e 能抓到这个 bug**（sim 层完全正常，崩溃发生在 canvas 层）——
+  这也是为什么 0.25.2 之后「卡死」必须由 `dataset.frames` 来判定。
+
+### 教训
+
+**Canvas 的 API 对参数有硬约束，负数半径 / 负的渐变半径会直接抛异常；而渲染循环里的异常会静默地杀掉整个游戏。**
+两条规矩记进 HANDOFF §3.5：
+1. **画之前先夹**：任何「进度 × 尺寸」算出来的半径，一律 `clamp(...)` 或 `Math.max(0.1, ...)`。
+2. **一帧的异常不许打断主循环**：`try/finally` + 无条件续帧，崩溃要报错（可被 CI 抓到）但不能让玩家卡死。
