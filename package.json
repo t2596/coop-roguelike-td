@@ -1,0 +1,28 @@
+{
+  "name": "coop-roguelike-td",
+  "version": "0.25.0",
+  "private": true,
+  "type": "module",
+  "description": "零依赖的网页联机肉鸽塔防：Canvas 2D + 原生 ES Module，1-4 人合作 / 58 张卡 / 4 张地图 / 3 种模式",
+  "keywords": [
+    "tower-defense",
+    "roguelike",
+    "canvas",
+    "game",
+    "co-op",
+    "websocket",
+    "vanilla-js"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node tools/serve.mjs",
+    "online": "node server/server.mjs",
+    "test": "node tools/selftest.mjs",
+    "test:net": "node tools/nettest.mjs",
+    "test:e2e": "node tools/e2e.mjs",
+    "balance": "node tools/balance.mjs --runs 300 --stats"
+  }
+}

@@ -1,0 +1,21 @@
+# 依赖 / 构建产物（本项目零依赖，写了只是防止以后加工具时误提交）
+node_modules/
+dist/
+build/
+
+# 截图与测试产物（README 用的图已经在 docs/images/ 里）
+shots/
+e2e-shots/
+
+# 编辑器 / 工具状态
+.workbuddy/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 本地临时文件
+*.log
+*.tmp
+.env
+.env.*

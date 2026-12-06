@@ -1,0 +1,1249 @@
+:root {
+  --bg: #f4f2ec;
+  --surface: #ffffff;
+  --surface-2: #f1efe8;
+  --border: #dedbd2;
+  --text: #2c2c2a;
+  --text-soft: #5f5e5a;
+  --text-hint: #888780;
+  --accent: #378add;
+  --accent-soft: #e6f1fb;
+  --good: #1d9e75;
+  --bad: #e24b4a;
+  --warn: #ba7517;
+  --radius: 10px;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.6 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+#app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  /* 0.14.0：窄屏不再强制 1180px（那会让手机直接横向滚动）。
+     桌面上限由内容决定，窄屏走下面的媒体查询。 */
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* ───────── HUD ───────── */
+
+#hud {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  flex: none;
+}
+
+.hud-left, .hud-right {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.brand {
+  font-size: 15px;
+  font-weight: 500;
+  margin-right: 6px;
+}
+.brand span {
+  font-size: 11px;
+  color: var(--text-hint);
+  font-weight: 400;
+  margin-left: 4px;
+}
+
+.stat {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.stat-label { color: var(--text-hint); font-size: 12px; }
+.stat-value { font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
+
+.phase {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: #0c447c;
+  font-size: 12px;
+  font-weight: 500;
+}
+.phase.combat { background: #fcebeb; color: #791f1f; }
+.phase.settle { background: #eaf3de; color: #27500a; }
+.phase.draft { background: #eeedfe; color: #3c3489; }
+
+/* ───────── 主体 ───────── */
+
+main {
+  flex: 1;
+  display: flex;
+  gap: 14px;
+  padding: 14px;
+  min-height: 0;
+}
+
+#stage {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#cv {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: default;
+  /* 触屏：画布上不做滚动 / 缩放，否则拖一下英雄会连带页面滚动 */
+  touch-action: none;
+}
+
+#panel {
+  width: 300px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+}
+
+.card h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-soft);
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.card h3 em {
+  font-style: normal;
+  font-weight: 400;
+  color: var(--text-hint);
+  font-size: 12px;
+}
+
+.hint { color: var(--text-hint); font-size: 12px; margin: 0; }
+
+/* ───────── 英雄 ───────── */
+
+.hpbar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  overflow: hidden;
+  margin: 6px 0 10px;
+}
+.hpbar > i {
+  display: block;
+  height: 100%;
+  background: var(--good);
+  transition: width 0.12s linear;
+}
+.hpbar.low > i { background: var(--bad); }
+
+.kv {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.kv div {
+  background: var(--surface-2);
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+.kv span { display: block; font-size: 11px; color: var(--text-hint); }
+.kv b { font-weight: 500; font-variant-numeric: tabular-nums; }
+
+.skill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  margin-top: 6px;
+  padding: 7px 10px;
+}
+.skill .key {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 500;
+  flex: none;
+}
+.skill .nm { flex: 1; }
+.skill .nm small { display: block; color: var(--text-hint); font-size: 11px; line-height: 1.4; }
+.skill .cd { font-variant-numeric: tabular-nums; color: var(--text-soft); font-size: 12px; }
+.skill.ready { border-color: var(--accent); background: var(--accent-soft); }
+
+/* ───────── 按钮 ───────── */
+
+.btn {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 5px 12px;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+}
+.btn:hover:not(:disabled) { background: var(--surface-2); border-color: #c9c5ba; }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary:hover:not(:disabled) { background: #2f7ac6; }
+.btn.big { padding: 9px 28px; font-size: 15px; font-weight: 500; }
+.btn.danger { color: var(--bad); }
+.btn.block { width: 100%; margin-top: 8px; }
+
+/* ───────── 建塔 / 塔信息 ───────── */
+
+.build-list { display: flex; flex-direction: column; gap: 6px; }
+.build-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  text-align: left;
+  padding: 7px 10px;
+}
+.build-item .dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex: none;
+}
+.build-item .info { flex: 1; }
+.build-item .info small { display: block; color: var(--text-hint); font-size: 11px; line-height: 1.4; }
+.build-item .cost { font-variant-numeric: tabular-nums; font-weight: 500; }
+
+/* ───────── 商店（阶段四） ───────── */
+/* 商品图标用暖色底，和建塔菜单的草地绿底区分开：一眼能看出这是「买」不是「建」 */
+.shop-item .ico {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: #f6ead2;
+  border: 1px solid #e0cba3;
+}
+.shop-item .cost {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  color: #854f0b;
+}
+.shop-item .cost.off { color: var(--text-hint); }
+.shop-item .shop-state { font-size: 10px; font-weight: 400; color: var(--text-hint); }
+.shop-item:disabled { opacity: 0.55; }
+.shop-foot { margin-top: 8px; }
+/* 非备战阶段把商店收成一行，把右栏空间让给英雄 / 塔信息 */
+#sec-shop.slim { padding-bottom: 8px; }
+#sec-shop.slim h3 { margin-bottom: 2px; }
+
+.stat-rows { display: flex; flex-direction: column; gap: 3px; margin: 6px 0 10px; }.stat-rows div { display: flex; justify-content: space-between; }
+.stat-rows span { color: var(--text-hint); }
+.stat-rows b { font-weight: 500; font-variant-numeric: tabular-nums; }
+
+/* ───────── 已拥有卡牌 ───────── */
+
+.owned-list { display: flex; flex-wrap: wrap; gap: 5px; }
+.chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+.chip.rare { background: #e6f1fb; border-color: #b5d4f4; color: #0c447c; }
+.chip.epic { background: #eeedfe; border-color: #cecbf6; color: #3c3489; }
+.chip.legend { background: #faeeda; border-color: #fac775; color: #633806; }
+
+/* ───────── 协同羁绊 ───────── */
+
+.syn-list { display: flex; flex-direction: column; gap: 4px; }
+.syn {
+  background: var(--surface-2);
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.syn.on { border-color: var(--border); background: var(--surface); }
+.syn-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+.syn-head i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex: none;
+}
+.syn-head b {
+  margin-left: auto;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-soft);
+}
+.syn-desc {
+  display: block;
+  color: var(--text-hint);
+  font-size: 11px;
+  line-height: 1.35;
+}
+.syn-desc em { font-style: normal; color: #27500a; }
+
+/* ───────── 波次预告 ───────── */
+
+.wave-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.tag {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  font-size: 12px;
+}
+.tag.warn { background: #fcebeb; color: #791f1f; }
+
+/* ───────── 通用隐藏 ───────── */
+/* 之前只有 .overlay.hidden / .toast.hidden，联机新增的按钮与面板也用 .hidden */
+.hidden { display: none !important; }
+
+/* ───────── 浮层 ───────── */
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  background: rgba(244, 242, 236, 0.82);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+.overlay.hidden { display: none; }
+
+.sheet {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 26px 30px;
+  max-width: 460px;
+  width: 100%;
+  text-align: center;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.08);
+}
+.sheet.wide { max-width: 920px; }
+.sheet h1 { margin: 0 0 4px; font-size: 22px; font-weight: 500; }
+.sheet h2 { margin: 0 0 16px; font-size: 15px; font-weight: 500; }
+.sheet .sub { margin: 0 0 16px; color: var(--text-hint); }
+
+.rules {
+  text-align: left;
+  margin: 0 0 20px;
+  padding-left: 18px;
+  color: var(--text-soft);
+}
+.rules li { margin-bottom: 4px; }
+.rules b {
+  display: inline-block;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-2);
+  font-weight: 500;
+  color: var(--text);
+}
+
+/* ───────── 选卡 ───────── */
+
+.cards {
+  display: grid;
+  /* 命运骰子会给 4 张，用 auto-fit 而不是写死 3 列 */
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.pick-wrap { display: flex; flex-direction: column; gap: 6px; }
+.pick {
+  font: inherit;
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 14px 16px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 168px;
+  flex: 1;
+  transition: transform 0.12s, border-color 0.12s, box-shadow 0.12s;
+}
+.pick:hover {
+  transform: translateY(-3px);
+  border-color: var(--accent);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.07);
+}
+.pick .dir {
+  font-size: 11px;
+  color: var(--text-hint);
+  display: flex;
+  justify-content: space-between;
+}
+.pick .nm { font-size: 16px; font-weight: 500; }
+.pick .ds { color: var(--text-soft); flex: 1; }
+.pick .stack { font-size: 11px; color: var(--text-hint); }
+.pick-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-soft);
+}
+.pick-tags i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  margin-right: 3px;
+}
+.pick-syn {
+  font-size: 11px;
+  line-height: 1.45;
+  color: #27500a;
+  background: #eaf3de;
+  border-radius: 5px;
+  padding: 3px 6px;
+}
+.lock-btn { font-size: 12px; padding: 4px 8px; }
+.lock-btn.on { border-color: var(--accent); background: var(--accent-soft); color: #0c447c; }
+
+.pick.common { border-top: 3px solid #888780; }
+.pick.rare { border-top: 3px solid #378add; }
+.pick.epic { border-top: 3px solid #7f77dd; }
+.pick.legend { border-top: 3px solid #ef9f27; }
+
+.rar-common { color: #5f5e5a; }
+.rar-rare { color: #185fa5; }
+.rar-epic { color: #534ab7; }
+.rar-legend { color: #854f0b; }
+
+.draft-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+}
+
+/* ───────── 结算提示 ───────── */
+
+.toast {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 6px 16px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.07);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  white-space: nowrap;
+  max-width: calc(100% - 24px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.toast.hidden { display: none; }
+.toast b { font-weight: 500; }
+.toast .plus { color: #854f0b; }
+.toast .ok { color: #27500a; }
+
+.end-stats {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin: 0 0 20px;
+  text-align: left;
+}
+.end-stats div {
+  background: var(--surface-2);
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+.end-stats span { display: block; font-size: 11px; color: var(--text-hint); }
+.end-stats b { font-weight: 500; font-variant-numeric: tabular-nums; }
+
+/* ───────── 开始界面 / 联机大厅 ───────── */
+
+.start-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.field {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  color: var(--text-soft);
+}
+.field input,
+.room-input {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 5px 10px;
+  outline: none;
+}
+.field input { width: 180px; }
+.room-input { width: 92px; text-transform: uppercase; letter-spacing: 2px; text-align: center; }
+.field input:focus,
+.room-input:focus { border-color: var(--accent); }
+
+.room-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 14px 0 10px;
+  max-height: 220px;
+  overflow-y: auto;
+  text-align: left;
+}
+.room-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+.room-item b { font-size: 15px; letter-spacing: 2px; font-weight: 500; }
+.room-item span { flex: 1; color: var(--text-soft); font-size: 12px; }
+
+.room-code {
+  font-size: 13px;
+  color: var(--text-hint);
+  margin-bottom: 12px;
+}
+.room-code b {
+  font-size: 26px;
+  letter-spacing: 6px;
+  color: var(--text);
+  font-weight: 500;
+  margin-left: 6px;
+}
+
+.seat-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.seat {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--surface-2);
+  border-radius: 8px;
+  padding: 6px 10px;
+  text-align: left;
+}
+.seat > i,
+.mate > i,
+.contrib-row > i {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex: none;
+}
+.seat .nm { flex: 1; font-weight: 500; }
+.seat .lane { color: var(--text-hint); font-size: 12px; }
+
+/* ───────── 状态小标签 ───────── */
+
+.st {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-soft);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+.st.ok { background: #eaf3de; border-color: #c0dd97; color: #27500a; }
+.st.off { background: #fcebeb; border-color: #f7c1c1; color: #791f1f; }
+
+/* ───────── 队伍面板（联机） ───────── */
+
+.mate-list { display: flex; flex-direction: column; gap: 8px; }
+.mate {
+  display: grid;
+  grid-template-columns: 10px 1fr auto;
+  grid-template-areas: 'dot nm st' 'lv lv lv' 'hp hp hp';
+  column-gap: 8px;
+  row-gap: 2px;
+  align-items: center;
+  background: var(--surface-2);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 6px 9px 8px;
+}
+.mate.me { border-color: var(--accent); background: var(--surface); }
+.mate > i { grid-area: dot; }
+.mate .nm { grid-area: nm; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mate .lv { grid-area: lv; font-size: 11px; color: var(--text-hint); }
+.mate .hpbar { grid-area: hp; margin: 4px 0 0; height: 5px; }
+.mate .st { grid-area: st; }
+
+/* ───────── 赠卡 ───────── */
+
+.gift-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.gift-btn {
+  font-size: 12px;
+  padding: 4px 8px;
+  color: var(--text-soft);
+  border-style: dashed;
+}
+.gift-btn:hover:not(:disabled) { color: var(--text); border-style: solid; }
+
+#draft-wait { margin: 0 0 12px; }
+#draft-wait:empty { display: none; }
+
+/* ───────── 贡献占比（联机终局） ───────── */
+
+.contrib { text-align: left; margin: 0 0 18px; }
+.contrib h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-soft);
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.contrib h3 em { font-style: normal; font-weight: 400; color: var(--text-hint); font-size: 12px; }
+.contrib-list { display: flex; flex-direction: column; gap: 8px; }
+.contrib-row {
+  display: grid;
+  grid-template-columns: 10px auto 1fr auto;
+  grid-template-areas: 'dot nm bar pct' 'det det det det';
+  column-gap: 8px;
+  row-gap: 2px;
+  align-items: center;
+}
+.contrib-row > i { grid-area: dot; }
+.contrib-row .nm { grid-area: nm; font-weight: 500; }
+.contrib-row .bar {
+  grid-area: bar;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.contrib-row .bar > i { display: block; height: 100%; border-radius: 3px; }
+.contrib-row b { grid-area: pct; font-weight: 500; font-variant-numeric: tabular-nums; }
+.contrib-row .det { grid-area: det; font-size: 11px; color: var(--text-hint); }
+
+/* ───────── 美术图标（真正的 <svg>，与画布同一份路径数据） ───────── */
+
+.art { display: block; }
+.ico {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.build-item .ico {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  background: #cfe2b0;
+  border: 1px solid var(--border);
+}
+.hero-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.hero-head h3 { margin: 0; }
+.hero-head .ico {
+  width: 50px;
+  height: 50px;
+  border-radius: 8px;
+  background: #cfe2b0;
+  border: 1px solid var(--border);
+}
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 4px;
+}
+.tag .art { flex: none; }
+
+/* 音效 / 音乐开关：关掉时置灰 */
+.btn.off { color: var(--text-hint); background: var(--surface-2); }
+
+/* ───────── 局外成长（星尘 / 永久解锁） ───────── */
+
+.dust {
+  margin: 12px 0 0;
+  text-align: center;
+  font-size: 13px;
+  color: #854f0b;
+  font-variant-numeric: tabular-nums;
+}
+.meta-list { display: flex; flex-direction: column; gap: 8px; margin: 14px 0; }
+.meta-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.meta-row .info { flex: 1; }
+.meta-row .info b { font-weight: 500; }
+.meta-row .info small { display: block; color: var(--text-hint); font-size: 11px; line-height: 1.5; }
+.meta-row .lv {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--text-hint);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+.meta-row .lv b { color: var(--text); font-weight: 500; }
+.meta-row.done { border-color: #b5d4f4; background: #eef6fd; }
+.meta-row .btn { min-width: 96px; }
+#ov-meta .sheet h2 em {
+  font-style: normal;
+  font-size: 13px;
+  font-weight: 400;
+  color: #854f0b;
+  margin-left: 10px;
+}
+
+/* ───────── 英雄选择 ───────── */
+
+.hero-picks {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  margin: 14px 0 4px;
+}
+.hero-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 108px;
+  padding: 8px 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  transition: border-color 0.12s, background 0.12s;
+}
+.hero-pick:hover { border-color: #b5d4f4; background: #f4f9ff; }
+.hero-pick.on { border-color: var(--accent); background: #eaf3fd; box-shadow: 0 0 0 1px var(--accent) inset; }
+.hero-pick .ico { width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; }
+.hero-pick b { font-size: 13px; font-weight: 500; }
+.hero-pick small { font-size: 11px; color: var(--text-hint); }
+.room-hero { margin-top: 10px; }
+.room-hero h3 { margin: 0 0 2px; }
+
+/* ───────── 地图选择（0.13.0） ───────── */
+/* 开始界面比通用弹层宽一点：4 张地图卡横排需要空间。 */
+.start-sheet { max-width: 660px; }
+
+.map-picks {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  margin: 12px 0 4px;
+}
+.map-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 148px;
+  padding: 7px 7px 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  text-align: center;
+  transition: border-color 0.12s, background 0.12s;
+}
+.map-pick:hover { border-color: #b5d4f4; background: #f4f9ff; }
+.map-pick.on { border-color: var(--accent); background: #eaf3fd; box-shadow: 0 0 0 1px var(--accent) inset; }
+.map-pick .map-thumb {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+  background: #e9f0da;
+}
+.map-pick .map-name {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 13px;
+}
+.map-pick .map-name i {
+  font-style: normal;
+  font-size: 10px;
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  opacity: 0.85;
+}
+.map-pick small { font-size: 10px; color: var(--text-hint); font-variant-numeric: tabular-nums; }
+
+/* ════════════════════════════════════════════════════════════════
+   触屏 / 窄屏（0.14.0）
+   ────────────────────────────────────────────────────────────────
+   三条目标：
+     1. 手机上不用横向滚动，画布占主要面积
+     2. 战斗中用不到的面板收起来（不再把屏幕塞满）
+     3. 技能放到拇指够得着的地方（画布底部的技能坞）
+
+   断点：
+     ≤1000px  右栏变成底部抽屉 + 标签页（平板竖屏 / 手机）
+     ≤720px   单列排版、技能坞加大、选卡卡牌竖排
+     ≤520px   进一步压缩边距与字号
+
+   触屏判定用 `(pointer: coarse)`：触屏设备上的按钮一律 ≥40px 高。
+   ════════════════════════════════════════════════════════════════ */
+
+/* ───────── 技能坞：Q / W 自动 + R 手动大招 ───────── */
+.skill-dock {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.86);
+  border: 1px solid var(--border);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+  backdrop-filter: blur(6px);
+}
+/* 有任何浮层打开时把技能坞藏掉（浮层是关键决策，别让按钮抢注意力） */
+#stage:has(.overlay:not(.hidden)) .skill-dock { display: none; }
+
+.skill-btn {
+  position: relative;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: border-color 0.12s, box-shadow 0.12s, transform 0.08s;
+}
+.skill-btn:active:not(:disabled) { transform: scale(0.95); }
+.skill-btn .k { font-size: 13px; font-weight: 600; line-height: 1; }
+.skill-btn .n { font-size: 9px; color: var(--text-hint); line-height: 1.2; margin-top: 2px; }
+/* 冷却条：从底部往上填，比数字更好读 */
+.skill-btn .cdbar {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  background: rgba(0, 0, 0, 0.10);
+  pointer-events: none;
+  transition: height 0.1s linear;
+}
+.skill-btn .left {
+  position: absolute;
+  inset: 0;
+  display: none;
+  place-items: center;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-soft);
+  background: rgba(255, 255, 255, 0.55);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.skill-btn.cooling .left { display: grid; }
+.skill-btn.ready { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(55, 138, 221, 0.18); }
+/* 大招：更大、金色，视觉上要和 Q / W 明确区分开 */
+.skill-btn.ult {
+  width: 66px;
+  height: 66px;
+  border-width: 2px;
+  border-color: #d9a441;
+  background: linear-gradient(180deg, #fff8ea, #ffeccb);
+}
+.skill-btn.ult .k { color: #8a4b00; }
+.skill-btn.ult.ready { border-color: #b8740c; box-shadow: 0 0 0 3px rgba(239, 159, 39, 0.28); }
+.skill-btn.ult.cooling .left { background: rgba(255, 248, 234, 0.6); color: #8a4b00; }
+.skill-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* 「自动」开关：窄长条，状态一眼能看出来 */
+.auto-toggle {
+  align-self: center;
+  min-width: 56px;
+  min-height: 40px;
+  padding: 4px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-hint);
+  font: inherit;
+  font-size: 10px;
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.auto-toggle b { display: block; font-size: 12px; font-weight: 500; color: var(--text-soft); white-space: nowrap; }
+.auto-toggle.on { border-color: var(--accent); background: var(--accent-soft); color: #0c447c; }
+.auto-toggle.on b { color: #0c447c; }
+
+/* ───────── 面板折叠：点标题收起 / 展开 ───────── */
+.card h3 { cursor: pointer; user-select: none; }
+.card h3::after {
+  content: '▾';
+  font-size: 10px;
+  color: var(--text-hint);
+  margin-left: 6px;
+  transition: transform 0.15s;
+  flex: none;
+}
+.card.collapsed { padding-bottom: 10px; }
+.card.collapsed h3 { margin-bottom: 0; }
+.card.collapsed h3::after { transform: rotate(-90deg); }
+/* 收起的卡只留标题行。英雄卡 / 塔信息卡的标题嵌在 .hero-head 里，
+   所以「保留 .hero-head、只藏它里面的图标」才能露出标题。 */
+.card.collapsed > *:not(h3):not(.hero-head) { display: none; }
+.card.collapsed .hero-head > *:not(h3) { display: none; }
+.card.collapsed .hero-head { margin-bottom: 0; }
+
+/* ───────── 面板标签页（只在窄屏出现） ───────── */
+.panel-tabs { display: none; }
+.panel-tabs .tab {
+  flex: 1;
+  padding: 8px 4px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 9px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-soft);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.panel-tabs .tab.on { border-color: var(--accent); background: var(--accent-soft); color: #0c447c; font-weight: 500; }
+.panel-tabs .tab.fold { flex: 0 0 58px; }
+#panel.folded .card { display: none; }
+
+/* ───────── 触屏设备：所有按钮至少 40px 高 ───────── */
+@media (pointer: coarse) {
+  .btn { min-height: 40px; padding: 8px 14px; font-size: 14px; }
+  .btn.big { min-height: 46px; }
+  .build-item, .shop-item, .skill { min-height: 44px; }
+  .lock-btn { min-height: 34px; padding: 6px 10px; }
+  .chip { padding: 4px 9px; font-size: 12px; }
+  .pick { min-height: 0; }
+  .hud-right .btn { min-width: 54px; }
+}
+
+/* ───────── ≤1000px：右栏变底部抽屉 ───────── */
+@media (max-width: 1000px) {
+  #hud {
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    padding: 8px 10px;
+  }
+  .hud-left { flex-wrap: wrap; gap: 6px 12px; }
+  .hud-right { gap: 6px; flex-wrap: wrap; }
+  .brand { font-size: 14px; }
+  .brand span { display: none; }
+  .stat-label { font-size: 11px; }
+  .stat-value { font-size: 14px; }
+
+  main { flex-direction: column; gap: 8px; padding: 8px; }
+
+  #panel {
+    width: auto;
+    max-height: 44vh;
+    gap: 8px;
+    overflow-y: auto;
+    flex: none;
+  }
+  .panel-tabs {
+    display: flex;
+    gap: 6px;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--bg);
+    padding-bottom: 2px;
+  }
+  /* 标签页只显示对应分组；sec-context（建塔 / 塔信息）始终显示 —— 它是「刚点的那个塔位」的回执 */
+  #panel[data-tab] .card { display: none; }
+  #panel[data-tab='hero'] #sec-hero,
+  #panel[data-tab='shop'] #sec-shop,
+  #panel[data-tab='owned'] #sec-owned,
+  #panel[data-tab='status'] #sec-wave,
+  #panel[data-tab='status'] #sec-team,
+  #panel #sec-context { display: block; }
+  #panel.folded { max-height: none; overflow: hidden; }
+  #panel.folded .panel-tabs { position: static; }
+
+  .sheet { padding: 20px 18px; max-height: 86vh; overflow-y: auto; }
+  .sheet.wide { max-width: 100%; }
+  .start-sheet { max-width: 100%; }
+  .map-picks { flex-wrap: wrap; }
+  .hero-picks { flex-wrap: wrap; }
+  /* 窄屏上浮层铺满整个视口：否则开始界面被挤在画布那一小块里，
+     开始按钮会掉到可视区外面（0.14.0 实测 390×844 就是这样）。 */
+  .overlay { position: fixed; inset: 0; }
+}
+
+/* ───────── ≤720px：单列、技能坞加大 ───────── */
+@media (max-width: 720px) {
+  html, body { font-size: 13px; }
+  .hud-right .btn { font-size: 12px; }
+  #stage { min-height: 46vh; }
+  #panel { max-height: 40vh; }
+
+  .skill-dock { bottom: 8px; gap: 6px; padding: 5px 7px; border-radius: 14px; }
+  .skill-btn { width: 50px; height: 50px; }
+  .skill-btn.ult { width: 60px; height: 60px; }
+  .skill-btn .n { display: none; }
+  .auto-toggle { min-height: 44px; font-size: 10px; }
+
+  /* 英雄 / 地图卡片改成按比例分宽：固定 108px 在窄屏会掉行，白占一屏 */
+  .hero-pick { width: calc(33.33% - 6px); }
+  .map-pick { width: calc(50% - 4px); }
+
+  .cards { grid-template-columns: 1fr; }
+  .pick { min-height: 0; padding: 10px 12px; }
+  .pick .nm { font-size: 15px; }
+  .rules { font-size: 12px; }
+  /* 小屏只留前 4 条规则：不然开始按钮会被挤到屏幕外面去 */
+  .rules li:nth-child(n + 5) { display: none; }
+  /* 开始界面的主按钮钉在底部：内容再长也不用先滚再找「单机开始」。
+     底部留出和按钮条等高的内边距，滚到底时内容不会被按钮盖住。 */
+  .start-sheet { padding-bottom: 84px; }
+  .start-sheet .start-actions {
+    position: sticky;
+    bottom: -6px;
+    padding: 10px 0 4px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0), var(--surface) 40%);
+  }
+  .toast { font-size: 12px; }
+}
+
+/* ───────── ≤520px：小屏手机 ───────── */@media (max-width: 520px) {
+  main { padding: 6px; gap: 6px; }
+  #stage { min-height: 42vh; }
+  #panel { max-height: 38vh; }
+  .card { padding: 10px 11px; }
+  .hero-head .ico { width: 38px; height: 38px; }
+  .map-pick { width: calc(50% - 4px); }
+  .start-actions .btn.big { flex: 1 1 100%; }
+  .kv { grid-template-columns: repeat(3, 1fr); }
+  .sheet { padding: 16px 14px; border-radius: 12px; }
+  .sheet h1 { font-size: 19px; }
+}
+
+/* ───────── 缩放指示 + 竖屏提示（0.15.0） ───────── */
+
+/* 1× 时隐藏，放大后才出现：右下角，避开底部的技能坞 */
+.zoom-badge {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.1);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.zoom-badge b { font-weight: 500; color: var(--text-soft); }
+.zoom-reset {
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 10px;
+  min-height: 30px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-soft);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.zoom-reset:hover { background: var(--surface-2); }
+
+/* 竖屏提示：默认不显示，只在「窄屏 + 竖屏」出现；关掉一次就写进 localStorage */
+.rotate-tip {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 6;
+  display: none;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px 5px 12px;
+  border-radius: 999px;
+  background: rgba(44, 44, 42, 0.86);
+  color: #fff;
+  font-size: 12px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+}
+.rotate-tip.hidden { display: none !important; }
+.rotate-tip .tip-x {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+@media (max-width: 1000px) and (orientation: portrait) {
+  .rotate-tip { display: flex; }
+}
+@media (max-width: 520px) {
+  .zoom-badge { bottom: 8px; right: 8px; }
+  .zoom-reset { min-height: 34px; }
+}
+/* 窄屏把缩放指示挪到右上角：底部中间是技能坞，右下角会压住「自动」开关 */
+@media (max-width: 720px) {
+  .zoom-badge { top: 10px; right: 8px; bottom: auto; }
+}
+
+/* ───────── 横屏手机：矮而宽，不要底部抽屉 ─────────
+   844×390 实测：底部抽屉吃掉 44vh 之后画布只剩 ~135px 高，地图缩成一条缝。
+   横屏回到左右分栏（右栏窄一点），画布能拿回 300+ 的高度。 */
+@media (max-width: 1000px) and (orientation: landscape) and (max-height: 560px) {
+  main { flex-direction: row; align-items: stretch; }
+  #stage { min-height: 0; }
+  #panel {
+    width: 260px;
+    max-height: none;
+    overflow-y: auto;
+    flex: none;
+  }
+  .panel-tabs { display: none; }
+  /* 取消竖屏那套「标签页只显示一张卡」的规则 */
+  #panel[data-tab] .card { display: block; }
+  #panel.folded .card { display: none; }
+  #hud { padding: 6px 10px; }
+  .hud-left { gap: 4px 10px; }
+  .stat-label { font-size: 10px; }
+  .stat-value { font-size: 13px; }
+  .brand { font-size: 13px; }
+}
+
+/* ───────── 模式选择（0.16.0）：标准局 / 无尽 ───────── */
+.mode-picks {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  margin: 10px 0 2px;
+}
+.mode-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 150px;
+  min-height: 46px;
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  text-align: center;
+  transition: border-color 0.12s, background 0.12s;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.mode-pick:hover { border-color: #b5d4f4; background: #f4f9ff; }
+.mode-pick.on { border-color: var(--accent); background: #eaf3fd; box-shadow: 0 0 0 1px var(--accent) inset; }
+.mode-pick b { font-size: 13px; font-weight: 500; }
+.mode-pick small { font-size: 10px; color: var(--text-hint); }
+@media (max-width: 720px) {
+  .mode-picks { flex-wrap: wrap; }
+  .mode-pick { flex: 1 1 45%; min-width: 0; }
+}

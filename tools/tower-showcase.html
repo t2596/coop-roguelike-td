@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>新塔实战展示 · 狙击 / 电磁 / 传送陷阱</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #2c2c2a; overflow: hidden; }
+  #cv { display: block; width: 100vw; height: 100vh; touch-action: none; }
+  .hint {
+    position: fixed; left: 12px; top: 10px; z-index: 2; color: #f4f2ec;
+    font: 600 13px/1.55 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+    opacity: .9; text-shadow: 0 1px 3px rgba(0, 0, 0, .55);
+  }
+  .hint b { color: #FAC775; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div class="hint">
+  开发工具 · 不是游戏入口：<b>真实 Game + Renderer</b>，开局直接解锁并建出三座新塔<br>
+  狙击塔（长枪管 / 狙击弹道）· 电磁塔（电弧 / 瘫痪）· 传送陷阱（符文环 / 推回）
+</div>
+<script type="module">
+// 三座解锁塔的「实战截图」页：美术与特效验收用（0.17.0）。
+//
+// 为什么需要这个页面：三座塔要靠抽卡才到手，`tools/shot.mjs` 的 bot 抽不到 / 抽到了塔位也满了，
+// 所以自动截图里永远看不到它们。这里直接构造一局真实的 Game（不碰 main.js、不碰 window 状态），
+// 解锁 → 建塔 → 摆好靶子 → 跑一 tick，然后用**同一个 Renderer**画出来。
+// 它只是开发工具，不参与任何游戏流程；数值 / 逻辑一行都没有为它改动。
+import { Game } from '../src/sim/game.js';
+import { Renderer } from '../src/render/renderer.js';
+import { DT, TOWER_UNLOCK } from '../src/sim/config.js';
+
+const canvas = document.getElementById('cv');
+const renderer = new Renderer(canvas);
+const game = new Game({ seed: 20261204 });
+renderer.setMap(game.map);
+renderer.resize();
+
+// 相当于「三张解锁卡都抽到了」
+for (const card of Object.values(TOWER_UNLOCK)) game.owned[card] = 1;
+game.gold = 99999;
+
+const types = ['sniper', 'emp', 'trap'];
+const mine = game.map.slots.filter((s) => s.lane === 0);
+// 三座塔沿路分散摆：狙击靠中间（射程 280 能覆盖大半），陷阱靠前（先吃到来怪）
+const picked = [mine[3], mine[6], mine[2]];
+picked.forEach((slot, i) => game.build(slot.id, types[i]));
+
+const lane = game.map.lanes[0];
+/** 路径上离某个塔位最近的进度（摆靶子用） */
+function distNear(slot) {
+  let best = 0;
+  let bd = Infinity;
+  for (let d = 0; d <= lane.pathLen; d += 8) {
+    const p = game.map.pointAt(lane.id, d);
+    const dd = (p.x - slot.x) ** 2 + (p.y - slot.y) ** 2;
+    if (dd < bd) {
+      bd = dd;
+      best = d;
+    }
+  }
+  return best;
+}
+
+// 靶子必须按 `dist` 摆：`updateMonsters()` 每 tick 都用 `pointAt(lane, dist)` 重算 x / y，
+// 直接改 m.x / m.y 会在下一 tick 被弹回路径起点。
+const targets = picked.map((slot, i) => {
+  const m = game.spawnMonster(i === 1 ? 'armored' : 'grunt', distNear(slot));
+  m.hp = m.maxHp = 1e9; // 只当靶子，别在第一帧就被打死
+  m.speed = 0;
+  return m;
+});
+
+game.startCombat();
+
+/**
+ * 跑到出现第一个表现事件就**冻结**：截图是某一瞬间，而 beam / arc / warp 只活 0.1 秒左右，
+ * 靠运气拍不到。冻结的做法是之后的每帧用 `dt = 0` 画，粒子不再推进（纯展示，不改渲染层）。
+ */
+let frozen = false;
+let acc = 0;
+function step() {
+  game.tick();
+  const ev = game.events;
+  if (!frozen && ev.some((e) => e.t === 'tracer' || e.t === 'stun' || e.t === 'warp')) frozen = true;
+  renderer.consume(ev, game);
+  ev.length = 0;
+}
+
+let last = 0;
+function frame(now) {
+  if (!last) last = now;
+  acc += Math.min(0.1, (now - last) / 1000);
+  last = now;
+  while (!frozen && acc >= DT) {
+    step();
+    acc -= DT;
+  }
+  renderer.draw(game, frozen ? 0 : acc, now / 1000);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

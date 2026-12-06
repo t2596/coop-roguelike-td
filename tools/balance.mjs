@@ -1,0 +1,800 @@
+// 无头 AI 对局模拟器：复用 src/sim 在 Node 里批量跑对局。
+//
+// 三个用途：
+//   1. 验证 src/sim 不依赖 DOM（能跑通就说明逻辑层是干净的）
+//   2. 平衡性：统计不同抽卡策略的通关率，找出明显失衡的卡
+//   3. 回归测试：改完数值后跑一遍，确认没有把游戏改成必输或必赢
+//
+// 用法：
+//   node tools/balance.mjs                 # 默认 100 局 × 5 策略
+//   node tools/balance.mjs --runs 300
+//   node tools/balance.mjs --seed 42
+//   node tools/balance.mjs --verbose       # 打印单局过程
+//   node tools/balance.mjs --coop 2        # 联机：2 人合作（1–4），只跑 balanced 策略
+//   node tools/balance.mjs --coop 4 --runs 200
+//   node tools/balance.mjs --map serpent   # 换地图（standard / serpent / crossroads / gauntlet）
+//   node tools/balance.mjs --only balanced --runs 150   # 只跑一个策略（调地图几何时快 6 倍）
+
+import { Game } from '../src/sim/game.js';
+import { CARD_BY_ID, SYNERGIES } from '../src/sim/cards.js';
+import { TOWERS, TAGS, COOP, SHOP_ITEMS, HEROES, HERO_ORDER, TOWER_UNLOCK, MAX_TOWER_LEVEL } from '../src/sim/config.js';
+import { MAP_DEFS } from '../src/sim/map.js';
+
+const args = process.argv.slice(2);
+function arg(name, def) {
+  const i = args.indexOf(`--${name}`);
+  return i >= 0 ? args[i + 1] : def;
+}
+const RUNS = Number(arg('runs', 100));
+const SEED0 = Number(arg('seed', 1000));
+const VERBOSE = args.includes('--verbose');
+/** >0 时跑联机合作模拟（人数 = 路数），不走下面的单机流程 */
+const COOP_N = Number(arg('coop', 0));
+/** 扫参用：临时覆盖 COOP.hpMul[n]，不改 config.js。例：--hpmul 1.0 */
+const HP_MUL_OVERRIDE = arg('hpmul', null);
+/**
+ * 用哪个英雄跑（0.11.0 多英雄）。默认 pyro —— 它的数值一行没改，
+ * 所以不传 --hero 时的 6 策略通关率必须与 0.10.0 逐位相同（回归基线）。
+ */
+const HERO_ID = arg('hero', 'pyro');
+
+/**
+ * AI 是否优先拿「自己英雄的专属卡」（默认关）。
+ * 关着时 AI 只按方向挑卡，看不到专属卡的存在 —— 这是刻意的：关掉才能让
+ * pyro 的 6 策略通关率与旧版本逐位相同（回归基线）。
+ * 想看专属卡的价值就加 `--exclusive on` 再跑一遍，两组对比即可。
+ */
+/**
+ * 开局直接发这几张卡（逗号分隔 id），用来验收「这组卡到底有没有效果」。
+ * 例：--grant volley,frost_arrow,rapid_shot --hero ranger
+ *
+ * ⚠️ 只看方向，不看大小：开局多发 3 张卡本身就能把通关率顶到 90%+（经济是指数放大的），
+ * 所以**不要拿它的数字当平衡依据**。它只用来回答「这张卡是不是完全没用」。
+ */
+const GRANT = String(arg('grant', '')).split(',').filter(Boolean);
+
+/**
+ * 开局直接解锁某座塔（0.17.0，逗号分隔：sniper / emp / trap），不发卡、不给金币。
+ *
+ * 为什么要和 `--grant` 分开：解锁卡带「立即金币」，`--grant` 会把它也算进去，
+ * 而开局多 200 金在复利下是巨大优势（实测 `--grant sniper_tower` 会给到 +34 点，
+ * 其中塔本身只占 +5 左右）。所以：
+ *   `--unlock sniper`  = 塔本身的强度
+ *   `--grant sniper_tower` = 整张卡的价值（塔 + 金币）
+ * 两个数都要看，混在一起就分不清是塔太强还是金币太多。
+ */
+const UNLOCK = String(arg('unlock', '')).split(',').filter(Boolean);
+
+/**
+ * AI 是否逛商店。默认开——商店是阶段四的核心系统，AI 不用它就等于没验证过。
+ * `--shop off` 用来把「商店带来的变化」和「新增 2 张卡稀释卡池」分开归因。
+ */
+const USE_SHOP = arg('shop', 'on') !== 'off';
+
+/** 建塔顺序：保证对空、对甲、对魔都有覆盖 */
+const BUILD_ORDER = ['arrow', 'cannon', 'arrow', 'poison', 'ice', 'arrow', 'cannon', 'poison', 'arrow', 'ice', 'cannon', 'poison'];
+
+/** 至少有几座塔之后才值得出辅助塔（太早出 = 160 金币零输出） */
+const SUPPORT_MIN_TOWERS = 4;
+/** 辅助塔至少要能罩住几座塔才建 */
+const SUPPORT_MIN_COVER = 2;
+
+/**
+ * AI 的实际建塔顺序（0.17.0）：抽到解锁卡就把新塔插进第 3 位。
+ *
+ * 为什么必须插：不插的话「AI 从来不建新塔」，`--grant sniper_tower` 会显示
+ * 「通关率毫无变化」——那是 AI 没建，不是卡没用。插在第 3 位意味着**一张解锁卡
+ * 只占用 8 个塔位里的 1 个**，正好对应「玩家抽到一张开塔卡会试一座」的行为。
+ */
+function buildOrderFor(game, pid = 0) {
+  const extra = game.unlockedTowers(pid).filter((t) => !BUILD_ORDER.includes(t));
+  if (!extra.length) return BUILD_ORDER;
+  const out = BUILD_ORDER.slice();
+  out.splice(2, 0, ...extra);
+  return out;
+}
+
+/**
+ * 塔位覆盖率打分：路径上落在 150px 内的采样点数量。
+ * 地图是数据驱动的实例（见 CHANGELOG 0.5.0），所以按 map.id 缓存，
+ * 不能像以前那样在模块加载时用模块级常量算一次。
+ */
+const slotScoreCache = new Map();
+function slotScores(map) {
+  const cached = slotScoreCache.get(map.id);
+  if (cached) return cached;
+  const out = [];
+  for (const lane of map.lanes) {
+    for (const s of lane.slots) {
+      let n = 0;
+      for (let d = 0; d <= lane.pathLen; d += 10) {
+        const p = map.pointAt(lane.id, d);
+        if (Math.hypot(p.x - s.x, p.y - s.y) <= 150) n++;
+      }
+      out.push({ id: s.id, score: n });
+    }
+  }
+  // 分数相同按 id 升序，保证结果稳定可复现
+  const sorted = out.sort((a, b) => b.score - a.score || a.id - b.id);
+  slotScoreCache.set(map.id, sorted);
+  return sorted;
+}
+
+function bestFreeSlot(game) {
+  for (const s of slotScores(game.map)) {
+    if (!game.towerAtSlot(s.id)) return game.map.slotById(s.id);
+  }
+  return null;
+}
+
+/**
+ * 辅助塔专用选位：能罩住最多已有塔的空塔位。
+ * 辅助塔的价值来自光环，所以不能按「路径覆盖率」选——那是给输出塔用的。
+ */
+function bestSupportSlot(game) {
+  let best = null;
+  let bestN = 0;
+  for (const s of game.map.slots) {
+    if (game.towerAtSlot(s.id)) continue;
+    let n = 0;
+    for (const t of game.towers) {
+      if (Math.hypot(t.x - s.x, t.y - s.y) <= TOWERS.support.range) n += 1;
+    }
+    if (n > bestN) {
+      bestN = n;
+      best = s;
+    }
+  }
+  return bestN >= SUPPORT_MIN_COVER ? best : null;
+}
+
+function aiPrep(game, strategy = 'balanced') {
+  const reserve = game.wave <= 5 ? 250 : 0;
+  const order = buildOrderFor(game, game.viewPid);
+
+  // 辅助塔：等塔阵成型后优先补，且必须能罩住至少 SUPPORT_MIN_COVER 座塔。
+  // 必须放在主建塔循环之前——主循环会把塔位一口气填到上限，之后就没有空位了。
+  const hasSupport = game.towers.some((t) => t.type === 'support');
+  if (
+    !hasSupport &&
+    game.towers.length >= SUPPORT_MIN_TOWERS &&
+    game.towers.length < game.mods.build.slotCap
+  ) {
+    const slot = bestSupportSlot(game);
+    if (slot && game.gold - game.buildCost('support') >= reserve) {
+      game.build(slot.id, 'support');
+    }
+  }
+
+  let guard = 0;
+  while (game.towers.length < game.mods.build.slotCap && guard++ < 20) {
+    const type = order[game.towers.length % order.length];
+    const slot = bestFreeSlot(game);
+    if (!slot) break;
+    if (game.gold - game.buildCost(type) < reserve) break;
+    if (!game.build(slot.id, type).ok) break;
+  }
+
+  // 塔阵先建好，再看商店：建塔与升级是硬需求，购物只花「剩下的钱」
+  guard = 0;
+  while (guard++ < 30) {
+    const cand = game.towers.filter((t) => t.level < MAX_TOWER_LEVEL).sort((a, b) => a.level - b.level)[0];
+    if (!cand) break;
+    const cost = game.upgradeCost(cand);
+    if (game.gold - cost < reserve) break;
+    if (!game.upgrade(cand.id).ok) break;
+  }
+
+  aiShop(game, strategy);
+}
+
+/** 各策略的购物偏好（按优先级排列；买不到就跳下一种） */
+const SHOP_PREF = {
+  hero: ['scroll_hero', 'relic_heart', 'gear_power', 'gear_speed', 'scroll_any', 'reroll_pass'],
+  tower: ['gear_power', 'gear_speed', 'slot_deed', 'scroll_tower', 'scroll_any', 'reroll_pass'],
+  /**
+   * 纯经济流的购物偏好（0.18.0 审计时修过，0.19.0 加了「重铸秘卷」）。
+   *
+   * 原先是 `['slot_deed','scroll_econ','reroll_pass','gear_power','scroll_tower']`：
+   * `reroll_pass` 排在 `gear_power` 前面，可 AI **从来不用重随**（`aiDraft` 不调 `reroll()`），
+   * 于是它每局花 ~110 金币买一张废纸；`scroll_econ` 又只会开出更多钱。
+   * 实测这版偏好把 econ 的通关率压在 14.3%（对照 balanced 55.7），
+   * 改成「钱能变成战力的顺序」后是 26.7% —— 差的这 12 个点全是**测量工具**的锅，不是数值的锅。
+   *
+   * `scroll_any`（0.19.0）放在最后一位：它是**兜底的钱包出口**，前面的东西买不起/卖光了才会买它。
+   * 这条同时也是「经济流的金币该往哪花」的答案：先塔位、再乘区、最后把剩下的钱换成卡。
+   */
+  econ: ['slot_deed', 'gear_power', 'scroll_tower', 'gear_speed', 'scroll_hero', 'scroll_any', 'scroll_econ'],
+  balanced: ['gear_power', 'gear_speed', 'slot_deed', 'scroll_tower', 'scroll_hero', 'scroll_any', 'scroll_econ'],
+  random: ['scroll_tower', 'scroll_hero', 'gear_power', 'slot_deed', 'scroll_any', 'scroll_econ'],
+  synergy: ['scroll_tower', 'scroll_hero', 'scroll_econ', 'gear_power', 'scroll_any', 'reroll_pass'],
+};
+
+/**
+ * AI 逛商店：每波最多买 2 件，且不把金币花到 reserve 以下。
+ * 只买偏好列表里的东西，所以「买了什么」本身也是平衡数据的一部分。
+ */
+function aiShop(game, strategy = 'balanced') {
+  if (!USE_SHOP || game.phase !== 'prep' || !game.shop) return;
+  const pref = SHOP_PREF[strategy] || SHOP_PREF.balanced;
+  const reserve = game.wave <= 5 ? 250 : 0;
+  for (let n = 0; n < 2; n++) {
+    const items = game.shop.items;
+    let idx = -1;
+    for (const id of pref) {
+      idx = items.findIndex((o) => o.id === id && o.stock > 0);
+      if (idx >= 0) break;
+    }
+    if (idx < 0) return;
+    const it = SHOP_ITEMS[items[idx].id];
+    if (game.gold - game.shopPrice(it) < reserve) return;
+    if (!game.buyShopItem(idx).ok) return;
+  }
+}
+
+function aiHero(game) {
+  const h = game.hero;
+  if (h.dead) return;
+  if (game.phase === 'combat') {
+    const m = game.findTarget(h.x, h.y, 9999, true);
+    if (m) game.moveHero(m.x, m.y - 45);
+    game.cast('q');
+    game.cast('w');
+    // 大招（0.14.0）：AI 也放，否则「玩家会点大招」这件事在平衡数据里不存在。
+    // 与 Q / W 一样是「好了就放」——它本来就不是手动决策的模型，只是个代理玩家。
+    game.cast('r');
+  }
+}
+
+const STRATEGY_PREF = {
+  hero: ['hero', 'tower', 'econ'],
+  tower: ['tower', 'hero', 'econ'],
+  econ: ['econ', 'tower', 'hero'],
+  balanced: ['econ', 'tower', 'hero'],
+  random: null,
+  synergy: null,
+};
+
+/**
+ * 羁绊策略：优先拿「离下一档最近」的标签的卡。
+ * 用来验证凑羁绊是不是无脑最优——如果它明显碾压 balanced，说明羁绊数值给多了。
+ */
+function synergyPick(game) {
+  const opts = game.draft;
+  let best = opts[0];
+  let bestScore = -1;
+  for (const id of opts) {
+    const c = CARD_BY_ID[id];
+    let score = 0;
+    for (const t of c.tags) {
+      const syn = SYNERGIES.find((s) => s.tag === t);
+      if (!syn) continue;
+      const have = game.tagCount[t] || 0;
+      const next = syn.tiers.find((x) => x.need > have);
+      // 差 1 张就能升档的标签优先级最高
+      score = Math.max(score, next ? 10 - (next.need - have) : 3);
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = id;
+    }
+  }
+  return best;
+}
+
+function aiDraft(game, strategy, rngSeed) {
+  const opts = game.draft;
+  if (!opts || !opts.length) return;
+  let pick = opts[0];
+  if (strategy === 'random') {
+    pick = opts[Math.floor((rngSeed * 7919 + game.tickCount) % opts.length)];
+  } else if (strategy === 'synergy') {
+    pick = synergyPick(game);
+  } else {
+    const pref = strategy === 'balanced' && game.wave > 3
+      ? ['tower', 'hero', 'econ']
+      : STRATEGY_PREF[strategy];
+    for (const d of pref) {
+      const id = opts.find((c) => CARD_BY_ID[c].dir === d);
+      if (id) {
+        pick = id;
+        break;
+      }
+    }
+  }
+  game.pickCard(pick);
+}
+
+/**
+ * 跑哪张地图（0.13.0 多地图）。默认 standard —— 不传时与之前逐位相同。
+ * 例：--map gauntlet --runs 300
+ * ⚠️ 不同地图的通关率**不可直接比较**（路径长度 / 塔位数 / 覆盖率都不同，
+ *    见 CHANGELOG 0.13.0 的「决策」），它只用来确认每张图都有可玩的难度。
+ */
+/**
+ * 大招扫参（0.14.0）：在不改 config.js 的前提下临时改大招的冷却 / 伤害倍率。
+ * 例：--ultcd 120 --ultdmg 0.7 → 三个英雄的大招冷却都改成 120 秒、伤害 ×0.7
+ * 只用于找数值，定值之后要写回 config.js 的 HEROES[x].abilities.r。
+ */
+const ULT_CD = arg('ultcd', null);
+const ULT_DMG = arg('ultdmg', null);
+if (ULT_CD !== null || ULT_DMG !== null) {
+  for (const id of HERO_ORDER) {
+    const r = HEROES[id].abilities.r;
+    if (!r) continue;
+    if (ULT_CD !== null) r.cd = Number(ULT_CD);
+    if (ULT_DMG !== null) {
+      const mul = Number(ULT_DMG);
+      // 大招的伤害挂在英雄攻击力上（dmgMul / dpsMul），不是固定值
+      if (r.dmgMul) r.dmgMul = Number((r.dmgMul * mul).toFixed(2));
+      if (r.dpsMul) r.dpsMul = Number((r.dpsMul * mul).toFixed(2));
+      if (r.dmg) r.dmg = Math.round(r.dmg * mul);
+      if (r.dps) r.dps = Math.round(r.dps * mul);
+    }
+  }
+}
+
+/**
+ * 跑哪个模式（0.16.0）。默认 standard；0.22.0 起也认 plus。
+ * 例：--mode endless --only balanced --runs 60
+ *     --mode plus --runs 300            # 单机双路（路数由模式决定，`--map` 会被忽略）
+ * 无尽没有通关率，看的是「撑到第几波」；Plus 有通关率，看的是「双路守不守得住」。
+ */
+const MODE_ID = arg('mode', 'standard');
+const ENDLESS = MODE_ID === 'endless';
+
+const MAP_ID = arg('map', 'standard');
+
+/**
+ * 从 JSON 文件读一张地图定义，注册成 `custom` 再跑（0.13.0 调地图几何时用）。
+ * 例：--mapdef %TEMP%\map.json  →  等价于 --map custom
+ * 只在开发时用：正式地图都写在 src/sim/map.js 的 MAP_DEFS 里。
+ */
+const MAPDEF_FILE = arg('mapdef', null);
+if (MAPDEF_FILE) {
+  const { readFileSync } = await import('node:fs');
+  MAP_DEFS.custom = JSON.parse(readFileSync(MAPDEF_FILE, 'utf8'));
+}
+/**
+ * 临时覆盖某张地图的 `hpMul`（0.14.0 加大招后重调地图难度时加的）。
+ * 例：--map gauntlet --maphp 0.95
+ * 只用于找数值，定值之后要写回 src/sim/map.js 的 MAP_DEFS[x].hpMul。
+ */
+const MAP_HP = arg('maphp', null);
+if (MAP_HP !== null) {
+  const target = MAPDEF_FILE ? 'custom' : MAP_ID;
+  if (!MAP_DEFS[target]) throw new Error(`--maphp 找不到地图：${target}`);
+  MAP_DEFS[target].hpMul = Number(MAP_HP);
+}
+
+const MAP_RUN = MAPDEF_FILE ? 'custom' : MAP_ID;
+
+function runOne(seed, strategy) {
+  const game = new Game({ seed, hero: HERO_ID, map: MAP_RUN, mode: MODE_ID });
+  // --unlock：只解锁，不发卡、不给金币（测塔本身的强度）
+  for (const tower of UNLOCK) {
+    const cardId = TOWER_UNLOCK[tower];
+    if (!cardId) throw new Error(`--unlock 里有未知塔：${tower}`);
+    game.owned[cardId] = 1;
+  }
+  // --grant：开局直接发牌（验收单卡强度用，不影响默认基线）
+  // 走 applyCardTo 而不是 c.apply()：塔卡的「建设经费」是在 applyCardTo 里统一发的（0.21.0），
+  // 直接调 apply 会漏掉那笔钱，测出来的塔卡价值会偏低。
+  for (const id of GRANT) {
+    if (!CARD_BY_ID[id]) throw new Error(`--grant 里有未知卡：${id}`);
+    game.applyCardTo(0, id);
+  }
+  if (GRANT.length) game.syncSynergy(0);
+  let guard = 0;
+  /**
+   * 每波开始时的快照（--trace 用）：钱 / 基地血 / 塔数 / 等级和 / 累计漏怪。
+   * 存在 game 上而不是返回值里，这样老的调用方一行都不用改。
+   */
+  game.waveLog = [];
+  let lastWave = 0;
+  while (game.phase !== 'victory' && game.phase !== 'defeat' && guard++ < 200000) {
+    if (game.phase === 'prep' && game.wave !== lastWave) {
+      lastWave = game.wave;
+      game.waveLog.push({
+        wave: game.wave,
+        gold: game.gold,
+        hp: game.baseHp,
+        towers: game.towers.length,
+        levels: game.towers.reduce((a, t) => a + t.level, 0),
+        leaks: game.stats.leaks,
+      });
+    }
+    if (game.phase === 'prep') {
+      aiPrep(game, strategy);
+      game.readyUp();
+    } else if (game.phase === 'draft') {
+      aiDraft(game, strategy, seed);
+    }
+    aiHero(game);
+    game.tick();
+    game.events.length = 0;
+    if (VERBOSE && game.tickCount % 100 === 0) {
+      console.log(
+        `  t=${game.time.toFixed(1)} wave=${game.wave} phase=${game.phase} gold=${game.gold} ` +
+          `base=${game.baseHp} towers=${game.towers.length} monsters=${game.monsters.length}`,
+      );
+    }
+  }
+  return game;
+}
+
+// ═══════════════════════════ 联机合作模拟（--coop N） ═══════════════════════════
+//
+// 联机和单机的差别只有三处，AI 相应调整：
+//   1. 每人只能在自己那路建塔 / 升级 → 选位与升级都限定 lane / owner
+//   2. 金币是共享池 → 轮流花，按波次轮换先后手，避免 0 号永远先花
+//   3. 英雄默认守自己那路（跨路支援是玩家技巧，基线里不假设）
+// 选卡沿用单机策略，只是把视角切到该玩家再调 aiDraft。
+
+function laneFreeSlot(game, lane) {
+  for (const s of slotScores(game.map)) {
+    const slot = game.map.slotById(s.id);
+    if (slot.lane === lane && !game.towerAtSlot(s.id)) return slot;
+  }
+  return null;
+}
+
+function bestSupportSlotIn(game, pid) {
+  const lane = game.players[pid].lane;
+  let best = null;
+  let bestN = 0;
+  for (const s of game.map.slots) {
+    if (s.lane !== lane || game.towerAtSlot(s.id)) continue;
+    let n = 0;
+    for (const t of game.towers) {
+      if (t.owner === pid && Math.hypot(t.x - s.x, t.y - s.y) <= TOWERS.support.range) n += 1;
+    }
+    if (n > bestN) {
+      bestN = n;
+      best = s;
+    }
+  }
+  return bestN >= SUPPORT_MIN_COVER ? best : null;
+}
+
+function aiPrepFor(game, pid, strategy = 'balanced') {
+  const prev = game.viewPid;
+  game.viewPid = pid; // 兼容访问器（mods / canBuild 等）跟着视角走
+  const p = game.players[pid];
+  const reserve = game.wave <= 5 ? 250 : 0;
+  const order = buildOrderFor(game, pid);
+
+  const hasSupport = game.towers.some((t) => t.type === 'support' && t.owner === pid);
+  if (!hasSupport && game.towerCountOf(pid) >= SUPPORT_MIN_TOWERS && game.towerCountOf(pid) < p.mods.build.slotCap) {
+    const slot = bestSupportSlotIn(game, pid);
+    if (slot && game.gold - game.buildCost('support') >= reserve) game.build(slot.id, 'support', pid);
+  }
+
+  let guard = 0;
+  while (game.towerCountOf(pid) < p.mods.build.slotCap && guard++ < 20) {
+    const type = order[game.towerCountOf(pid) % order.length];
+    const slot = laneFreeSlot(game, p.lane);
+    if (!slot) break;
+    if (game.gold - game.buildCost(type) < reserve) break;
+    if (!game.build(slot.id, type, pid).ok) break;
+  }
+  // 商店放在升级之后：升级的每金币收益高于商品，真人也是「先升完再花剩下的」
+  guard = 0;
+  while (guard++ < 30) {
+    const cand = game.towers.filter((t) => t.owner === pid && t.level < MAX_TOWER_LEVEL).sort((a, b) => a.level - b.level)[0];
+    if (!cand) break;
+    const cost = game.upgradeCost(cand);
+    if (game.gold - cost < reserve) break;
+    if (!game.upgrade(cand.id, pid).ok) break;
+  }
+  // 商店：货架全队共享，谁先逛谁买（viewPid 已切到 pid，价格与限购按他算）
+  aiShop(game, strategy);
+  game.viewPid = prev;
+}
+
+function aiHeroFor(game, pid) {
+  const p = game.players[pid];
+  const h = p.hero;
+  if (h.dead || game.phase !== 'combat') return;
+  const lane = game.map.lanes[p.lane];
+  let best = null;
+  let bestProg = -1;
+  for (const m of game.monsters) {
+    if (m.dead || m.lane !== p.lane) continue;
+    const prog = m.dist / lane.pathLen;
+    if (prog > bestProg) {
+      best = m;
+      bestProg = prog;
+    }
+  }
+  if (best) game.moveHero(best.x, best.y - 45, pid);
+  game.cast('q', pid);
+  game.cast('w', pid);
+  // 大招（0.18.0 补上）：单机的 aiHero 从 0.14.0 起就会放 R，联机这份一直漏着。
+  // 结果联机 1–4 人常年比单机低 15 个点左右，被误读成「联机偏难」——其实是**测量工具少了一个按钮**。
+  game.cast('r', pid);
+}
+
+function runCoop(seed, strategy, n) {
+  const names = Array.from({ length: n }, (_, i) => `P${i + 1}`);
+  const game = new Game({ seed, players: names, heroes: names.map(() => HERO_ID) });
+  let guard = 0;
+  while (game.phase !== 'victory' && game.phase !== 'defeat' && guard++ < 400000) {
+    if (game.phase === 'prep') {
+      // 共享金币池：按波次轮换花销顺序
+      for (let k = 0; k < n; k++) aiPrepFor(game, (k + game.wave) % n, strategy);
+      for (let pid = 0; pid < n; pid++) game.readyUp(pid);
+    } else if (game.phase === 'draft') {
+      for (let pid = 0; pid < n; pid++) {
+        if (game.players[pid].draftDone) continue;
+        const prev = game.viewPid;
+        game.viewPid = pid;
+        aiDraft(game, strategy, seed + pid);
+        game.viewPid = prev;
+      }
+    }
+    for (let pid = 0; pid < n; pid++) aiHeroFor(game, pid);
+    game.tick();
+    game.events.length = 0;
+    if (VERBOSE && game.tickCount % 200 === 0) {
+      console.log(
+        `  t=${game.time.toFixed(1)} wave=${game.wave} phase=${game.phase} gold=${game.gold} ` +
+          `base=${game.baseHp} towers=${game.towers.length} monsters=${game.monsters.length}`,
+      );
+    }
+  }
+  return game;
+}
+
+function runCoopMain() {
+  const n = COOP_N;
+  const strategy = 'balanced';
+  if (HP_MUL_OVERRIDE !== null) COOP.hpMul[n] = Number(HP_MUL_OVERRIDE);
+  const t0 = Date.now();
+  let wins = 0;
+  let waveSum = 0;
+  let hpSum = 0;
+  let timeSum = 0;
+  let goldSum = 0;
+  let levelSum = 0;
+  let towerSum = 0;
+  const shareSum = new Array(n).fill(0);
+  const usage = {};
+
+  for (let i = 0; i < RUNS; i++) {
+    const g = runCoop(SEED0 + i, strategy, n);
+    if (g.result === 'victory') wins++;
+    waveSum += g.wave;
+    hpSum += g.baseHp;
+    timeSum += g.time;
+    goldSum += g.stats.goldEarned;
+    towerSum += g.towers.length;
+    levelSum += g.towers.reduce((a, t) => a + t.level, 0);
+    for (const r of g.contribution()) shareSum[r.pid] += r.share;
+    for (const t of g.towers) usage[t.type] = (usage[t.type] || 0) + 1;
+  }
+
+  console.log(
+    `\n联机模拟：${RUNS} 局 × ${n} 人（${strategy} 策略），英雄 ${HERO_ID}，怪物生命倍率 ×${COOP.hpMul[n]}，` +
+      `基地 ${20 * n} 血，耗时 ${((Date.now() - t0) / 1000).toFixed(1)}s\n`,
+  );
+  console.log(`通关率        ${((wins / RUNS) * 100).toFixed(1)}%`);
+  console.log(`平均到达波次  ${(waveSum / RUNS).toFixed(2)} / 10`);
+  console.log(`平均剩余基地  ${(hpSum / RUNS).toFixed(1)} / ${20 * n}`);
+  console.log(`平均时长      ${(timeSum / RUNS / 60).toFixed(1)} min`);
+  // 人均指标：判断「资源是否按人数线性放大」最直接的证据。
+  // 如果联机设计是对的，这三行在 1/2/3/4 人之间应该基本持平。
+  console.log(`\n人均累计收入  ${(goldSum / RUNS / n).toFixed(0)}`);
+  console.log(`人均塔数      ${(towerSum / RUNS / n).toFixed(2)}`);
+  console.log(`人均塔等级和  ${(levelSum / RUNS / n).toFixed(2)}`);
+  console.log(`\n平均贡献占比  ${shareSum.map((s, i) => `P${i + 1} ${((s / RUNS) * 100).toFixed(1)}%`).join('　')}`);
+  console.log('\n塔类型分布（全部局）：');
+  for (const [k, v] of Object.entries(usage).sort((a, b) => b[1] - a[1])) {
+    console.log(`  ${TOWERS[k].name}  ${v}`);
+  }
+  console.log('\n参考：单机 balanced 300 局通关率见 --only balanced --runs 300（0.17.0 实测 55.7%）。');
+  console.log('联机人数越多每人分到的金币越少，但怪也更多路——目标是各人数通关率都在 45%–75%。');
+  console.log('偏离太多就调 src/sim/config.js 的 COOP.hpMul。\n');
+}
+
+// ═══════════════════════════ 单机主流程 ═══════════════════════════
+
+function runSolo() {
+/**
+ * 只跑指定策略（逗号分隔）。调地图几何 / 单张卡时 6 个策略里只看 balanced 就够了，
+ * 6 倍时间省下来能让「改一次跑一次」的循环快得多（0.13.0 调地图时加的）。
+ * 例：--only balanced --runs 150 --map serpent
+ */
+const ONLY = String(arg('only', '')).split(',').filter(Boolean);
+const STRATEGIES = ONLY.length ? ONLY : ['balanced', 'hero', 'tower', 'econ', 'random', 'synergy'];
+for (const s of STRATEGIES) {
+  if (!STRATEGY_PREF.hasOwnProperty(s)) throw new Error(`--only 里有未知策略：${s}`);
+}
+const t0 = Date.now();
+const summary = [];
+
+for (const strategy of STRATEGIES) {
+  let wins = 0;
+  let waveSum = 0;
+  let hpSum = 0;
+  let timeSum = 0;
+  let killsSum = 0;
+  /** 诊断用（--stats）：钱到底赚了多少、花到哪去了、塔堆到什么程度 */
+  const st = {
+    earned: 0, spent: 0, towers: 0, levels: 0, shop: 0, leaks: 0, cards: 0, heroLv: 0, shopItems: {},
+  };
+  /**
+   * AI 指纹（0.18.0）：把前 N 局的「逐波状态」哈希成一个数。
+   *
+   * 为什么需要它：0.17.0 的基线审计发现，AI 的单个常数（`reserve`）就能让 balanced 的通关率
+   * 在 37%–69% 之间摆动，而文档里从来没有记录过「这一版用的是哪个 AI」。
+   * 于是「70.3 → 55.7」这种差异根本分不清是游戏变了还是测量工具变了。
+   * 指纹覆盖 金币 / 基地血 / 塔数 / 等级和 —— 只要 AI 的任何决策、或 sim 的任何数值变了，指纹就变。
+   * **跨版本比较通关率之前，先对一下指纹。**
+   */
+  let fp = 0x811c9dc5;
+  const mix = (n) => {
+    fp ^= n >>> 0;
+    fp = Math.imul(fp, 0x01000193) >>> 0;
+  };
+  /** 无尽模式：只有「撑到第几波」有意义，所以把每局的波次都留着算中位数 / 最好成绩 */
+  const waves = [];
+  for (let i = 0; i < RUNS; i++) {
+    const g = runOne(SEED0 + i, strategy);
+    if (g.result === 'victory') wins++;
+    waveSum += g.wave;
+    hpSum += g.baseHp;
+    timeSum += g.time;
+    killsSum += g.stats.kills;
+    waves.push(g.wave);
+    for (const w of g.waveLog || []) {
+      mix(w.wave);
+      mix(Math.round(w.gold));
+      mix(Math.round(w.hp * 10));
+      mix(Math.round(w.towers * 10));
+      mix(Math.round(w.levels * 10));
+    }
+    st.earned += g.stats.goldEarned;
+    st.towers += g.towers.length;
+    st.leaks += g.stats.leaks;
+    for (const t of g.towers) st.levels += t.level;
+    for (const p of g.players) {
+      st.heroLv += p.hero.level;
+      st.spent += p.stats.goldSpent;
+      st.cards += p.stats.cardsPicked || 0;
+      for (const [id, n] of Object.entries(p.shopBought || {})) {
+        st.shop += n;
+        st.shopItems[id] = (st.shopItems[id] || 0) + n;
+      }
+    }
+  }
+  waves.sort((a, b) => a - b);
+  summary.push({
+    strategy,
+    winRate: (wins / RUNS) * 100,
+    avgWave: waveSum / RUNS,
+    midWave: waves[Math.floor(waves.length / 2)] ?? 0,
+    bestWave: waves[waves.length - 1] ?? 0,
+    avgBaseHp: hpSum / RUNS,
+    avgMinutes: timeSum / RUNS / 60,
+    avgKills: killsSum / RUNS,
+    stats: {
+      earned: st.earned / RUNS,
+      spent: st.spent / RUNS,
+      towers: st.towers / RUNS,
+      levels: st.levels / RUNS,
+      shop: st.shop / RUNS,
+      shopItems: st.shopItems,
+      cards: st.cards / RUNS,
+      heroLv: st.heroLv / RUNS,
+      fp: fp.toString(16).padStart(8, '0'),
+      leaks: st.leaks / RUNS,
+    },
+  });
+}
+
+console.log(`\n模拟完成：${RUNS} 局 × ${STRATEGIES.length} 策略（英雄 ${HERO_ID}，地图 ${MAP_RUN}，模式 ${MODE_ID}），耗时 ${((Date.now() - t0) / 1000).toFixed(1)}s\n`);
+if (ENDLESS) {
+  console.log('策略        撑到波次(均/中/最好)  平均剩余基地  平均时长   平均击杀');
+  for (const s of summary) {
+    console.log(
+      `${s.strategy.padEnd(11)} ${s.avgWave.toFixed(1).padStart(8)} / ${String(s.midWave).padStart(2)} / ${String(s.bestWave).padStart(3)}   ` +
+        `${s.avgBaseHp.toFixed(1).padStart(10)}   ${s.avgMinutes.toFixed(1).padStart(6)}min   ${s.avgKills.toFixed(0).padStart(7)}`,
+    );
+  }
+  console.log('\n无尽模式没有「通关率」：所有局都会在第 N 波被基地血量归零终结。');
+  console.log('参考：balanced 平均 15–25 波算正常；低于 12 波说明第一波高潮来得太早，高于 35 波说明曲线太平。\n');
+} else {
+  console.log('策略        通关率    平均到达波次  平均剩余基地  平均时长   平均击杀');
+  for (const s of summary) {
+    console.log(
+      `${s.strategy.padEnd(11)} ${s.winRate.toFixed(1).padStart(5)}%   ${s.avgWave.toFixed(2).padStart(10)}   ` +
+        `${s.avgBaseHp.toFixed(1).padStart(10)}   ${s.avgMinutes.toFixed(1).padStart(6)}min   ${s.avgKills.toFixed(0).padStart(7)}`,
+    );
+  }
+  console.log('\n参考区间：balanced 应该在 40%–75% 之间；单一极端策略明显更低。');
+  console.log('全部为 0% 或全部为 100% 都说明数值失衡，先调 src/sim/config.js。\n');
+}
+
+// --stats：资源流向诊断（0.18.0 审基线漂移时加的）。
+// 通关率只说「谁强谁弱」，说不清「为什么」；这张表把「赚了多少 / 花了多少 / 塔堆到几级 / 商店买了几件」摊开，
+// 才能区分「钱不够」「钱花不出去」「花的钱没转化成战力」三种完全不同的病因。
+if (args.includes('--stats')) {
+  console.log('策略        累计收入  已花掉  塔数  等级和  商店件  漏怪  卡数  英雄级  AI指纹');
+  for (const s of summary) {
+    const d = s.stats;
+    console.log(
+      `${s.strategy.padEnd(11)} ${d.earned.toFixed(0).padStart(8)} ${d.spent.toFixed(0).padStart(7)} ` +
+        `${d.towers.toFixed(2).padStart(5)} ${d.levels.toFixed(2).padStart(7)} ${d.shop.toFixed(2).padStart(7)} ` +
+        `${d.leaks.toFixed(1).padStart(5)} ${d.cards.toFixed(1).padStart(5)} ${d.heroLv.toFixed(1).padStart(6)}  ${d.fp}`,
+    );
+  }
+  console.log('');
+  console.log('商店购买明细（件/局）：');
+  const allIds = new Set();
+  for (const s of summary) for (const id of Object.keys(s.stats.shopItems)) allIds.add(id);
+  const cols = [...allIds];
+  console.log(`策略        ${cols.map((c) => (SHOP_ITEMS[c] ? SHOP_ITEMS[c].name : c).padStart(8)).join('')}`);
+  for (const s of summary) {
+    console.log(
+      s.strategy.padEnd(11) + cols.map((c) => ((s.stats.shopItems[c] || 0) / RUNS).toFixed(2).padStart(8)).join(''),
+    );
+  }
+  console.log('');
+}
+
+// --trace：逐波均值（哪一波开始掉血 / 塔堆到几级）。审「为什么这个策略输」时比总通关率有用得多。
+if (args.includes('--trace')) {
+  const row = String(arg('trace', STRATEGIES[0]));
+  const acc = new Map();
+  for (let i = 0; i < RUNS; i++) {
+    const g = runOne(SEED0 + i, row);
+    for (const w of g.waveLog || []) {
+      const a = acc.get(w.wave) || { n: 0, gold: 0, hp: 0, towers: 0, levels: 0, leaks: 0 };
+      a.n += 1;
+      a.gold += w.gold;
+      a.hp += w.hp;
+      a.towers += w.towers;
+      a.levels += w.levels;
+      a.leaks += w.leaks;
+      acc.set(w.wave, a);
+    }
+  }
+  console.log(`\n逐波均值（策略 ${row}，${RUNS} 局）：`);
+  console.log('波次   到达局数   金币   基地血   塔数   等级和   累计漏怪');
+  for (const [w, a] of [...acc.entries()].sort((x, y) => x[0] - y[0])) {
+    console.log(
+      `${String(w).padStart(3)} ${String(a.n).padStart(9)} ${(a.gold / a.n).toFixed(0).padStart(7)} ` +
+        `${(a.hp / a.n).toFixed(1).padStart(7)} ${(a.towers / a.n).toFixed(2).padStart(6)} ` +
+        `${(a.levels / a.n).toFixed(2).padStart(7)} ${(a.leaks / a.n).toFixed(1).padStart(9)}`,
+    );
+  }
+  console.log('');
+}
+
+// 塔类型使用统计（辅助判断塔系是否都有存在价值）
+const usage = {};
+const shopUsage = {};
+for (let i = 0; i < Math.min(RUNS, 30); i++) {
+  const g = runOne(SEED0 + i, 'balanced');
+  for (const t of g.towers) usage[t.type] = (usage[t.type] || 0) + 1;
+  for (const p of g.players) {
+    for (const [id, n] of Object.entries(p.shopBought || {})) shopUsage[id] = (shopUsage[id] || 0) + n;
+  }
+}
+console.log('前 30 局 balanced 策略的塔类型分布：');
+for (const [k, v] of Object.entries(usage).sort((a, b) => b[1] - a[1])) {
+  console.log(`  ${TOWERS[k].name}  ${v}`);
+}
+// 商店使用率：全 0 说明 AI 根本不买（等于商店没被验证），
+// 某件商品远高于其它说明定价过低。零/极高都要警惕。
+console.log(`\n前 30 局 balanced 策略的商店购买（${USE_SHOP ? '已开启' : '已关闭 --shop off'}）：`);
+const shopRows = Object.entries(shopUsage).sort((a, b) => b[1] - a[1]);
+if (!shopRows.length) console.log('  （没有购买记录）');
+for (const [id, v] of shopRows) {
+  console.log(`  ${SHOP_ITEMS[id] ? SHOP_ITEMS[id].name : id}  ${(v / 30).toFixed(2)} 件/局`);
+}
+}
+
+if (COOP_N > 0) runCoopMain();
+else runSolo();

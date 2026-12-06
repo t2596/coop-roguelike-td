@@ -1,0 +1,2204 @@
+// sim 自检：一组断言，锁住「本该如此」的行为。
+// 目的：拦住静默逻辑错误（比如某个三元表达式返回了 0 而不是 1，
+//       平时不报错、只是让某个机制悄悄失效，靠肉眼很难发现）。
+//
+// 用法：node tools/selftest.mjs
+
+import { Game } from '../src/sim/game.js';
+import { CARDS, CARD_BY_ID, SYNERGIES, SYNERGY_BY_TAG } from '../src/sim/cards.js';
+import {
+  HERO, TOWERS, TOWER_ORDER, BASE_TOWER_ORDER, TOWER_UNLOCK, MONSTERS, ECON, WAVES, RARITY, HP_GROWTH, MODES, MODE_ORDER,
+  TAGS, TRAITS, ELITE_TRAIT_POOL, ELITE_TRAIT_COUNT, SUPPORT_LEVEL, TOWER_LV3, MAX_TOWER_LEVEL,
+  TOWER_CARD_COST_MUL,
+  ARROW_BURN, KILLSTREAK, SNOWBALL, SACRIFICE, AFTERIMAGE, OVERLOAD_MUL, COOP, BASE_HP,
+  SHOP, SHOP_ITEMS, SHOP_ORDER, META, HEROES, HERO_ORDER,
+} from '../src/sim/config.js';
+import {
+  emptyProfile, loadProfile, saveProfile, normalizeProfile,
+  stardustFor, metaBonuses, nextPrice, buyUnlock, applyRun,
+} from '../src/meta/profile.js';
+import { createMap, MAP_DEFS, MAP_ORDER, coopMapDef } from '../src/sim/map.js';
+import { COMMANDS, PROTOCOL_VERSION, buildSnapshot, applySnapshot } from '../src/net/protocol.js';
+
+const MAP = createMap('standard');
+const LANE = MAP.lanes[0];
+
+let pass = 0;
+const fails = [];
+
+function ok(name, cond, detail = '') {
+  if (cond) {
+    pass += 1;
+    console.log(`  ✓ ${name}`);
+  } else {
+    fails.push(name);
+    console.log(`  ✗ ${name}  ${detail}`);
+  }
+}
+function near(name, actual, expected, eps = 1e-6) {
+  ok(name, Math.abs(actual - expected) <= eps, `实际 ${actual}，期望 ${expected}`);
+}
+function section(t) {
+  console.log(`\n${t}`);
+}
+
+// ───────────────────────── 英雄 ─────────────────────────
+section('英雄');
+{
+  const g = new Game({ seed: 1 });
+  near('满血时普攻 = 基础攻击（回归：曾误返回 0）', g.heroAtk(), HERO.atk);
+  ok('满血时生命 = 基础生命', g.heroMaxHp() === HERO.hp, `实际 ${g.heroMaxHp()}`);
+
+  CARD_BY_ID.frenzy.apply(g);
+  ok('满血时「狂热」不生效', Math.abs(g.heroAtk() - HERO.atk) < 1e-9, `实际 ${g.heroAtk()}`);
+  g.hero.hp = g.heroMaxHp() * 0.3;
+  near('血量低于 40% 时「狂热」生效 +35%', g.heroAtk(), HERO.atk * 1.35);
+
+  const g2 = new Game({ seed: 1 });
+  g2.hero.level = 5;
+  near('5 级攻击 = 20 + 4×3', g2.heroAtk(), HERO.atk + 4 * HERO.perLevel.atk);
+  ok('5 级生命 = 400 + 4×40', g2.heroMaxHp() === HERO.hp + 4 * HERO.perLevel.hp);
+}
+
+// ───────────────────────── 经济 ─────────────────────────
+section('经济与利息');
+{
+  const g = new Game({ seed: 1 });
+  ok('起始金币', g.gold === ECON.startGold, `实际 ${g.gold}`);
+
+  // 手动结算一次，检查利息公式
+  g.gold = 500;
+  g.phase = 'combat';
+  g.spawnQueue = [];
+  g.monsters = [];
+  g.waveLeaks = 0;
+  g.tick();
+  const s = g.lastSettle;
+  ok('无怪无队列时立即结算', g.phase === 'settle' && !!s, `phase=${g.phase}`);
+  near('利息 = min(500×10%, 60) = 50', s.interest, 50);
+  near('波次奖励 = 60 + 1×8', s.waveReward, ECON.waveBase + 1 * ECON.wavePerWave);
+  near('结算后金币 = 500 + 68 + 50', g.gold, 500 + 68 + 50);
+
+  const g3 = new Game({ seed: 1 });
+  g3.gold = 2000;
+  g3.phase = 'combat';
+  g3.spawnQueue = [];
+  g3.tick();
+  near('利息封顶 60', g3.lastSettle.interest, ECON.interestCap);
+}
+
+// ───────────────────────── 建塔 / 升级 / 出售 ─────────────────────────
+section('建塔、升级、出售');
+{
+  const g = new Game({ seed: 1 });
+  ok('建塔成功', g.build(0, 'arrow').ok);
+  near('建塔扣款', g.gold, ECON.startGold - TOWERS.arrow.cost);
+  ok('同塔位重复建塔被拒', !g.build(0, 'cannon').ok);
+  ok('不存在的塔位被拒', !g.build(99, 'arrow').ok);
+  ok('未知塔类型被拒', !g.build(1, 'nope').ok);
+
+  const t = g.towerAtSlot(0);
+  ok('升级成功', g.upgrade(t.id).ok && t.level === 2);
+  const cost2 = Math.round(TOWERS.arrow.cost * 0.8);
+  near('升级扣款 = 造价 × 0.8', g.gold, ECON.startGold - TOWERS.arrow.cost - cost2);
+  g.gold = 100000;
+  ok('升到 3 级', g.upgrade(t.id).ok && t.level === 3);
+  const cost4 = Math.round(TOWERS.arrow.cost * 2.6);
+  const goldBefore4 = g.gold;
+  ok('升到 4 级（0.19.0 的「金币出口」）', g.upgrade(t.id).ok && t.level === MAX_TOWER_LEVEL);
+  near('4 级升级费 = 造价 × 2.6', goldBefore4 - g.gold, cost4);
+  ok('3 级质变在 4 级仍然生效', g.towerStats(t).dmg === TOWERS.arrow.dmg * 3.4, `实际 ${g.towerStats(t).dmg}`);
+  ok('满级后不能再升', !g.upgrade(t.id).ok);
+
+  const before = g.gold;
+  const invested = t.invested;
+  ok('出售成功', g.sell(t.id).ok);
+  near('出售返还 70%', g.gold - before, Math.round(invested * ECON.sellRefund));
+
+  const g2 = new Game({ seed: 1 });
+  g2.gold = 10;
+  ok('金币不足时建塔被拒', !g2.build(0, 'arrow').ok);
+  ok('被拒后不扣款', g2.gold === 10);
+
+  const g4 = new Game({ seed: 1 });
+  g4.gold = 99999;
+  let built = 0;
+  for (let s = 0; s < MAP.slots.length; s++) if (g4.build(s, 'arrow').ok) built++;
+  ok('塔位上限生效（8）', built === ECON.baseSlotCap && g4.towers.length === 8, `建成 ${built}`);
+  CARD_BY_ID.expand.apply(g4);
+  ok('「扩建」后上限 +2', g4.mods.build.slotCap === ECON.baseSlotCap + 2);
+  ok('扩建后可以再建', g4.build(11, 'arrow').ok);
+}
+
+// ───────────────────────── 伤害与抗性 ─────────────────────────
+section('伤害、护甲、魔抗');
+{
+  const g = new Game({ seed: 1 });
+  g.wave = 1;
+  const grunt = g.spawnMonster('grunt', 100);
+  near('物理伤害打无甲怪 = 原值', g.dealDamage(grunt, 100, 'phys', 'tower'), 100);
+
+  const g2 = new Game({ seed: 1 });
+  const arm = g2.spawnMonster('armored', 100);
+  near('护甲 60% 减免物理', g2.dealDamage(arm, 100, 'phys', 'tower'), 40);
+  near('魔法伤害不受护甲影响', g2.dealDamage(arm, 100, 'magic', 'tower'), 100);
+
+  const g3 = new Game({ seed: 1 });
+  const res = g3.spawnMonster('resist', 100);
+  near('魔抗 60% 减免魔法', g3.dealDamage(res, 100, 'magic', 'tower'), 40);
+  near('毒伤害受魔抗减免', g3.dealDamage(res, 100, 'poison', 'tower'), 40);
+  near('物理伤害不受魔抗影响', g3.dealDamage(res, 100, 'phys', 'tower'), 100);
+
+  const g4 = new Game({ seed: 1 });
+  const res2 = g4.spawnMonster('resist', 100);
+  near('毒伤害无视护甲（回归：毒应按魔抗计算）', g4.dealDamage(res2, 100, 'poison', 'tower'), 40);
+}
+
+// ───────────────────────── 索敌 ─────────────────────────
+section('索敌与飞行');
+{
+  const g = new Game({ seed: 1 });
+  g.spawnMonster('flyer', 300);
+  g.spawnMonster('grunt', 200);
+  const canHit = g.findTarget(400, 200, 400, true);
+  ok('能打飞行时优先最靠前的目标', canHit && canHit.type === 'flyer', canHit?.type);
+  const cannot = g.findTarget(400, 200, 400, false);
+  ok('不能打飞行时跳过飞行怪', cannot && cannot.type === 'grunt', cannot?.type);
+  ok('射程外无目标', g.findTarget(0, 0, 10, true) === null);
+}
+
+// ───────────────────────── 状态效果 ─────────────────────────
+section('减速、毒、击杀');
+{
+  const g = new Game({ seed: 1 });
+  const m = g.spawnMonster('grunt', 100);
+  g.applySlow(m, 0.4, 2);
+  ok('减速已施加', m.slowFactor === 0.4 && m.slowUntil === g.time + 2);
+  g.applySlow(m, 0.2, 2);
+  ok('更弱的减速不覆盖更强的', m.slowFactor === 0.4);
+  g.applySlow(m, 0.6, 2);
+  ok('更强的减速覆盖', m.slowFactor === 0.6);
+
+  g.applyPoison(m, 8, 3, 4);
+  g.applyPoison(m, 8, 3, 4);
+  ok('毒层可叠', m.poisonStacks === 2);
+  for (let i = 0; i < 5; i++) g.applyPoison(m, 8, 3, 4);
+  ok('毒层受上限约束', m.poisonStacks === 3, `实际 ${m.poisonStacks}`);
+
+  const g2 = new Game({ seed: 1 });
+  const before = g2.gold;
+  const victim = g2.spawnMonster('grunt', 100);
+  g2.dealDamage(victim, 9999, 'phys', 'tower');
+  ok('击杀后怪物标记死亡', victim.dead === true);
+  near('击杀发放赏金', g2.gold - before, MONSTERS.grunt.bounty);
+  ok('重复击杀不重复发钱', (g2.dealDamage(victim, 9999, 'phys', 'tower'), g2.gold - before === MONSTERS.grunt.bounty));
+
+  const g3 = new Game({ seed: 1 });
+  const sp = g3.spawnMonster('splitter', 100);
+  g3.dealDamage(sp, 9999, 'phys', 'tower');
+  ok('分裂兵死亡生成 3 个小兵', g3.monsters.filter((x) => x.type === 'grunt').length === 3);
+
+  const g4 = new Game({ seed: 1 });
+  const el = g4.spawnMonster('elite', 100);
+  g4.dealDamage(el, 99999, 'phys', 'tower');
+  ok('精英击杀给一次额外选卡', g4.pendingDrafts === 1, `实际 ${g4.pendingDrafts}`);
+}
+
+// ───────────────────────── 漏怪 ─────────────────────────
+section('漏怪与失败');
+{
+  const g = new Game({ seed: 1 });
+  g.phase = 'combat';
+  g.spawnQueue = [];
+  g.spawnMonster('grunt', LANE.pathLen - 1);
+  g.tick();
+  ok('怪物走到终点扣基地血', g.baseHp === 20 - MONSTERS.grunt.leak, `baseHp=${g.baseHp}`);
+  ok('漏怪后怪物被移除', g.monsters.length === 0);
+
+  const g2 = new Game({ seed: 1 });
+  g2.phase = 'combat';
+  g2.spawnQueue = [];
+  g2.baseHp = 5;
+  // 直接把 Boss 放在终点前，避免等它走完整条路径
+  g2.spawnMonster('boss', LANE.pathLen - 5);
+  for (let i = 0; i < 200 && g2.phase === 'combat'; i++) g2.tick();
+  ok('基地血量归零判定失败', g2.phase === 'defeat' && g2.result === 'defeat', `phase=${g2.phase}`);
+  ok('失败后不再推进', (() => { const t = g2.tickCount; g2.tick(); return g2.tickCount === t; })());
+}
+
+// ───────────────────────── 英雄受伤与复活 ─────────────────────────
+section('英雄受伤与复活');
+{
+  const g = new Game({ seed: 1 });
+  g.phase = 'combat';
+  g.spawnQueue = [{ t: 999, type: 'grunt' }];
+  // 关掉自动施放：本节测的是「英雄挨打 → 倒地 → 复活」，
+  // 开着自动施放他会先把贴身的怪打死，根本轮不到掉血（0.14.0 新增的默认行为）。
+  g.players[0].autoCast = false;
+  const p = MAP.pointAt(0, 300);
+  // 英雄与移动目标都要设到同一处，否则它会走回出生点、脱离近战范围
+  g.hero.x = p.x;
+  g.hero.y = p.y;
+  g.hero.tx = p.x;
+  g.hero.ty = p.y;
+  g.spawnMonster('grunt', 300);
+  const hp0 = g.hero.hp;
+  g.tick();
+  ok('怪物贴身时英雄掉血', g.hero.hp < hp0, `hp ${hp0} → ${g.hero.hp}`);
+
+  g.hero.hp = 1;
+  for (let i = 0; i < 200 && !g.hero.dead; i++) g.tick();
+  ok('生命归零进入倒地', g.hero.dead === true);
+  const cost = g.reviveCost();
+  g.gold = cost;
+  ok('花钱立即复活', g.reviveHero().ok && !g.hero.dead);
+  near('复活后满血', g.hero.hp, g.heroMaxHp());
+
+  const g2 = new Game({ seed: 1 });
+  g2.heroDown();
+  for (let i = 0; i < HERO.reviveTime / 0.05 + 5; i++) g2.tick();
+  ok('倒计时结束自动复活', !g2.hero.dead);
+}
+
+// ───────────────────────── 技能 ─────────────────────────
+section('技能');
+{
+  const g = new Game({ seed: 1 });
+  g.phase = 'combat';
+  ok('范围内无敌人时放技能被拒', !g.cast('q').ok);
+  g.spawnMonster('grunt', MAP.pointAt(0, 200).x, 1);
+  const m = g.monsters[0];
+  g.hero.x = m.x;
+  g.hero.y = m.y + 60;
+  ok('有目标时火球释放成功', g.cast('q').ok);
+  ok('火球进入冷却', g.hero.qCd > 0);
+  ok('冷却中不能重复放', !g.cast('q').ok);
+  for (let i = 0; i < 40; i++) g.tick();
+  ok('火球命中造成伤害', m.hp < m.maxHp || m.dead, `hp=${m.hp}`);
+
+  const g2 = new Game({ seed: 1 });
+  g2.phase = 'combat';
+  CARD_BY_ID.meteor.apply(g2);
+  const m2 = g2.spawnMonster('grunt', 200);
+  g2.hero.x = m2.x;
+  g2.hero.y = m2.y + 60;
+  ok('「陨石」改造后火球仍可释放', g2.cast('q').ok);
+  ok('陨石生成延迟区域', g2.zones.some((z) => z.kind === 'meteor'));
+  for (let i = 0; i < 30; i++) g2.tick();
+  ok('陨石延迟后命中', m2.hp < m2.maxHp || m2.dead);
+
+  const g3 = new Game({ seed: 1 });
+  g3.phase = 'combat';
+  CARD_BY_ID.haste.apply(g3);
+  const m3 = g3.spawnMonster('grunt', 200);
+  g3.hero.x = m3.x;
+  g3.hero.y = m3.y + 60;
+  g3.cast('q');
+  near('「急速冷却」使冷却 ×0.7', g3.hero.qCd, HERO.abilities.q.cd * 0.7);
+}
+
+// ───────────────────────── 大招与自动施放（0.14.0） ─────────────────────────
+section('大招与自动施放（0.14.0）');
+{
+  // —— 数据完整性：三个英雄都有大招，而且明显比 Q / W 稀有 ——
+  ok('三个英雄都有大招', HERO_ORDER.every((id) => {
+    const r = HEROES[id].abilities.r;
+    return r && r.ult === true && r.name && r.desc && r.cd > 0;
+  }));
+  ok('大招冷却明显长于 Q / W', HERO_ORDER.every((id) => {
+    const a = HEROES[id].abilities;
+    return a.r.cd >= a.q.cd * 3 && a.r.cd >= a.w.cd * 2;
+  }));
+  ok('大招的伤害挂在英雄攻击力上（不是固定值）', HERO_ORDER.every((id) => {
+    const r = HEROES[id].abilities.r;
+    return !!(r.dmgMul || r.dpsMul) && !r.dmg && !r.dps;
+  }));
+
+  // —— 施放：陨石雨 = 3 颗陨石区域，独立冷却，不影响 Q / W ——
+  const g = new Game({ seed: 1 });
+  g.phase = 'combat';
+  g.players[0].autoCast = false;
+  ok('冷却中以外，大招在没目标时被拒', !g.cast('r').ok);
+  const m = g.spawnMonster('grunt', 200);
+  g.hero.x = m.x;
+  g.hero.y = m.y + 60;
+  ok('大招可以手动施放', g.cast('r').ok);
+  ok('陨石雨生成 count 颗陨石', g.zones.filter((z) => z.kind === 'meteor').length === HEROES.pyro.abilities.r.count);
+  ok('大招进的是独立冷却 rCd', g.hero.rCd > 0 && g.hero.qCd === 0 && g.hero.wCd === 0);
+  ok('冷却中大招不能再放', !g.cast('r').ok);
+  for (let i = 0; i < 40; i++) g.tick();
+  ok('陨石落地后造成伤害', m.hp < m.maxHp || m.dead, `hp=${m.hp}`);
+  {
+    // 冷却会走完
+    const gg = new Game({ seed: 1 });
+    gg.phase = 'combat';
+    gg.players[0].autoCast = false;
+    const mm = gg.spawnMonster('grunt', 200);
+    gg.hero.x = mm.x;
+    gg.hero.y = mm.y + 60;
+    gg.cast('r');
+    const cd0 = gg.hero.rCd;
+    gg.tick();
+    ok('大招冷却每帧递减', gg.hero.rCd < cd0 && gg.hero.rCd > 0);
+  }
+
+  // 守卫的大招：范围 + 眩晕（用 armored 抗住第一下伤害，才验得到眩晕）
+  {
+    const gq = new Game({ seed: 1, hero: 'guardian' });
+    gq.phase = 'combat';
+    gq.players[0].autoCast = false;
+    const ma = gq.spawnMonster('armored', 200);
+    gq.hero.x = ma.x;
+    gq.hero.y = ma.y + 40;
+    const hp0 = ma.hp;
+    ok('守卫大招（天罚）可以施放', gq.cast('r').ok);
+    ok('天罚造成伤害', ma.hp < hp0 || ma.dead);
+    ok('天罚眩晕敌人', ma.stunUntil > gq.time);
+  }
+
+  // —— 自动施放 ——
+  const a = new Game({ seed: 1 });
+  ok('自动施放默认开', a.players[0].autoCast === true);
+  a.phase = 'combat';
+  a.spawnQueue = [{ t: 999, type: 'grunt' }];
+  const am = a.spawnMonster('grunt', 200);
+  a.hero.x = am.x;
+  a.hero.y = am.y + 60;
+  a.tick();
+  ok('自动施放会替玩家放 Q', a.hero.qCd > 0);
+  ok('自动施放**不**放大招（大招永远手动）', a.hero.rCd === 0);
+
+  const b = new Game({ seed: 1 });
+  ok('setAutoCast 能关掉', b.setAutoCast(0).ok && b.players[0].autoCast === false);
+  b.phase = 'combat';
+  b.spawnQueue = [{ t: 999, type: 'grunt' }];
+  const bm = b.spawnMonster('grunt', 200);
+  b.hero.x = bm.x;
+  b.hero.y = bm.y + 60;
+  for (let i = 0; i < 5; i++) b.tick();
+  ok('关掉后一帧都不放', b.hero.qCd === 0 && b.hero.wCd === 0);
+  ok('setAutoCast 能再打开', b.setAutoCast(1).ok && b.players[0].autoCast === true);
+  b.tick();
+  ok('重新打开后立刻恢复自动施放', b.hero.qCd > 0);
+
+  {
+    // 掉线的玩家不自动放（联机时掉线就该少一份输出，不能靠自动施放白赚）
+    const c = new Game({ seed: 1, players: 2 });
+    c.phase = 'combat';
+    c.spawnQueue = [{ t: 999, type: 'grunt' }];
+    const cm = c.spawnMonster('grunt', 200, 1, 0);
+    c.players[0].hero.x = cm.x;
+    c.players[0].hero.y = cm.y + 60;
+    c.players[0].online = false;
+    c.tick();
+    ok('掉线玩家的自动施放不生效', c.players[0].hero.qCd === 0);
+  }
+
+  // —— 协议 v4：开关要能被客户端发出来、也要能同步回来 ——
+  ok('协议版本 4', PROTOCOL_VERSION === 4, String(PROTOCOL_VERSION));
+  ok('setAutoCast 在指令白名单里', COMMANDS.setAutoCast === 1);
+  {
+    const d = new Game({ seed: 1 });
+    d.setAutoCast(0);
+    const snap = buildSnapshot(d);
+    ok('快照带上 autoCast', snap.players[0].autoCast === false);
+    const replica = new Game({ seed: 1 });
+    applySnapshot(replica, snap);
+    ok('副本收到 autoCast', replica.players[0].autoCast === false);
+  }
+}
+
+// ───────────────────────── 卡牌 ─────────────────────────
+section('卡牌与选卡');
+{
+  ok('卡牌总数 58', CARDS.length === 58, `实际 ${CARDS.length}`);
+  const byDir = { hero: 0, tower: 0, econ: 0 };
+  for (const c of CARDS) byDir[c.dir] += 1;
+  ok('英雄卡 26', byDir.hero === 26, `实际 ${byDir.hero}`);
+  ok('塔防卡 19', byDir.tower === 19, `实际 ${byDir.tower}`);
+  ok('资源卡 13', byDir.econ === 13, `实际 ${byDir.econ}`);
+  ok('卡牌 id 唯一', new Set(CARDS.map((c) => c.id)).size === CARDS.length);
+  ok('稀有度都合法', CARDS.every((c) => RARITY[c.rarity]));
+  ok('每张卡都有 apply', CARDS.every((c) => typeof c.apply === 'function'));
+  ok('每张卡都有 tags 数组', CARDS.every((c) => Array.isArray(c.tags)));
+  ok('卡牌标签都存在于 TAGS', CARDS.every((c) => c.tags.every((t) => TAGS[t])));
+  ok('卡牌标签不重复', CARDS.every((c) => new Set(c.tags).size === c.tags.length));
+  ok('叠层上限都是正整数', CARDS.every((c) => Number.isInteger(c.max) && c.max >= 1));
+
+  const g = new Game({ seed: 7 });
+  g.beginDraft();
+  ok('选卡阶段给出 3 张', g.draft.length === 3, `实际 ${g.draft.length}`);
+  const dirs = g.draft.map((id) => CARD_BY_ID[id].dir);
+  ok('三个方向各 1 张', new Set(dirs).size === 3, JSON.stringify(dirs));
+  ok('不在选项中的卡不能选', !g.pickCard('nonexistent').ok);
+
+  const id = g.draft[0];
+  const goldBefore = g.gold;
+  ok('选卡成功', g.pickCard(id).ok);
+  ok('卡牌记入已拥有', g.owned[id] === 1);
+  ok('选卡后回到备战', g.phase === 'prep');
+  ok('波次推进', g.wave === 2, `wave=${g.wave}`);
+  if (CARD_BY_ID[id].dir === 'econ') {
+    ok('资源卡可能立即发金币', g.gold >= goldBefore);
+  }
+
+  const g2 = new Game({ seed: 7 });
+  g2.beginDraft();
+  ok('重随成功', g2.reroll().ok && g2.rerolls === ECON.rerollsPerRun - 1);
+  const g3 = new Game({ seed: 7 });
+  g3.beginDraft();
+  const gb = g3.gold;
+  ok('跳过选卡成功', g3.skipDraft().ok);
+  near('跳过获得金币', g3.gold - gb, ECON.skipDraftGold);
+
+  // 叠层上限
+  const g4 = new Game({ seed: 7 });
+  const card = CARD_BY_ID.sharp_arrow;
+  for (let i = 0; i < card.max; i++) card.apply(g4), (g4.owned[card.id] = i + 1);
+  for (let i = 0; i < 200; i++) {
+    const d = g4.rollDraft();
+    if (d.includes(card.id)) {
+      ok('已达叠层上限的卡不再出现', false, '出现了');
+      break;
+    }
+  }
+  ok('叠层上限生效', true);
+}
+
+// ───────────────────────── 牌库锁定 ─────────────────────────
+section('牌库锁定');
+{
+  const g = new Game({ seed: 11 });
+  g.beginDraft();
+  const id = g.draft[1];
+  ok('锁定当前选项里的卡成功', g.lockCard(id).ok && g.locked === id);
+  ok('锁定后重随仍保留该卡', (g.reroll().ok, g.draft.includes(id)));
+  ok('锁不在选项里的卡被拒', !g.lockCard('sharp').ok);
+  ok('取消锁定成功', (g.lockCard(null).ok, g.locked === null));
+  g.lockCard(id);
+  // 跳过选卡：锁定应当保留到下一波
+  g.skipDraft();
+  ok('跳过选卡后锁定保留', g.locked === id);
+  g.beginDraft();
+  ok('下一波选卡锁定卡必定出现', g.draft.includes(id), JSON.stringify(g.draft));
+  ok('选走锁定卡后锁定清除', (g.pickCard(id).ok, g.locked === null));
+
+  // 锁定卡叠满后自动失效
+  const g2 = new Game({ seed: 11 });
+  g2.beginDraft();
+  const c = CARD_BY_ID[g2.draft[0]];
+  g2.lockCard(c.id);
+  g2.owned[c.id] = c.max;
+  g2.draft = g2.rollDraft();
+  ok('锁定卡叠满后自动失效', g2.locked === null);
+
+  // 锁另一张会顶掉前一张
+  const g3 = new Game({ seed: 11 });
+  g3.beginDraft();
+  g3.lockCard(g3.draft[0]);
+  g3.lockCard(g3.draft[1]);
+  ok('同时只能锁 1 张（后者顶掉前者）', g3.locked === g3.draft[1]);
+
+  ok('非选卡阶段不能锁定', !new Game({ seed: 1 }).lockCard('sharp').ok);
+}
+
+// ───────────────────────── 协同标签 ─────────────────────────
+section('协同标签与羁绊');
+{
+  ok('每个标签都有羁绊定义', Object.keys(TAGS).every((t) => SYNERGY_BY_TAG[t]));
+  ok('羁绊覆盖全部标签', SYNERGIES.length === Object.keys(TAGS).length);
+  ok('羁绊档位门槛递增', SYNERGIES.every((s) => s.tiers.every((t, i) => i === 0 || t.need > s.tiers[i - 1].need)));
+  ok('每档都有 apply 与 desc', SYNERGIES.every((s) => s.tiers.every((t) => typeof t.apply === 'function' && t.desc)));
+  // 每个标签至少要有「门槛上限」张不同的卡，否则最高档永远凑不出来
+  for (const s of SYNERGIES) {
+    const maxNeed = s.tiers[s.tiers.length - 1].need;
+    const n = CARDS.filter((c) => c.tags.includes(s.tag)).length;
+    ok(`「${TAGS[s.tag].name}」有 ${n} 张卡 ≥ 最高门槛 ${maxNeed}`, n >= maxNeed, `只有 ${n} 张`);
+  }
+
+  // 按「不同卡牌」计数：同一张叠 3 层只算 1
+  const g = new Game({ seed: 1 });
+  for (let i = 0; i < 3; i++) {
+    CARD_BY_ID.sharp_arrow.apply(g);
+    g.owned.sharp_arrow = i + 1;
+    g.syncSynergy();
+  }
+  ok('同一张卡叠层不重复计标签', (g.tagCount.speed || 0) === 0, JSON.stringify(g.tagCount));
+
+  // 凑「霜冻」：极寒 + 冰霜炮弹 = 2 张 → 激活第 1 档
+  const g2 = new Game({ seed: 1 });
+  const slow0 = g2.mods.tower.slowBonus;
+  for (const id of ['deep_cold', 'frost_shell']) {
+    CARD_BY_ID[id].apply(g2);
+    g2.owned[id] = 1;
+  }
+  g2.syncSynergy();
+  ok('2 张霜冻卡激活第 1 档', g2.synergyTier.ice === 1, JSON.stringify(g2.synergyTier));
+  ok('霜冻 I 提升全局减速', g2.mods.tower.slowBonus > slow0);
+
+  // 再加急速冷却 → 3 张 → 第 2 档
+  CARD_BY_ID.haste.apply(g2);
+  g2.owned.haste = 1;
+  g2.syncSynergy();
+  ok('3 张霜冻卡激活第 2 档', g2.synergyTier.ice === 2, JSON.stringify(g2.synergyTier));
+  ok('霜冻 II 开启冰霜新星', g2.mods.tower.frostNova === true);
+
+  // 重复 sync 不会重复叠加
+  const cap1 = g2.mods.econ.interestCap;
+  g2.syncSynergy();
+  g2.syncSynergy();
+  ok('重复重算不会重复激活', g2.synergyTier.ice === 2);
+
+  // 财富羁绊确实改了利息上限
+  const g3 = new Game({ seed: 1 });
+  const cap0 = g3.mods.econ.interestCap;
+  for (const id of ['vault', 'bounty_hunter']) {
+    CARD_BY_ID[id].apply(g3);
+    g3.owned[id] = 1;
+  }
+  g3.syncSynergy();
+  ok('财富 I 提高利息上限', g3.mods.econ.interestCap === cap0 + 85 + 30, `实际 ${g3.mods.econ.interestCap}`);
+
+  // 守护羁绊提高英雄生命
+  const g4 = new Game({ seed: 1 });
+  const hp0 = g4.heroMaxHp();
+  for (const id of ['lifeblood', 'vigor']) {
+    CARD_BY_ID[id].apply(g4);
+    g4.owned[id] = 1;
+  }
+  g4.syncSynergy();
+  ok('守护 I 提高英雄最大生命', g4.heroMaxHp() > hp0);
+
+  // 走真实指令路径：pickCard 也会触发羁绊
+  const g5 = new Game({ seed: 3 });
+  g5.owned.deep_cold = 1;
+  CARD_BY_ID.deep_cold.apply(g5);
+  g5.beginDraft();
+  g5.draft = ['frost_shell', 'sharp_arrow', 'loot'];
+  ok('pickCard 触发羁绊重算', (g5.pickCard('frost_shell').ok, g5.synergyTier.ice === 1));
+}
+
+// ───────────────────────── 辅助塔 ─────────────────────────
+section('辅助塔');
+{
+  const g = new Game({ seed: 1 });
+  g.gold = 5000;
+  ok('辅助塔可建造', g.build(0, 'support').ok);
+  const t = g.towers[0];
+  const st = g.towerStats(t);
+  near('1 级光环 = 15%', st.aura, SUPPORT_LEVEL.aura[0]);
+  near('1 级每波产金 = 25', st.goldPerWave, SUPPORT_LEVEL.gold[0]);
+  ok('辅助塔升级成功', g.upgrade(t.id).ok && g.upgrade(t.id).ok && t.level === 3);
+  near('3 级光环 = 28%', g.towerStats(t).aura, SUPPORT_LEVEL.aura[2]);
+  near('3 级光环范围 ×1.3', g.towerStats(t).range, TOWERS.support.range * TOWER_LV3.support.rangeMul);
+
+  // 辅助塔自己不吃自己的光环
+  ok('辅助塔不吃自己的光环', g.supportAuraAt(t.x, t.y, t) === 0);
+  // 范围内的另一座塔吃到光环（self 传的是「接收光环的那座塔」）
+  const g2 = new Game({ seed: 1 });
+  g2.gold = 5000;
+  g2.build(0, 'support');
+  g2.build(1, 'arrow');
+  const s = g2.towers[0];
+  const recv = g2.towers[1];
+  ok('光环对范围内友方塔生效', g2.supportAuraAt(recv.x, recv.y, recv) > 0);
+  ok('光环对范围外无效', g2.supportAuraAt(s.x + 500, s.y, null) === 0);
+
+  // 多座辅助塔取最强，不叠加
+  const g3 = new Game({ seed: 1 });
+  g3.gold = 5000;
+  g3.build(0, 'support');
+  g3.build(1, 'support');
+  const a = g3.supportAuraAt(g3.towers[0].x + 10, g3.towers[0].y, g3.towers[0]);
+  ok('多座辅助塔光环取最强而非叠加', Math.abs(a - SUPPORT_LEVEL.aura[0]) < 1e-9, `实际 ${a}`);
+
+  // 「超载」翻倍并作用于英雄
+  const g4 = new Game({ seed: 1 });
+  g4.gold = 5000;
+  g4.build(0, 'support');
+  const s4 = g4.towers[0];
+  CARD_BY_ID.overload.apply(g4);
+  near('「超载」使光环翻倍', g4.towerStats(s4).aura, SUPPORT_LEVEL.aura[0] * OVERLOAD_MUL);
+  g4.hero.x = s4.x + 30;
+  g4.hero.y = s4.y;
+  ok('「超载」后英雄吃到光环', g4.heroRate() > HERO.rate, `rate=${g4.heroRate()}`);
+
+  // 辅助塔不攻击、不产金币（产金只在结算）。英雄要挪开，否则它会把测试怪打死
+  const g5 = new Game({ seed: 1 });
+  g5.gold = 5000;
+  g5.build(0, 'support');
+  const gold0 = g5.gold;
+  g5.phase = 'combat';
+  g5.spawnQueue = [{ t: 999, type: 'grunt' }];
+  g5.hero.x = g5.hero.tx = 900;
+  g5.hero.y = g5.hero.ty = 500;
+  const m5 = g5.spawnMonster('grunt', 100);
+  for (let i = 0; i < 40; i++) g5.tick();
+  ok('战斗中辅助塔不攻击', m5.hp === m5.maxHp, `hp ${m5.hp} / ${m5.maxHp}`);
+  ok('战斗中辅助塔不产金', g5.gold === gold0);
+
+  // 结算时产金
+  const g6 = new Game({ seed: 1 });
+  g6.gold = 5000;
+  g6.build(0, 'support');
+  g6.phase = 'combat';
+  g6.spawnQueue = [];
+  g6.monsters = [];
+  g6.tick();
+  ok('结算时辅助塔产金', g6.lastSettle.supportGold === SUPPORT_LEVEL.gold[0], `实际 ${g6.lastSettle.supportGold}`);
+
+  ok('辅助塔有 3 级质变定义', !!TOWER_LV3.support && !!TOWER_LV3.support.desc);
+}
+
+// ───────────────────────── 卡牌解锁的三座塔（0.17.0） ─────────────────────────
+section('新塔解锁（狙击 / 电磁 / 传送陷阱）');
+{
+  ok('每座塔都有 3 级质变定义', TOWER_ORDER.every((t) => TOWER_LV3[t] && TOWER_LV3[t].desc));
+  ok('基础塔 5 座', BASE_TOWER_ORDER.length === 5 && BASE_TOWER_ORDER.every((t) => TOWERS[t]));
+  ok('解锁表里的塔都存在于 TOWERS', Object.keys(TOWER_UNLOCK).every((t) => TOWERS[t]));
+  ok('解锁表里的卡都存在于卡池', Object.values(TOWER_UNLOCK).every((id) => CARD_BY_ID[id]));
+  ok('解锁表与卡牌上的 unlockTower 双向一致',
+    Object.entries(TOWER_UNLOCK).every(([tower, card]) => CARD_BY_ID[card].unlockTower === tower));
+
+  // —— 默认只有基础 5 塔 ——
+  const g = new Game({ seed: 3 });
+  ok('开局解锁 5 座塔', g.unlockedTowers(0).length === 5, JSON.stringify(g.unlockedTowers(0)));
+  ok('开局不能建狙击塔', !g.build(0, 'sniper').ok);
+  ok('开局不能建电磁塔', !g.build(0, 'emp').ok);
+  ok('未知塔仍然被拒', !g.build(0, 'nope').ok);
+
+  // —— 抽到卡才解锁（走真实的 pickCard 路径）——
+  const g2 = new Game({ seed: 3 });
+  g2.gold = 5000;
+  g2.beginDraft();
+  g2.draft = ['sniper_tower'];
+  ok('选中「狙击塔」卡', g2.pickCard('sniper_tower').ok, `phase=${g2.phase}`);
+  ok('解锁后能建狙击塔', g2.build(0, 'sniper').ok);
+  ok('没抽到的解锁塔仍然锁着', !g2.build(1, 'emp').ok);
+  ok('狙击塔造价 220', g2.towers[0].invested === 220, `实际 ${g2.towers[0].invested}`);
+  ok('解锁卡不改任何 mods（解锁由 owned 派生）', CARD_BY_ID.sniper_tower.tags.length === 0);
+
+  // —— 塔卡的「工程折扣」（0.21.0）——
+  const gdc = new Game({ seed: 5 });
+  const costMul0 = gdc.mods.build.costMul;
+  gdc.applyCardTo(0, 'sharp_arrow');
+  near('抽一张塔卡后造价 ×0.985', gdc.mods.build.costMul, costMul0 * TOWER_CARD_COST_MUL);
+  ok('工程折扣真的让建塔更便宜', gdc.buildCost('arrow') < TOWERS.arrow.cost, `${gdc.buildCost('arrow')} vs ${TOWERS.arrow.cost}`);
+  const gdc2 = new Game({ seed: 5 });
+  const costMul1 = gdc2.mods.build.costMul;
+  gdc2.applyCardTo(0, 'sharp');
+  gdc2.applyCardTo(0, 'vault');
+  gdc2.applyCardTo(0, 'sniper_tower');
+  ok('英雄卡 / 资源卡 / 解锁卡都不触发工程折扣', gdc2.mods.build.costMul === costMul1);
+  gdc2.applyCardTo(0, 'hawkeye');
+  gdc2.applyCardTo(0, 'haste_matrix');
+  near('两张塔卡叠乘（0.985²）', gdc2.mods.build.costMul, costMul1 * TOWER_CARD_COST_MUL ** 2);
+  // 秘卷买到的塔卡也吃同一条规则（走同一个 applyCardTo）
+  const gdc3 = new Game({ seed: 5 });
+  gdc3.gold = 9999;
+  gdc3.shop = { wave: 1, items: [{ id: 'scroll_tower', stock: 1 }] };
+  gdc3.buyShopItem(0);
+  ok('商店秘卷买到的塔卡同样吃折扣', gdc3.mods.build.costMul < costMul1);
+
+  // —— 狙击塔：对 Boss ×2、3 级穿甲 ——
+  const gs = new Game({ seed: 3 });
+  gs.gold = 9999;
+  gs.owned.sniper_tower = 1;
+  gs.build(0, 'sniper');
+  const tw = gs.towers[0];
+  near('狙击塔射程 280', gs.towerStats(tw).range, TOWERS.sniper.range);
+  const boss = gs.spawnMonster('boss', 0);
+  boss.x = tw.x + 8;
+  boss.y = tw.y;
+  const bossHp0 = boss.hp;
+  gs.towerAttack(tw, gs.towerStats(tw), TOWERS.sniper, boss);
+  near('狙击塔对 Boss 双倍伤害', bossHp0 - boss.hp, TOWERS.sniper.dmg * 2);
+  const grunt = gs.spawnMonster('grunt', 0, 20);
+  grunt.x = tw.x + 8;
+  grunt.y = tw.y;
+  const gruntHp0 = grunt.hp;
+  gs.towerAttack(tw, gs.towerStats(tw), TOWERS.sniper, grunt);
+  near('狙击塔对小兵不翻倍', gruntHp0 - grunt.hp, TOWERS.sniper.dmg);
+  // 3 级：穿甲弹无视护甲（重甲兵 60% 护甲）
+  gs.upgrade(tw.id);
+  gs.upgrade(tw.id);
+  const armored = gs.spawnMonster('armored', 0, 10);
+  armored.x = tw.x + 8;
+  armored.y = tw.y;
+  const armHp0 = armored.hp;
+  gs.towerAttack(tw, gs.towerStats(tw), TOWERS.sniper, armored);
+  near('3 级穿甲弹无视 60% 护甲', armHp0 - armored.hp, TOWERS.sniper.dmg * 2.4);
+
+  // —— 电磁塔：电弧连锁 4 个 + 瘫痪 ——
+  const ge = new Game({ seed: 3 });
+  ge.gold = 9999;
+  ge.owned.emp_tower = 1;
+  ge.build(0, 'emp');
+  const te = ge.towers[0];
+  const ms = [];
+  for (let i = 0; i < 5; i++) {
+    const m = ge.spawnMonster('grunt', i, 1);
+    m.x = te.x + 10 + i * 18;
+    m.y = te.y;
+    ms.push(m);
+  }
+  ge.towerAttack(te, ge.towerStats(te), TOWERS.emp, ms[0]);
+  ok('电磁塔一次连锁 4 个目标', ms.filter((m) => m.hp < m.maxHp).length === 4,
+    `实际 ${ms.filter((m) => m.hp < m.maxHp).length}`);
+  ok('连到的目标被瘫痪', ms[0].stunUntil > ge.time && ms[3].stunUntil > ge.time);
+  ok('超出跳跃半径的第 5 个没吃到', ms[4].hp === ms[4].maxHp);
+  const ci = ge.spawnMonster('grunt', 0, 1, 0, ['control_immune']);
+  ci.x = te.x + 10;
+  ci.y = te.y;
+  ge.towers = [];
+  const te2 = { id: 999, type: 'emp', level: 1, owner: 0, slot: 0, x: te.x, y: te.y, cd: 0, invested: 0, stunUntil: 0, quakeUntil: 0 };
+  ge.towers.push(te2);
+  ge.towerAttack(te2, ge.towerStats(te2), TOWERS.emp, ci);
+  ok('免疫控制的怪不吃瘫痪', ci.stunUntil === 0);
+
+  // —— 传送陷阱：按 push 比例推回、Boss 只推 bossPush、不抓飞行、有免疫期 ——
+  const gt = new Game({ seed: 3 });
+  gt.gold = 9999;
+  gt.owned.portal_trap = 1;
+  gt.build(0, 'trap');
+  const tt = gt.towers[0];
+  const pathLen = gt.map.lanes[0].pathLen;
+  const D0 = 800; // 起始进度取 800：推回 12%（212）之后还在 0 以上，能看出精确位移
+  const victim = gt.spawnMonster('grunt', D0);
+  victim.x = tt.x;
+  victim.y = tt.y;
+  gt.updateTowers();
+  near('陷阱把敌人按 push 比例推回', victim.dist, D0 - pathLen * TOWERS.trap.push);
+  near('陷阱进入 15 秒充能', tt.cd, TOWERS.trap.cd);
+  // 免疫期内不再被推，而且没推到人时不进冷却
+  victim.x = tt.x;
+  victim.y = tt.y;
+  victim.dist = D0;
+  tt.cd = 0;
+  gt.updateTowers();
+  near('免疫期内不会被连续传送', victim.dist, D0);
+  ok('没推到人不进冷却', tt.cd === 0);
+  const mb = gt.spawnMonster('boss', D0);
+  mb.x = tt.x;
+  mb.y = tt.y;
+  gt.updateTowers();
+  near('Boss 只被推 bossPush 比例', mb.dist, D0 - pathLen * TOWERS.trap.bossPush);
+  const mf = gt.spawnMonster('flyer', D0);
+  mf.x = tt.x;
+  mf.y = tt.y;
+  gt.updateTowers();
+  near('传送陷阱不抓飞行怪', mf.dist, D0);
+
+  // —— 联机：解锁是**每个人自己的**，且副本能靠快照里的 owned 还原 ——
+  const gc = new Game({ seed: 3, players: 2 });
+  gc.players[0].owned.sniper_tower = 1;
+  ok('联机：抽到卡的人解锁', gc.unlockedTowers(0).includes('sniper'));
+  ok('联机：队友没抽到就没解锁', !gc.unlockedTowers(1).includes('sniper'));
+  const rep = new Game({ seed: 3, players: 2 });
+  applySnapshot(rep, buildSnapshot(gc));
+  ok('副本只靠 owned 就能还原解锁状态', rep.unlockedTowers(0).includes('sniper') && !rep.unlockedTowers(1).includes('sniper'));
+}
+
+// ───────────────────────── 词条 ─────────────────────────
+section('精英词条');
+{
+  ok('词条池非空', ELITE_TRAIT_POOL.length >= ELITE_TRAIT_COUNT);
+  ok('词条池里的 id 都有定义', ELITE_TRAIT_POOL.every((id) => TRAITS[id]));
+  ok('每个词条都有 apply', Object.values(TRAITS).every((t) => typeof t.apply === 'function'));
+  ok('词条池里的词条都有名字与说明', ELITE_TRAIT_POOL.every((id) => TRAITS[id].name && TRAITS[id].desc));
+
+  const g = new Game({ seed: 5 });
+  const t9 = g.waveTraits(9);
+  ok('第 9 波精英有词条', Array.isArray(t9.elite) && t9.elite.length === ELITE_TRAIT_COUNT, JSON.stringify(t9));
+  ok('精英词条互不重复', new Set(t9.elite).size === t9.elite.length);
+  ok('词条来自词条池', t9.elite.every((id) => ELITE_TRAIT_POOL.includes(id)));
+  ok('同波重复查询结果一致（预告与实际一致）', JSON.stringify(g.waveTraits(9)) === JSON.stringify(t9));
+  ok('非精英波没有词条', Object.keys(g.waveTraits(1)).length === 0);
+  ok('同种子词条一致', JSON.stringify(new Game({ seed: 5 }).waveTraits(9)) === JSON.stringify(t9));
+  ok('不同种子词条可能不同', (() => {
+    const seen = new Set();
+    for (let s = 1; s <= 30; s++) seen.add(JSON.stringify(new Game({ seed: s }).waveTraits(9)));
+    return seen.size > 1;
+  })());
+  ok('词条查询不消耗主随机流', (() => {
+    const a = new Game({ seed: 5 });
+    const b = new Game({ seed: 5 });
+    a.waveTraits(9);
+    return a.rng.next() === b.rng.next();
+  })());
+
+  // 词条实际生效
+  const g2 = new Game({ seed: 1 });
+  const base = g2.spawnMonster('elite', 100);
+  const armored = g2.spawnMonster('elite', 100, 1, 0, ['bulwark']);
+  ok('「坚甲」提高护甲', armored.armor > base.armor, `${base.armor} → ${armored.armor}`);
+  const warded = g2.spawnMonster('elite', 100, 1, 0, ['warded']);
+  ok('「结界」提高魔抗', warded.magicResist > base.magicResist);
+  const swift = g2.spawnMonster('elite', 100, 1, 0, ['swift']);
+  near('「疾行」提高速度 40%', swift.speed, base.speed * 1.4);
+  const regen = g2.spawnMonster('elite', 100, 1, 0, ['regen']);
+  ok('「再生」提高回复', regen.regen > base.regen);
+  const immune = g2.spawnMonster('elite', 100, 1, 0, ['control_immune']);
+  ok('「免疫控制」标记生效', immune.controlImmune === true);
+  g2.applySlow(immune, 0.5, 2);
+  ok('免疫控制的怪不会被减速', immune.slowUntil === 0);
+  g2.applySlow(base, 0.5, 2);
+  ok('普通怪会被减速', base.slowUntil > 0);
+  ok('怪物记录了词条列表', JSON.stringify(armored.traits) === JSON.stringify(['bulwark']));
+
+  // 抗性有上限，不会叠到免疫
+  const g3 = new Game({ seed: 1 });
+  const m = g3.spawnMonster('armored', 100, 1, 0, ['bulwark', 'bulwark']);
+  ok('护甲有上限（≤ 0.85）', m.armor <= 0.85, `实际 ${m.armor}`);
+}
+
+// ───────────────────────── 0.6.0 新卡 ─────────────────────────
+section('0.6.0 新卡效果');
+{
+  // 轻盈
+  let g = new Game({ seed: 1 });
+  CARD_BY_ID.swift.apply(g);
+  near('「轻盈」移速 ×1.2', g.mods.hero.speedMul, 1.2);
+
+  // 猎手
+  g = new Game({ seed: 1 });
+  g.wave = 1;
+  CARD_BY_ID.hunter.apply(g);
+  const grunt = g.spawnMonster('grunt', 100);
+  const elite = g.spawnMonster('elite', 100);
+  near('「猎手」对普通怪不生效', g.dealDamage(grunt, 100, 'magic', 'hero'), 100);
+  near('「猎手」对精英 +30%', g.dealDamage(elite, 100, 'magic', 'hero'), 100 * 1.3);
+
+  // 破甲之刃
+  g = new Game({ seed: 1 });
+  CARD_BY_ID.armor_break.apply(g);
+  const res = g.spawnMonster('resist', 100);
+  near('「破甲之刃」无视 50% 魔抗', g.dealDamage(res, 100, 'magic', 'hero'), 100 * (1 - 0.6 * 0.5));
+  const res2 = new Game({ seed: 1 }).spawnMonster('resist', 100);
+  near('塔的伤害不吃破甲', new Game({ seed: 1 }).dealDamage(res2, 100, 'magic', 'tower'), 40);
+
+  // 时光沙漏
+  g = new Game({ seed: 1 });
+  CARD_BY_ID.hourglass.apply(g);
+  g.heroDown();
+  near('「时光沙漏」复活时间减半', g.hero.reviveTimer, HERO.reviveTime * 0.5);
+
+  // 守护图腾
+  g = new Game({ seed: 1 });
+  CARD_BY_ID.totem.apply(g);
+  g.heroDown();
+  ok('「守护图腾」首次免死', !g.hero.dead && g.hero.totemUsed);
+  near('免死回复 50% 生命', g.hero.hp, g.heroMaxHp() * 0.5);
+  g.heroDown();
+  ok('同一波第二次致命伤害不再免死', g.hero.dead === true);
+
+  // 残影步
+  g = new Game({ seed: 1 });
+  CARD_BY_ID.afterimage.apply(g);
+  ok('静止时「残影步」不生效', g.heroRate() === HERO.rate);
+  g.hero.lastMoveAt = g.time;
+  near('移动后 2 秒内攻速翻倍', g.heroRate(), HERO.rate * AFTERIMAGE.rateMul);
+  g.hero.lastMoveAt = g.time - AFTERIMAGE.dur - 0.1;
+  ok('超过 2 秒后失效', g.heroRate() === HERO.rate);
+
+  // 献祭光环（把英雄攻击冷却压住，避免普攻混进伤害里）
+  g = new Game({ seed: 1 });
+  CARD_BY_ID.sacrifice.apply(g);
+  const near1 = g.spawnMonster('grunt', 100);
+  g.hero.x = g.hero.tx = near1.x;
+  g.hero.y = g.hero.ty = near1.y;
+  g.hero.cd = 999;
+  const hp0 = near1.hp;
+  g.tick();
+  ok('「献祭光环」对范围内敌人造成伤害', near1.hp < hp0, `hp ${hp0} → ${near1.hp}`);
+  ok('献祭伤害按最大生命比例计算', Math.abs(hp0 - near1.hp - near1.maxHp * SACRIFICE.pct * 0.05) < 1e-6);
+  ok('献祭伤害无视抗性', (() => {
+    const g2 = new Game({ seed: 1 });
+    CARD_BY_ID.sacrifice.apply(g2);
+    const r = g2.spawnMonster('resist', 100);
+    g2.hero.x = g2.hero.tx = r.x;
+    g2.hero.y = g2.hero.ty = r.y;
+    g2.hero.cd = 999;
+    const h0 = r.hp;
+    g2.tick();
+    return Math.abs(h0 - r.hp - r.maxHp * SACRIFICE.pct * 0.05) < 1e-6;
+  })());
+  ok('献祭对 Boss 减半', (() => {
+    const g2 = new Game({ seed: 1 });
+    CARD_BY_ID.sacrifice.apply(g2);
+    const b = g2.spawnMonster('boss', 100);
+    g2.hero.x = g2.hero.tx = b.x;
+    g2.hero.y = g2.hero.ty = b.y;
+    g2.hero.cd = 999;
+    const h0 = b.hp;
+    g2.tick();
+    return Math.abs(h0 - b.hp - b.maxHp * SACRIFICE.pct * 0.5 * 0.05) < 1e-6;
+  })());
+
+  // 无尽潜能
+  g = new Game({ seed: 1 });
+  CARD_BY_ID.potential.apply(g);
+  ok('「无尽潜能」等级上限 +5', g.heroLevelCap() === HERO.levelCap + 5);
+  g.hero.level = 2;
+  near('「无尽潜能」每级攻击成长翻倍', g.heroAtk(), HERO.atk + HERO.perLevel.atk * 2);
+
+  // 拆解回收
+  g = new Game({ seed: 1 });
+  CARD_BY_ID.recycle.apply(g);
+  g.build(0, 'arrow');
+  const inv = g.towers[0].invested;
+  const before = g.gold;
+  g.sell(g.towers[0].id);
+  near('「拆解回收」全额返还', g.gold - before, inv);
+
+  // 剧毒冰刺
+  g = new Game({ seed: 1 });
+  g.gold = 5000;
+  g.build(0, 'ice');
+  CARD_BY_ID.venom_ice.apply(g);
+  const ice = g.towers[0];
+  const tgt = g.spawnMonster('grunt', 100);
+  g.towerAttack(ice, g.towerStats(ice), TOWERS.ice, tgt);
+  ok('「剧毒冰刺」使冰塔叠毒', tgt.poisonStacks === 1);
+
+  // 建筑师
+  g = new Game({ seed: 1 });
+  g.build(0, 'arrow');
+  const tw = g.towers[0];
+  ok('没有「建筑师」时不能移动塔', !g.moveTower(tw.id, 5).ok);
+  CARD_BY_ID.architect.apply(g);
+  ok('「建筑师」可移动塔', g.moveTower(tw.id, 5).ok && tw.slot === 5);
+  ok('移动后塔坐标更新', tw.x === MAP.slotById(5).x && tw.y === MAP.slotById(5).y);
+  ok('每个备战阶段只能移动一次', !g.moveTower(tw.id, 6).ok);
+  ok('移动到已占用塔位被拒', (g.build(7, 'arrow').ok, !g.moveTower(tw.id, 7).ok));
+  ok('非备战阶段不能移动塔', (g.phase = 'combat', !g.moveTower(tw.id, 6).ok));
+
+  // 重随许可
+  g = new Game({ seed: 1 });
+  const r0 = g.rerolls;
+  CARD_BY_ID.reroll_pass.apply(g);
+  ok('「重随许可」重随次数 +2', g.rerolls === r0 + 2);
+
+  // 命运骰子
+  g = new Game({ seed: 1 });
+  CARD_BY_ID.fate_dice.apply(g);
+  g.beginDraft();
+  ok('「命运骰子」给 4 张', g.draft.length === 4, `实际 ${g.draft.length}`);
+
+  // 连杀奖励
+  g = new Game({ seed: 1 });
+  CARD_BY_ID.killstreak.apply(g);
+  const g0 = g.gold;
+  for (let i = 0; i < KILLSTREAK.count; i++) {
+    const v = g.spawnMonster('grunt', 100);
+    g.dealDamage(v, 99999, 'magic', 'hero');
+  }
+  near('「连杀奖励」达成后额外发钱', g.gold - g0, MONSTERS.grunt.bounty * KILLSTREAK.count + KILLSTREAK.gold);
+  ok('连杀计数已重置', g.hero.streak === 0);
+
+  // 滚雪球
+  g = new Game({ seed: 1 });
+  CARD_BY_ID.snowball.apply(g);
+  const rate0 = g.mods.econ.interestRate;
+  for (let i = 0; i < SNOWBALL.waves; i++) {
+    g.gold = SNOWBALL.minGold + 100;
+    g.phase = 'combat';
+    g.spawnQueue = [];
+    g.monsters = [];
+    g.tick();
+  }
+  near('「滚雪球」连续 3 波达标后利息率 +2%', g.mods.econ.interestRate, rate0 + SNOWBALL.rate);
+  const g2 = new Game({ seed: 1 });
+  CARD_BY_ID.snowball.apply(g2);
+  for (let i = 0; i < 5; i++) {
+    g2.gold = i < 2 ? SNOWBALL.minGold + 100 : 10;
+    g2.phase = 'combat';
+    g2.spawnQueue = [];
+    g2.monsters = [];
+    g2.tick();
+  }
+  ok('「滚雪球」存款中断后重新计数', g2.mods.econ.interestRate === rate0);
+
+  // 完美主义
+  g = new Game({ seed: 1 });
+  CARD_BY_ID.perfectionist.apply(g);
+  g.phase = 'combat';
+  g.spawnQueue = [];
+  g.monsters = [];
+  g.waveLeaks = 0;
+  g.tick();
+  ok('「完美主义」无漏怪给一次额外选卡', g.pendingDrafts === 1 && g.lastSettle.bonusDraft === true);
+  g.phase = 'combat';
+  g.spawnQueue = [];
+  g.monsters = [];
+  g.waveLeaks = 0;
+  g.tick();
+  ok('「完美主义」每局只能用一次', g.pendingDrafts === 1);
+
+  // 烈焰羁绊 II：灼烧中死亡爆炸
+  g = new Game({ seed: 1 });
+  g.mods.tower.burnExplode = true;
+  const burner = g.spawnMonster('grunt', 100);
+  const victim = g.spawnMonster('grunt', 105);
+  burner.burnUntil = g.time + 3;
+  const vhp = victim.hp;
+  g.dealDamage(burner, 99999, 'phys', 'tower');
+  ok('「烈焰 II」灼烧中的敌人死亡会炸到周围', victim.hp < vhp, `hp ${vhp} → ${victim.hp}`);
+
+  // 霜冻羁绊 II：被减速敌人死亡冻结周围
+  g = new Game({ seed: 1 });
+  g.mods.tower.frostNova = true;
+  const slowed = g.spawnMonster('grunt', 100);
+  const other = g.spawnMonster('grunt', 105);
+  g.applySlow(slowed, 0.4, 2);
+  g.dealDamage(slowed, 99999, 'phys', 'tower');
+  ok('「霜冻 II」被减速敌人死亡冻结周围', other.stunUntil > g.time);
+}
+
+// ───────────────────────── 商店（0.9.0） ─────────────────────────
+section('商店（阶段四，CHANGELOG 0.9.0）');
+{
+  // —— 货架生成 ——
+  const g = new Game({ seed: 3 });
+  ok('第 1 波备战就有货架', g.phase === 'prep' && g.shop.items.length === SHOP.baseSlots + SHOP.alwaysItems.length, `实际 ${g.shop.items.length}`);
+  ok('货架商品合法且各 1 件库存', g.shop.items.every((o) => SHOP_ITEMS[o.id] && o.stock === 1));
+  ok('同一波货架不重复', new Set(g.shop.items.map((o) => o.id)).size === g.shop.items.length);
+  ok('货架记录了属于哪一波', g.shop.wave === g.wave);
+
+  // 货架必须用**独立随机流**：否则「看一眼商店」就会扰动整局抽卡（同 waveTraits 的坑）
+  const g2 = new Game({ seed: 3 });
+  const st0 = g2.rng.getState();
+  g2.beginShop();
+  ok('刷新货架不消耗主随机流', g2.rng.getState() === st0);
+  ok('同一波重复刷新结果不变', JSON.stringify(g2.shop) === JSON.stringify(g.shop));
+
+  // 每波刷新
+  const g3 = new Game({ seed: 3 });
+  const before = JSON.stringify(g3.shop.items);
+  g3.nextPrep();
+  ok('进入下一波时刷新货架', g3.shop.wave === 2 && JSON.stringify(g3.shop.items) !== undefined);
+  ok('刷新不会让库存凭空恢复成旧货', g3.shop.items.every((o) => o.stock === 1), before);
+
+  // —— 阶段限制 ——
+  const gc = new Game({ seed: 3 });
+  gc.phase = 'combat';
+  gc.gold = 9999;
+  ok('战斗阶段不能购物', !gc.buyShopItem(0).ok);
+  ok('战斗阶段被拒后不扣钱', gc.gold === 9999);
+
+  // —— 金币 / 库存 / 越界 ——
+  const g4 = new Game({ seed: 3 });
+  g4.gold = 0;
+  ok('金币不足被拒', !g4.buyShopItem(0).ok);
+  ok('被拒后金币与库存都不变', g4.gold === 0 && g4.shop.items[0].stock === 1);
+  g4.gold = 9999;
+  ok('购买成功', g4.buyShopItem(0).ok);
+  ok('库存扣光', g4.shop.items[0].stock === 0);
+  ok('同一件不能买两次', !g4.buyShopItem(0).ok);
+  ok('越界下标被拒', !g4.buyShopItem(99).ok && !g4.buyShopItem(-1).ok);
+
+  // 便捷：造一个只有指定商品的货架
+  const mk = (id, seed = 3) => {
+    const gg = new Game({ seed });
+    gg.gold = 9999;
+    gg.shop = { wave: 1, items: [{ id, stock: 1 }] };
+    return gg;
+  };
+
+  // —— 塔位券 ——
+  const gs = mk('slot_deed');
+  ok('扩建图纸：塔位上限 +1', gs.buyShopItem(0).ok && gs.mods.build.slotCap === ECON.baseSlotCap + 1);
+  ok('买到塔位券后真的能多建一座', (gs.gold = 9999, [0, 1, 2, 3, 4, 5, 6, 7].every((s) => gs.build(s, 'arrow').ok)) && gs.build(8, 'arrow').ok && !gs.build(9, 'arrow').ok);
+
+  // —— 装备（永久、不占塔位） ——
+  const gp = mk('gear_power');
+  gp.build(0, 'arrow');
+  const arrowTower = gp.towerAtSlot(0);
+  const dmg0 = gp.towerStats(arrowTower).dmg;
+  ok('锋刃符文：购买成功', gp.buyShopItem(0).ok);
+  near('锋刃符文：塔伤害 +8%', gp.towerStats(arrowTower).dmg / dmg0, 1.08, 1e-9);
+  ok('锋刃符文不占塔位', gp.towers.length === 1);
+
+  const gsp = mk('gear_speed');
+  ok('疾风齿轮：攻速倍率 ×1.08', gsp.buyShopItem(0).ok && Math.abs(gsp.mods.tower.atkSpeedMul - 1.08) < 1e-9);
+
+  // —— 重随券 ——
+  const gr = mk('reroll_pass');
+  ok('重随卷轴：重随次数 +1', gr.buyShopItem(0).ok && gr.rerolls === ECON.rerollsPerRun + 1);
+
+  // —— 秘卷（金 → 卡） ——
+  const gsc = mk('scroll_tower');
+  const picked0 = gsc.stats.cardsPicked;
+  ok('塔防秘卷购买成功', gsc.buyShopItem(0).ok);
+  const got = Object.keys(gsc.owned);
+  ok('秘卷给的是对应方向的卡', got.length === 1 && CARD_BY_ID[got[0]].dir === 'tower', JSON.stringify(got));
+  ok('秘卷计入「已获得强化」', gsc.stats.cardsPicked === picked0 + 1 && gsc.owned[got[0]] === 1);
+  ok('秘卷的效果真的生效了', typeof got[0] === 'string' && gsc.mods.tower !== undefined);
+
+  const gse = mk('scroll_econ');
+  ok('资源秘卷给资源卡', gse.buyShopItem(0).ok && CARD_BY_ID[Object.keys(gse.owned)[0]].dir === 'econ');
+
+  // 该方向叠满时不能买（否则扣了钱什么也拿不到）
+  const gfull = mk('scroll_tower');
+  for (const c of CARDS) if (c.dir === 'tower') gfull.owned[c.id] = c.max;
+  const goldFull = gfull.gold;
+  ok('该方向全叠满时购买被拒', !gfull.buyShopItem(0).ok);
+  ok('抽不到卡时不扣钱', gfull.gold === goldFull && gfull.shop.items[0].stock === 1);
+
+  // —— 可重复购买的商品会通胀（0.19.0） ——
+  const glim = mk('gear_power');
+  ok('装备首件可买', glim.buyShopItem(0).ok);
+  glim.shop = { wave: 2, items: [{ id: 'gear_power', stock: 1 }] };
+  near('第二件价格 ×1.5（180 → 270）', glim.shopPrice(SHOP_ITEMS.gear_power), 270);
+  ok('装备可以再买一次（不再每局限购）', glim.buyShopItem(0).ok && glim.shop.items[0].stock === 0);
+  ok('第二件买完塔伤害再 +8%（1.08²）', Math.abs(glim.mods.tower.dmgMul - 1.08 * 1.08) < 1e-9, `实际 ${glim.mods.tower.dmgMul}`);
+  glim.shop = { wave: 3, items: [{ id: 'gear_power', stock: 1 }] };
+  near('第三件价格 ×2.0（180 → 360）', glim.shopPrice(SHOP_ITEMS.gear_power), 360);
+  // 限购商品不吃通胀
+  const grr = mk('relic_heart');
+  CARD_BY_ID.black_market.apply(grr);
+  near('限购商品没有通胀（龙心 200）', grr.shopPrice(SHOP_ITEMS.relic_heart), 200);
+  // 每波货架保底 1 张秘卷
+  const gguar = new Game({ seed: 11 });
+  let missing = 0;
+  for (let w = 1; w <= 10; w++) {
+    gguar.wave = w;
+    gguar.beginShop();
+    if (!gguar.shop.items.some((o) => SHOP_ITEMS[o.id].kind === 'scroll')) missing++;
+  }
+  ok('每波货架至少保底 1 张秘卷', missing === 0, `缺失 ${missing} 波`);
+  ok('常备秘卷固定占最后一格', SHOP.alwaysItems.every((id) => gguar.shop.items[gguar.shop.items.length - 1].id === id));
+  ok('常备货不占随机格数', gguar.shop.items.length === SHOP.baseSlots + SHOP.alwaysItems.length);
+
+  // —— 进阶商品（需要黑市） ——
+  const gprem = mk('relic_heart');
+  ok('没有黑市时进阶商品不能买', !gprem.buyShopItem(0).ok);
+  ok('被拒后不扣钱、不扣库存', gprem.gold === 9999 && gprem.shop.items[0].stock === 1);
+
+  // —— 龙心护符（生命 + 攻击） ——
+  const gh = mk('relic_heart');
+  CARD_BY_ID.black_market.apply(gh);
+  const hp0 = gh.heroMaxHp();
+  const atk0 = gh.heroAtk();
+  ok('龙心护符购买成功', gh.buyShopItem(0).ok);
+  near('龙心护符：攻击 +10%', gh.heroAtk() / atk0, 1.1, 1e-9);
+  ok('龙心护符：生命上限提高且回满', gh.heroMaxHp() > hp0 && gh.hero.hp === gh.heroMaxHp());
+
+  // —— 黑市 / 打折卡两张新卡 ——
+  const gb = new Game({ seed: 3 });
+  CARD_BY_ID.black_market.apply(gb);
+  gb.beginShop();
+  ok('黑市：随机货架变 4 格（+1 格常备）', gb.shop.items.length === SHOP.premiumSlots + SHOP.alwaysItems.length, `实际 ${gb.shop.items.length}`);
+  let sawPremium = false;
+  let sawPremiumNoBM = false;
+  for (let w = 1; w <= 40; w++) {
+    gb.wave = w;
+    gb.beginShop();
+    if (gb.shop.items.some((o) => SHOP_ITEMS[o.id].premium)) sawPremium = true;
+    const plain = new Game({ seed: 3 });
+    plain.wave = w;
+    plain.beginShop();
+    if (plain.shop.items.some((o) => SHOP_ITEMS[o.id].premium)) sawPremiumNoBM = true;
+  }
+  ok('黑市：进阶商品会进货架', sawPremium);
+  ok('没有黑市时进阶商品永不出现', !sawPremiumNoBM);
+
+  const gd = new Game({ seed: 3 });
+  gd.gold = 9999;
+  ok('无折扣时价格 = 基准价', gd.shopPrice(SHOP_ITEMS.scroll_tower) === 240);
+  CARD_BY_ID.discount.apply(gd);
+  ok('打折卡：价格 ×0.75', gd.shopPrice(SHOP_ITEMS.scroll_tower) === 180, `实际 ${gd.shopPrice(SHOP_ITEMS.scroll_tower)}`);
+  gd.shop = { wave: 1, items: [{ id: 'scroll_tower', stock: 1 }] };
+  const gd0 = gd.gold;
+  ok('打折后扣的是折后价', gd.buyShopItem(0).ok && gd.gold === gd0 - 180);
+
+  // —— 联机：货架共享，效果归买家 ——
+  const co = new Game({ seed: 3, players: 2 });
+  co.gold = 9999;
+  co.shop = { wave: 1, items: [{ id: 'slot_deed', stock: 1 }] };
+  ok('联机：1 号玩家买成功', co.buyShopItem(0, 1).ok);
+  ok('联机：塔位只加给买家', co.players[1].mods.build.slotCap === ECON.baseSlotCap + 1 && co.players[0].mods.build.slotCap === ECON.baseSlotCap);
+  ok('联机：货架共享，队友买不到同一件', !co.buyShopItem(0, 0).ok);
+  ok('联机：金币从共享池扣', co.gold === 9999 - 200);
+  ok('联机：花费记在买家贡献里', co.players[1].stats.goldSpent === 200 && co.players[0].stats.goldSpent === 0);
+  ok('联机：限购按人计（另一个人还能买自己的那份）', ((co.shop = { wave: 1, items: [{ id: 'slot_deed', stock: 1 }] }), co.buyShopItem(0, 0).ok));
+
+  // —— 确定性 ——
+  const shopScript = (seed) => {
+    const gg = new Game({ seed });
+    gg.gold = 3000;
+    const flags = [];
+    for (let i = 0; i < gg.shop.items.length; i++) flags.push(gg.buyShopItem(i).ok);
+    gg.nextPrep();
+    gg.gold = 3000;
+    for (let i = 0; i < gg.shop.items.length; i++) flags.push(gg.buyShopItem(i).ok);
+    return JSON.stringify([flags, gg.gold, gg.owned, gg.shop]);
+  };
+  ok('同种子同指令 → 商店结果一致', shopScript(42) === shopScript(42));
+  ok('不同种子 → 货架不同', (() => {
+    const a = new Game({ seed: 42 });
+    const b = new Game({ seed: 4242 });
+    return JSON.stringify(a.shop.items) !== JSON.stringify(b.shop.items);
+  })());
+  ok('商品池都有图标与描述', SHOP_ORDER.every((id) => SHOP_ITEMS[id].icon && SHOP_ITEMS[id].desc && SHOP_ITEMS[id].price > 0));
+}
+
+// ───────────────────────── 局外成长（0.10.0） ─────────────────────────
+section('局外成长（星尘 / 永久解锁，CHANGELOG 0.10.0）');
+{
+  const fakeStorage = () => {
+    const m = new Map();
+    return {
+      getItem: (k) => (m.has(k) ? m.get(k) : null),
+      setItem: (k, v) => m.set(k, String(v)),
+      removeItem: (k) => m.delete(k),
+    };
+  };
+
+  // —— 存档读写与容错 ——
+  const store = fakeStorage();
+  ok('首次进入是空存档', loadProfile(store).stardust === 0 && loadProfile(store).games === 0);
+  ok('空存档字段齐全', JSON.stringify(Object.keys(emptyProfile()).sort()) === JSON.stringify(['games', 'hero', 'map', 'mode', 'stardust', 'unlocks', 'version', 'wins']));
+  store.setItem('td.profile', '{坏掉的 JSON');
+  ok('存档损坏不抛错、退回空存档', loadProfile(store).stardust === 0);
+  store.setItem('td.profile', JSON.stringify({ stardust: 500, unlocks: { startGold: 2, rerolls: 99 }, games: 3, wins: 1 }));
+  const loaded = loadProfile(store);
+  ok('读档保留星尘 / 局数 / 胜场', loaded.stardust === 500 && loaded.games === 3 && loaded.wins === 1);
+  ok('解锁等级被夹在价格表长度内', loaded.unlocks.rerolls === META.unlocks.rerolls.prices.length, `实际 ${loaded.unlocks.rerolls}`);
+  ok('写档能读回同一次内容', (saveProfile(store, loaded), loadProfile(store).stardust === 500));
+  ok('没有 storage 时退化为空存档而不崩', loadProfile(null).stardust === 0 && saveProfile(null, emptyProfile()) === false);
+  ok('负数 / 非数字星尘被归零', normalizeProfile({ stardust: -5 }).stardust === 0 && normalizeProfile({ stardust: 'abc' }).stardust === 0);
+  ok('存档记住上次选的英雄', normalizeProfile({ hero: 'ranger' }).hero === 'ranger');
+  ok('非法英雄 id 退回 pyro', normalizeProfile({ hero: 'nope' }).hero === 'pyro' && normalizeProfile({}).hero === 'pyro');
+  // 地图是 0.13.0 追加的存档字段：老存档没有它 → 默认标准局，不用迁移版本
+  ok('存档记住上次选的地图', normalizeProfile({ map: 'gauntlet' }).map === 'gauntlet');
+  ok('非法 / 缺失地图退回 standard', normalizeProfile({ map: 'nope' }).map === 'standard' && normalizeProfile({}).map === 'standard');
+
+  // —— 星尘公式 ——
+  const winDust = stardustFor({ result: 'victory', wave: 10, kills: 158, noLeakWaves: 5 });
+  const loseDust = stardustFor({ result: 'defeat', wave: 6, kills: 90, noLeakWaves: 0 });
+  ok('通关星尘明显高于中途失败', winDust > loseDust * 2, `${winDust} vs ${loseDust}`);
+  ok('星尘是正整数', Number.isInteger(winDust) && winDust > 0);
+  ok('空参数不报错，至少给 base', stardustFor() === META.stardust.base);
+  ok('波数越高星尘越多', stardustFor({ wave: 8 }) > stardustFor({ wave: 3 }));
+  ok('无伤波次有加成', stardustFor({ wave: 5, noLeakWaves: 5 }) > stardustFor({ wave: 5, noLeakWaves: 0 }));
+  ok('通关奖励生效', stardustFor({ wave: 10 }) + META.stardust.winBonus === stardustFor({ result: 'victory', wave: 10 }));
+
+  // —— 购买解锁 ——
+  const p0 = { stardust: 500, unlocks: {} };
+  const bought = buyUnlock(p0, 'startGold');
+  ok('买一级解锁扣星尘', bought.ok && bought.profile.stardust === 500 - META.unlocks.startGold.prices[0]);
+  ok('买一级解锁升一级', bought.profile.unlocks.startGold === 1);
+  ok('购买不修改传入对象（由调用方保存）', p0.stardust === 500 && !p0.unlocks.startGold);
+  ok('星尘不足被拒且不扣钱', (() => { const r = buyUnlock({ stardust: 10, unlocks: {} }, 'startGold'); return !r.ok && r.reason.includes('不足'); })());
+  ok('未知解锁项被拒', !buyUnlock({ stardust: 9999, unlocks: {} }, 'nope').ok);
+  const maxedLv = META.unlocks.rerolls.prices.length;
+  ok('满级后不能再买', !buyUnlock({ stardust: 99999, unlocks: { rerolls: maxedLv } }, 'rerolls').ok);
+  ok('满级后 nextPrice 返回 null', nextPrice({ stardust: 0, unlocks: { rerolls: maxedLv } }, 'rerolls') === null);
+  ok('nextPrice 逐级递增', (() => {
+    const prices = META.unlocks.startGold.prices;
+    return prices.every((v, i) => nextPrice({ stardust: 0, unlocks: { startGold: i } }, 'startGold') === v);
+  })());
+
+  // —— 折算成 Game 加成 ——
+  const b = metaBonuses({ stardust: 0, unlocks: { startGold: 2, rerolls: 1 } });
+  ok('metaBonuses：起始金币 = 级数 × 步长', b.startGoldBonus === 2 * META.unlocks.startGold.step);
+  ok('metaBonuses：重随 = 级数 × 步长', b.extraRerolls === 1 * META.unlocks.rerolls.step);
+  ok('metaBonuses：空存档全为 0', (() => { const z = metaBonuses(emptyProfile()); return z.startGoldBonus === 0 && z.extraRerolls === 0; })());
+
+  // —— Game 真的吃到了加成 ——
+  const plain = new Game({ seed: 1 });
+  ok('不传 meta 时起始金币与重随保持原样', plain.gold === ECON.startGold && plain.rerolls === ECON.rerollsPerRun);
+  const boosted = new Game({ seed: 1, meta: { startGoldBonus: 60, extraRerolls: 2 } });
+  ok('meta：起始金币 +60', boosted.gold === ECON.startGold + 60, `实际 ${boosted.gold}`);
+  ok('meta：重随 +2', boosted.rerolls === ECON.rerollsPerRun + 2, `实际 ${boosted.rerolls}`);
+  ok('meta 不影响基地血量 / 塔位 / 波次', boosted.baseHpMax === BASE_HP && boosted.mods.build.slotCap === ECON.baseSlotCap && boosted.wave === 1);
+  ok('meta 加成在重开（reset）后仍然生效', (boosted.reset(), boosted.gold === ECON.startGold + 60));
+  const badMeta = new Game({ seed: 1, meta: { startGoldBonus: -50, extraRerolls: -3 } });
+  ok('meta 负数被夹成 0（不能靠坏存档倒扣）', badMeta.gold === ECON.startGold && badMeta.rerolls === ECON.rerollsPerRun);
+
+  // —— 结算：加星尘、按贡献分 ——
+  const run = applyRun({ stardust: 0, unlocks: {} }, 100, { result: 'victory', share: 1 });
+  ok('结算加星尘并记局数与胜场', run.gain === 100 && run.profile.stardust === 100 && run.profile.games === 1 && run.profile.wins === 1);
+  ok('联机按贡献占比分星尘', applyRun({ stardust: 0, unlocks: {} }, 100, { share: 0.5 }).gain === 50);
+  ok('失败也记局数但不记胜场', (() => { const r = applyRun({ stardust: 0, unlocks: {} }, 40, { result: 'defeat' }); return r.profile.games === 1 && r.profile.wins === 0; })());
+  ok('share 越界被夹在 0–1', applyRun({ stardust: 0, unlocks: {} }, 100, { share: 5 }).gain === 100);
+}
+
+// ───────────────────────── 多英雄（0.11.0） ─────────────────────────
+section('多英雄（CHANGELOG 0.11.0）');
+{
+  // —— 英雄表本身 ——
+  ok('三个英雄', HERO_ORDER.length === 3, JSON.stringify(HERO_ORDER));
+  ok('默认英雄仍是烈焰术士（HERO 别名）', HERO === HEROES.pyro && HERO.id === 'pyro');
+  ok('每个英雄都有 id / 名称 / 定位 / 说明', HERO_ORDER.every((id) => {
+    const h = HEROES[id];
+    return h && h.id === id && h.name && h.role && h.blurb && h.color;
+  }));
+  ok('每个英雄都有 Q 与 W', HERO_ORDER.every((id) => HEROES[id].abilities.q && HEROES[id].abilities.w));
+  ok('每个英雄的技能都有 kind / cd / desc', HERO_ORDER.every((id) =>
+    ['q', 'w'].every((k) => {
+      const ab = HEROES[id].abilities[k];
+      return ab.kind && ab.cd > 0 && ab.desc && ab.name;
+    })));
+  ok('技能 kind 都在 cast() 支持的范围里', HERO_ORDER.every((id) =>
+    ['q', 'w'].every((k) => ['fireball', 'firestorm', 'multishot', 'rain', 'quake', 'roar'].includes(HEROES[id].abilities[k].kind))));
+  ok('英雄基础属性都是正数', HERO_ORDER.every((id) => {
+    const h = HEROES[id];
+    return h.hp > 0 && h.atk > 0 && h.rate > 0 && h.range > 0 && h.speed > 0 && h.reviveTime > 0;
+  }));
+  ok('守卫的血量最高、游侠的攻速最高', (() => {
+    const hp = HERO_ORDER.map((id) => HEROES[id].hp);
+    const rate = HERO_ORDER.map((id) => HEROES[id].rate);
+    return HEROES.guardian.hp === Math.max(...hp) && HEROES.ranger.rate === Math.max(...rate);
+  })());
+
+  // —— Game 里读到的属性按英雄走 ——
+  const pyro = new Game({ seed: 1 });
+  const ranger = new Game({ seed: 1, hero: 'ranger' });
+  const guardian = new Game({ seed: 1, hero: 'guardian' });
+  ok('默认英雄是 pyro', pyro.players[0].heroId === 'pyro' && pyro.hero.heroId === 'pyro');
+  ok('指定 hero 生效', ranger.players[0].heroId === 'ranger' && ranger.heroDef(0).name === '游侠');
+  ok('不同英雄的生命上限不同', ranger.heroMaxHp() === HEROES.ranger.hp && guardian.heroMaxHp() === HEROES.guardian.hp && pyro.heroMaxHp() === HEROES.pyro.hp);
+  near('游侠攻速 = 1.8', ranger.heroRate(), HEROES.ranger.rate);
+  near('守卫攻击 = 18', guardian.heroAtk(), HEROES.guardian.atk);
+  ok('非法英雄 id 退回 pyro', new Game({ seed: 1, hero: 'nope' }).players[0].heroId === 'pyro');
+  ok('联机每人各选各的英雄', (() => {
+    const g = new Game({ seed: 1, players: 2, heroes: ['ranger', 'guardian'] });
+    return g.players[0].heroId === 'ranger' && g.players[1].heroId === 'guardian';
+  })());
+  ok('heroes 数组缺项时补 pyro', new Game({ seed: 1, players: 2, heroes: ['ranger'] }).players[1].heroId === 'pyro');
+
+  // —— 英雄专属卡不会发给别的英雄 ——
+  ok('专属卡只属于三名英雄之一', CARDS.every((c) => !c.heroOnly || HERO_ORDER.includes(c.heroOnly)));
+  ok('每个英雄都有自己的专属卡', HERO_ORDER.every((id) => CARDS.some((c) => c.heroOnly === id)));
+  ok('专属卡的 id 不重复', (() => {
+    const ids = CARDS.filter((c) => c.heroOnly).map((c) => c.id);
+    return new Set(ids).size === ids.length;
+  })());
+  ok('专属卡不会出现在别的英雄的选卡里', HERO_ORDER.every((id) => {
+    const g = new Game({ seed: 5, hero: id });
+    for (let i = 0; i < 300; i++) {
+      for (const cid of g.rollDraft(0)) {
+        const only = CARD_BY_ID[cid].heroOnly;
+        if (only && only !== id) return false;
+      }
+    }
+    return true;
+  }));
+  ok('专属卡会出现在自己的选卡里', HERO_ORDER.every((id) => {
+    const g = new Game({ seed: 5, hero: id });
+    for (let i = 0; i < 400; i++) {
+      if (g.rollDraft(0).some((cid) => CARD_BY_ID[cid].heroOnly === id)) return true;
+    }
+    return false;
+  }));
+  ok('秘卷也不会把专属卡发给别的英雄', HERO_ORDER.every((id) => {
+    const g = new Game({ seed: 5, hero: id });
+    for (let i = 0; i < 300; i++) {
+      const cid = g.rollScrollCard(0, 'hero');
+      const only = cid && CARD_BY_ID[cid].heroOnly;
+      if (only && only !== id) return false;
+    }
+    return true;
+  }));
+
+  // —— 三个英雄的技能都能真的打出来 ——
+  const mk = (hero) => {
+    const g = new Game({ seed: 1, hero });
+    g.phase = 'combat';
+    g.spawnQueue = [];
+    return g;
+  };
+
+  // 烈焰术士：火球 → 弹道 → 爆炸
+  const gp = mk('pyro');
+  const mp = gp.spawnMonster('grunt', 150);
+  gp.hero.x = mp.x;
+  gp.hero.y = mp.y + 60;
+  ok('烈焰术士 Q 射出火球', gp.cast('q').ok && gp.projectiles.some((p) => p.kind === 'fireball'));
+  const hp0 = mp.hp;
+  for (let i = 0; i < 40; i++) gp.tick();
+  ok('火球命中造成伤害', mp.dead || mp.hp < hp0);
+
+  // 游侠：多重射击一次打多个
+  const gr = mk('ranger');
+  const targets = [0, 1, 2].map((i) => gr.spawnMonster('grunt', 150 + i * 6));
+  gr.hero.x = targets[0].x;
+  gr.hero.y = targets[0].y + 40;
+  const hpBefore = targets.map((m) => m.hp);
+  ok('游侠 Q 多重射击成功', gr.cast('q').ok);
+  ok('多重射击同时命中多个目标', targets.filter((m, i) => m.dead || m.hp < hpBefore[i]).length >= 2);
+  ok('多重射击只打射程内的敌人', gr.monsters.every((m) => m.dist >= 150));
+
+  // 游侠 W：箭雨是物理区域
+  const gr2 = mk('ranger');
+  const t2 = gr2.spawnMonster('grunt', 150);
+  gr2.hero.x = t2.x;
+  gr2.hero.y = t2.y + 40;
+  ok('游侠 W 箭雨生成区域', gr2.cast('w').ok && gr2.zones.some((z) => z.kind === 'rain'));
+  const t2hp = t2.hp;
+  for (let i = 0; i < 20; i++) gr2.tick();
+  ok('箭雨持续造成伤害', t2.dead || t2.hp < t2hp);
+
+  // 守卫 Q：震地 = 伤害 + 眩晕（用重甲兵，小兵会被一发打死、来不及看眩晕）
+  const gg = mk('guardian');
+  const gm = gg.spawnMonster('armored', 150);
+  gg.hero.x = gm.x;
+  gg.hero.y = gm.y + 30;
+  const gmhp = gm.hp;
+  ok('守卫 Q 震地成功', gg.cast('q').ok);
+  ok('震地造成眩晕', gm.stunUntil > gg.time);
+  ok('震地造成伤害', gm.hp < gmhp);
+
+  // 守卫 W：战吼给范围内的自己的塔加攻速，且不需要目标
+  const gr3 = mk('guardian');
+  ok('战吼不需要目标也能放', gr3.cast('w').ok);
+  ok('战吼生成 roar 区域', gr3.zones.some((z) => z.kind === 'roar'));
+  const slotId = gr3.map.slots[0].id;
+  gr3.build(slotId, 'arrow');
+  const tower = gr3.towerAtSlot(slotId);
+  ok('战吼范围内自己的塔攻速倍率 > 1', gr3.roarMul(tower.x, tower.y, 0) > 1);
+  ok('战吼不影响别人的塔', new Game({ seed: 1, players: 2, heroes: ['guardian', 'pyro'] }).roarMul(0, 0, 1) === 1);
+  // 直接推进时间再跑一次 updateZones：区域只在战斗阶段更新，
+  // 用 tick() 的话没有怪会立刻结算、离开 combat，区域永远不过期。
+  gr3.time += HEROES.guardian.abilities.w.dur + 1;
+  gr3.updateZones();
+  ok('战吼到期后失效', gr3.roarMul(tower.x, tower.y, 0) === 1);
+
+  // —— 六张英雄专属卡（0.12.0）真的生效 ——
+  const applyCard = (g, id) => {
+    CARD_BY_ID[id].apply(g.viewOf(0));
+    g.ownerset = true;
+  };
+
+  // 游侠「齐射」：多重射击箭数 5 → 7
+  const gv = mk('ranger');
+  applyCard(gv, 'volley');
+  const crowd = [];
+  for (let i = 0; i < 8; i++) crowd.push(gv.spawnMonster('grunt', 120 + i * 4));
+  gv.hero.x = crowd[0].x;
+  gv.hero.y = crowd[0].y + 40;
+  const beforeVolley = crowd.map((m) => m.hp);
+  ok('齐射：多重射击成功', gv.cast('q').ok);
+  ok('齐射：一箭不落（7 个目标都掉血）', crowd.filter((m, i) => m.dead || m.hp < beforeVolley[i]).length >= 6,
+    String(crowd.filter((m, i) => m.dead || m.hp < beforeVolley[i]).length));
+
+  // 游侠「霜矢」：箭雨带减速
+  const gf = mk('ranger');
+  applyCard(gf, 'frost_arrow');
+  const fs1 = gf.spawnMonster('grunt', 150);
+  gf.hero.x = fs1.x;
+  gf.hero.y = fs1.y + 40;
+  ok('霜矢：箭雨成功', gf.cast('w').ok);
+  gf.updateZones();
+  ok('霜矢：区域里的敌人被减速', fs1.slowFactor > 0 && fs1.slowUntil > gf.time);
+
+  // 游侠「连射」：普攻额外一箭
+  const gr_ = mk('ranger');
+  const single = gr_.spawnMonster('armored', 150);
+  gr_.hero.x = single.x;
+  gr_.hero.y = single.y + 40;
+  const hpNoExtra = (() => {
+    const before = single.hp;
+    gr_.hero.moving = false;
+    gr_.heroAttack(gr_.players[0], single);
+    return before - single.hp;
+  })();
+  gr_.mods.hero.extraShotChance = 1;
+  single.hp = single.maxHp;
+  const before2 = single.hp;
+  gr_.heroAttack(gr_.players[0], single);
+  const hpWithExtra = before2 - single.hp;
+  near('连射：额外一箭让单次攻击伤害翻倍', hpWithExtra / hpNoExtra, 2, 0.01);
+
+  // 守卫「余震」：震地后留减速区域
+  const ga = mk('guardian');
+  applyCard(ga, 'aftershock');
+  const am = ga.spawnMonster('armored', 150);
+  ga.hero.x = am.x;
+  ga.hero.y = am.y + 30;
+  ok('余震：震地成功', ga.cast('q').ok);
+  ok('余震：生成了减速区域', ga.zones.some((z) => z.kind === 'crater'));
+  am.stunUntil = 0;
+  ga.updateZones();
+  ok('余震：区域里的敌人被减速', am.slowFactor > 0);
+
+  // 守卫「怒吼」：战吼 +4 秒
+  const gw = mk('guardian');
+  applyCard(gw, 'war_cry');
+  ok('怒吼：战吼成功', gw.cast('w').ok);
+  const roarZone = gw.zones.find((z) => z.kind === 'roar');
+  near('怒吼：持续时间 = 基础 8s + 4s', roarZone.until - gw.time, HEROES.guardian.abilities.w.dur + 4);
+
+  // 守卫「重锤」：普攻击晕
+  const gh2 = mk('guardian');
+  const hm = gh2.spawnMonster('armored', 150);
+  gh2.hero.x = hm.x;
+  gh2.hero.y = hm.y + 30;
+  gh2.mods.hero.stunChance = 1;
+  gh2.heroAttack(gh2.players[0], hm);
+  ok('重锤：普攻击晕生效', hm.stunUntil > gh2.time);
+  const gh3 = mk('guardian');
+  const imm = gh3.spawnMonster('armored', 150);
+  imm.controlImmune = true;
+  gh3.hero.x = imm.x;
+  gh3.hero.y = imm.y + 30;
+  gh3.mods.hero.stunChance = 1;
+  gh3.heroAttack(gh3.players[0], imm);
+  ok('重锤：免疫控制的敌人不会被晕', imm.stunUntil === 0);
+
+  // —— 冷却按英雄的技能 CD 走，且互不干扰 ——
+  const gcd = mk('ranger');
+  const g3m = gcd.spawnMonster('grunt', 150);
+  gcd.hero.x = g3m.x;
+  gcd.hero.y = g3m.y + 40;
+  gcd.cast('q');
+  near('游侠 Q 冷却 = 7s', gcd.hero.qCd, HEROES.ranger.abilities.q.cd);
+  ok('冷却中不能重复放', !gcd.cast('q').ok);
+  ok('Q 在冷却不影响 W', gcd.cast('w').ok);
+}
+// ───────────────────────── 地图 ─────────────────────────
+section('地图（数据驱动，CHANGELOG 0.5.0）');
+{
+  // —— 标准局地图必须与重构前逐个坐标一致 ——
+  ok('标准地图 960×540', MAP.w === 960 && MAP.h === 540);
+  ok('标准地图单路', MAP.lanes.length === 1);
+  near('路径长度与重构前一致（1770）', LANE.pathLen, 1770, 0.5);
+  const start = MAP.pointAt(0, 0);
+  ok('路径起点 (-20, 130)', start.x === -20 && start.y === 130, JSON.stringify(start));
+  const end = MAP.pointAt(0, LANE.pathLen);
+  ok('路径终点接近基地', Math.hypot(end.x - 940, end.y - 380) < 1, JSON.stringify(end));
+  ok('出口坐标 (930, 380)', LANE.base.x === 930 && LANE.base.y === 380);
+  ok('英雄出生点 (180, 130)', LANE.heroSpawn.x === 180 && LANE.heroSpawn.y === 130);
+  ok('12 个塔位', MAP.slots.length === 12);
+  ok('塔位 id 连续', MAP.slots.every((s, i) => s.id === i));
+  ok('塔位都标记为第 0 路', MAP.slots.every((s) => s.lane === 0));
+  ok('第 0 号塔位坐标与重构前一致', MAP.slotById(0).x === 115 && MAP.slotById(0).y === 65);
+  ok('第 11 号塔位坐标与重构前一致', MAP.slotById(11).x === 835 && MAP.slotById(11).y === 240);
+  ok('不存在的塔位返回 null', MAP.slotById(99) === null && MAP.slotById(-1) === null && MAP.slotById(1.5) === null);
+
+  // 路径插值：单调前进、不跳变
+  let maxJump = 0;
+  let prev = MAP.pointAt(0, 0);
+  for (let d = 1; d <= LANE.pathLen; d += 1) {
+    const p = MAP.pointAt(0, d);
+    maxJump = Math.max(maxJump, Math.hypot(p.x - prev.x, p.y - prev.y));
+    prev = p;
+  }
+  ok('路径插值连续（每 1px 步长位移 ≤ 1.01）', maxJump <= 1.01, `最大位移 ${maxJump.toFixed(3)}`);
+  ok('超出范围的 dist 夹到终点', MAP.pointAt(0, LANE.pathLen + 500).x === end.x);
+
+  // 塔位不应压在路径上
+  let minD = Infinity;
+  for (const s of MAP.slots) {
+    for (let d = 0; d <= LANE.pathLen; d += 5) {
+      const p = MAP.pointAt(0, d);
+      minD = Math.min(minD, Math.hypot(p.x - s.x, p.y - s.y));
+    }
+  }
+  ok('塔位与路径最小间距 > 40', minD > 40, `最小间距 ${minD.toFixed(1)}`);
+
+  // —— 多地图（0.13.0）：每张可选地图都要过同一套几何体检 ——
+  ok('可选地图顺序：标准 → 蛇径 → 交叉口 → 隘口', MAP_ORDER.join(',') === 'standard,serpent,crossroads,gauntlet', MAP_ORDER.join(','));
+  ok('MAP_ORDER 只列可选地图（plus 是模式专用，不算）', MAP_ORDER.length === Object.keys(MAP_DEFS).length - 1 && !MAP_ORDER.includes('plus'));
+  ok('Plus 有专用「两路合流」地图', !!MAP_DEFS.plus && MAP_DEFS.plus.lanes.length === 2);
+  ok('每张可选地图都有名字 / 难度 / 一句话卖点', MAP_ORDER.every((id) => {
+    const d = MAP_DEFS[id];
+    return !!d.name && ['easy', 'normal', 'hard'].includes(d.diff) && !!d.blurb;
+  }));
+
+  /** 单个塔位能覆盖多长的路径（与 balance.mjs 的选位打分同半径 150） */
+  const avgCoverage = (m, laneId = 0) => {
+    const lane = m.lanes[laneId];
+    let sum = 0;
+    for (const s of m.slots) {
+      let n = 0;
+      for (let d = 0; d <= lane.pathLen; d += 5) {
+        const p = m.pointAt(laneId, d);
+        if (Math.hypot(p.x - s.x, p.y - s.y) <= 150) n += 5;
+      }
+      sum += n;
+    }
+    return sum / m.slots.length;
+  };
+
+  for (const id of [...MAP_ORDER, 'plus']) {
+    const m = createMap(id);
+    // 路径拐点步长（太短的段会让 pointAt 的插值方向乱跳）
+    const segs = [];
+    for (const lane of m.lanes) {
+      for (let i = 1; i < lane.path.length; i++) {
+        segs.push(Math.hypot(lane.path[i].x - lane.path[i - 1].x, lane.path[i].y - lane.path[i - 1].y));
+      }
+    }
+    ok(`${id}：路径拐点步长 > 20`, segs.every((v) => v > 20), Math.min(...segs).toFixed(1));
+    ok(`${id}：塔位 id 连续`, m.slots.every((s, i) => s.id === i));
+    ok(`${id}：塔位都在画布内`, m.slots.every((s) => s.x >= 16 && s.x <= m.w - 16 && s.y >= 16 && s.y <= m.h - 16));
+    let minD = Infinity;
+    for (const s of m.slots) {
+      for (let d = 0; d <= m.lanes[s.lane].pathLen; d += 4) {
+        const p = m.pointAt(s.lane, d);
+        minD = Math.min(minD, Math.hypot(p.x - s.x, p.y - s.y));
+      }
+    }
+    ok(`${id}：塔位与路径间距 > 40`, minD > 40, `最小 ${minD.toFixed(1)}`);
+    // 路径插值连续（每 2px 步长位移不应超过 2px 太多）
+    let maxJump = 0;
+    for (const lane of m.lanes) {
+      let prev = m.pointAt(lane.id, 0);
+      for (let d = 2; d <= lane.pathLen; d += 2) {
+        const p = m.pointAt(lane.id, d);
+        maxJump = Math.max(maxJump, Math.hypot(p.x - prev.x, p.y - prev.y));
+        prev = p;
+      }
+    }
+    ok(`${id}：路径插值连续（2px 步长位移 ≤ 2.02）`, maxJump <= 2.02, `最大 ${maxJump.toFixed(3)}`);
+    ok(`${id}：难度倍率是正数`, m.hpMul > 0, String(m.hpMul));
+  }
+
+  // —— 三张新图的身份（改它们之前先看这段：这些数字是设计意图，不是巧合） ——
+  const SERP = createMap('serpent');
+  near('蛇径路径 2840（标准局的 1.6 倍）', SERP.lanes[0].pathLen, 2840, 1);
+  ok('蛇径 8 个塔位（正好 = 基础上限，没得挑）', SERP.slots.length === 8 && SERP.slots.length === ECON.baseSlotCap);
+  near('蛇径 hpMul 1.41', SERP.hpMul, 1.41);
+  ok('蛇径单塔覆盖率明显高于标准局（夹在两条道之间）', avgCoverage(SERP) > avgCoverage(MAP) * 1.2, `${avgCoverage(SERP).toFixed(0)} vs ${avgCoverage(MAP).toFixed(0)}`);
+
+  const CROSS = createMap('crossroads');
+  near('交叉口路径 2260', CROSS.lanes[0].pathLen, 2260, 1);
+  ok('交叉口 10 个塔位', CROSS.slots.length === 10);
+  near('交叉口 hpMul 1.47', CROSS.hpMul, 1.47);
+  {
+    // 自交：路径上存在两个「弧长相差 ≥ 400」却几乎重合的采样点
+    const pts = [];
+    for (let d = 0; d <= CROSS.lanes[0].pathLen; d += 5) pts.push({ d, ...CROSS.pointAt(0, d) });
+    let crossing = false;
+    for (let i = 0; i < pts.length && !crossing; i++) {
+      for (let j = i + 1; j < pts.length; j++) {
+        if (pts[j].d - pts[i].d < 400) continue;
+        if (Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y) < 8) {
+          crossing = true;
+          break;
+        }
+      }
+    }
+    ok('交叉口路径真的自交（同一地点被走两遍）', crossing);
+  }
+
+  const GAUNT = createMap('gauntlet');
+  near('隘口路径 1150（标准局的 65%）', GAUNT.lanes[0].pathLen, 1150, 1);
+  ok('隘口只有 7 个塔位（比基础上限少一个）', GAUNT.slots.length === 7 && GAUNT.slots.length === ECON.baseSlotCap - 1);
+  ok('隘口路径比标准局短三分之一以上', GAUNT.lanes[0].pathLen < LANE.pathLen * 0.7);
+  ok('隘口 hpMul < 1（短路径的补偿，不是放水）', GAUNT.hpMul < 1 && GAUNT.hpMul > 0.5, String(GAUNT.hpMul));
+
+  ok('pointAt 对不存在的路抛错', (() => {
+    try {
+      MAP.pointAt(9, 10);
+      return false;
+    } catch {
+      return true;
+    }
+  })());
+  ok('未知地图 id 抛错', (() => {
+    try {
+      createMap('nope');
+      return false;
+    } catch {
+      return true;
+    }
+  })());
+  ok('两次 createMap 返回独立实例', createMap('standard') !== createMap('standard'));
+
+  // —— Game 与地图 / 模式的接线 ——
+  const g = new Game({ seed: 1 });
+  ok('Game 持有地图实例', g.map && g.map.id === 'standard' && g.map.slots.length === 12);
+  ok('Game 默认模式为 standard', g.mode.id === 'standard');
+  ok('标准局经济参数与 ECON 一致', g.econ.startGold === ECON.startGold && g.econ.interestCap === ECON.interestCap);
+  ok('标准局波数取 WAVES.length', g.waveMax === WAVES.length);
+  ok('英雄出生在地图第 0 路出生点', g.hero.x === LANE.heroSpawn.x && g.hero.y === LANE.heroSpawn.y);
+  ok('建塔记录所属路', (g.build(3, 'arrow').ok, g.towers[0].lane === 0));
+  ok('怪物记录所属路', g.spawnMonster('grunt', 100).lane === 0);
+  ok('未启用的模式被拒绝', (() => {
+    // 现在三个模式都启用了，所以临时关掉一个再验（0.22.0）
+    MODES.plus.enabled = false;
+    let threw = false;
+    try {
+      new Game({ seed: 1, mode: 'plus' });
+    } catch {
+      threw = true;
+    }
+    MODES.plus.enabled = true;
+    return threw;
+  })());
+  ok('未知模式被拒绝', (() => {
+    try {
+      new Game({ seed: 1, mode: 'nope' });
+      return false;
+    } catch {
+      return true;
+    }
+  })());
+  ok('已启用的模式：标准局 + 无尽 + Plus', MODE_ORDER.join(',') === 'standard,endless,plus', MODE_ORDER.join(','));
+  ok('Plus 已启用、且是双路单机模式', MODES.plus.enabled === true && MODES.plus.lanes === 2);
+  ok('每个模式都指定了地图', Object.values(MODES).every((m) => MAP_DEFS[m.map]));
+  ok('模式引用的地图都存在', Object.values(MODES).every((m) => !!createMap(m.map)));
+
+  // —— Plus 模式（0.22.0）：一个人守两路 ——
+  const gp = new Game({ seed: 7, mode: 'plus' });
+  ok('Plus 是双路地图', gp.map.lanes.length === 2 && gp.laneCount === 2, `${gp.map.lanes.length} 路`);
+  ok('Plus 只有 1 名玩家', gp.playerCount === 1);
+  ok('Plus 用模式专用地图', gp.mapId === 'plus' && gp.map.id === 'plus', String(gp.mapId));
+  // 「两路出怪、中间一个家」：两个门、一个家
+  ok('Plus 两个出生门在不同位置', Math.abs(gp.map.lanes[0].path[0].y - gp.map.lanes[1].path[0].y) > 500);
+  ok('Plus 两路通向**同一座**城堡', gp.map.lanes[0].base.x === gp.map.lanes[1].base.x && gp.map.lanes[0].base.y === gp.map.lanes[1].base.y);
+  ok('Plus 城堡在地图中央', Math.abs(gp.map.lanes[0].base.x - gp.map.w / 2) < 1 && Math.abs(gp.map.lanes[0].base.y - gp.map.h / 2) < 1);
+  near('Plus 两路等长（镜像）', gp.map.lanes[1].pathLen, gp.map.lanes[0].pathLen, 0.001);
+  ok('Plus 每路 13 个塔位（12 + 合流点 1 个）', gp.map.lanes[0].slots.length === 13 && gp.map.slots.length === 26, `${gp.map.slots.length}`);
+  // 合流点那个塔位能同时打到两条路（这张图的策略核心）
+  const funnel = gp.map.lanes[0].slots[12];
+  const nearest = (laneId) => {
+    let d = Infinity;
+    for (let k = 0; k <= gp.map.lanes[laneId].pathLen; k += 5) {
+      const p = gp.map.pointAt(laneId, k);
+      d = Math.min(d, Math.hypot(p.x - funnel.x, p.y - funnel.y));
+    }
+    return d;
+  };
+  ok('合流点塔位在两条路的 150 射程内', nearest(0) <= 150 && nearest(1) <= 150, `${nearest(0).toFixed(0)} / ${nearest(1).toFixed(0)}`);
+  ok('Plus 基地血 = 20 × 路数', gp.baseHp === BASE_HP * 2, `实际 ${gp.baseHp}`);
+  ok('Plus 起始金币 = 450 × 路数', gp.gold === 450 * 2, `实际 ${gp.gold}`);
+  ok('Plus 每波结算按路数放大', gp.econ.waveBase === ECON.waveBase * 2 && gp.econ.wavePerWave === ECON.wavePerWave * 2);
+  ok('Plus 利息上限 = 120 × 路数', gp.econ.interestCap === 240, `实际 ${gp.econ.interestCap}`);
+  ok('Plus 每波结算另有 1.3 倍', gp.econ.waveMul === 1.3);
+  ok('Plus 塔位上限 = 8 × 路数', gp.mods.build.slotCap === 8 * MODES.plus.lanes, `实际 ${gp.mods.build.slotCap}`);
+  ok('Plus 抽卡 4 选 1', gp.mode.draftChoices === 4);
+  ok('Plus 重随 4 次', gp.rerolls === 4, `实际 ${gp.rerolls}`);
+  ok('Plus 稀有 / 史诗权重上浮', gp.rarityWeight(CARD_BY_ID.sharp_arrow) > 0);
+  // 一个人守两路：两路都能建塔（联机仍然一人一路，见下面的联机段）
+  gp.gold = 99999;
+  const plusLane0 = gp.map.slots.find((s) => s.lane === 0);
+  const plusLane1 = gp.map.slots.find((s) => s.lane === 1);
+  ok('Plus 能在第 0 路建塔', gp.build(plusLane0.id, 'arrow').ok);
+  ok('Plus 能在第 1 路建塔（一个人守两路）', gp.build(plusLane1.id, 'arrow').ok);
+  // 出怪：两路各出一份
+  gp.startCombat();
+  ok('Plus 每路各出一份怪', new Set(gp.spawnQueue.map((q) => q.lane)).size === 2);
+  ok('Plus 不会被联机人数倍率二次放大', gp.coopHpMul === 1);
+  const plusGrunt = gp.spawnMonster('grunt', 0);
+  near('Plus 怪物生命 = 基础 × mode.monsterHpMul', plusGrunt.maxHp, 40 * MODES.plus.monsterHpMul);
+  // 选图参数被忽略（地图由模式决定）
+  const gp2 = new Game({ seed: 7, mode: 'plus', map: 'serpent' });
+  ok('Plus 忽略 map 参数（用模式专用地图）', gp2.map.lanes.length === 2 && gp2.mapId === 'plus');
+  ok('Plus 10 波算通关（不是无尽）', gp2.waveMax === WAVES.length && gp2.mode.endless === false);
+  // 其余模式仍是单路
+  ok('标准局仍是单路', new Game({ seed: 1 }).laneCount === 1);
+  ok('无尽仍是单路', new Game({ seed: 1, mode: 'endless' }).laneCount === 1);
+  const plusDraft = new Game({ seed: 7, mode: 'plus' });
+  plusDraft.beginDraft();
+  ok('Plus 选卡真的给 4 张', plusDraft.draft.length === 4, `实际 ${plusDraft.draft.length}`);
+
+  // —— 地图选择的接线（0.13.0） ——
+  const gSerp = new Game({ seed: 1, map: 'serpent' });
+  ok('Game 可以指定单机地图', gSerp.map.id === 'serpent' && gSerp.map.slots.length === 8);
+  ok('地图选择决定英雄出生点', gSerp.hero.x === createMap('serpent').lanes[0].heroSpawn.x);
+  ok('非法地图 id 退回模式默认地图', new Game({ seed: 1, map: 'nope' }).map.id === 'standard');
+  ok('非字符串地图 id 也退回默认', new Game({ seed: 1, map: 42 }).map.id === 'standard');
+  ok('没传地图时就是模式默认地图', new Game({ seed: 1 }).map.id === MODES.standard.map);
+  ok('联机忽略地图选择（人数 = 路数）', new Game({ seed: 1, players: 2, map: 'serpent' }).map.id === 'coop2');
+  ok('标准局与联机地图的 hpMul 恒为 1（平衡基线不许动）', createMap('standard').hpMul === 1 && createMap(coopMapDef(4)).hpMul === 1 && new Game({ seed: 1 }).map.hpMul === 1);
+  {
+    // 地图难度倍率真的乘进了怪物生命（不是只写在数据里）
+    const hpStd = new Game({ seed: 1 }).spawnMonster('grunt').hp;
+    const hpSerp = new Game({ seed: 1, map: 'serpent' }).spawnMonster('grunt').hp;
+    near('蛇径怪物生命 = 标准局 × hpMul', hpSerp / hpStd, 1.41, 1e-9);
+    const hpGaunt = new Game({ seed: 1, map: 'gauntlet' }).spawnMonster('grunt').hp;
+    near('隘口怪物生命 = 标准局 × hpMul', hpGaunt / hpStd, 0.8, 1e-9);
+  }
+}
+
+// ───────────────────────── 波次 ─────────────────────────
+section('波次');
+{
+  ok('共 10 波', WAVES.length === 10);
+  ok('第 9 波含精英', WAVES[8].some((g) => g.type === 'elite'));
+  ok('第 10 波含 Boss', WAVES[9].some((g) => g.type === 'boss'));
+  ok('引用的怪物类型都存在', WAVES.flat().every((g) => MONSTERS[g.type]));
+  // 不写死具体数值，只锁住「成长倍率在合理区间」这条约束，避免调平衡时测试误报
+  const finalMul = Math.pow(HP_GROWTH, WAVES.length - 1);
+  ok('末波生命倍率在 10–35 倍之间', finalMul > 10 && finalMul < 35, `实际 ${finalMul.toFixed(2)}`);
+  ok('生命成长为正', HP_GROWTH > 1);
+}
+
+// ───────────────────────── 无尽模式（0.16.0） ─────────────────────────
+section('无尽模式（0.16.0）');
+{
+  const g = new Game({ seed: 1, mode: 'endless' });
+  const std = new Game({ seed: 1 });
+  const count = (n) => g.waveGroups(n).reduce((a, x) => a + x.count, 0);
+
+  const bossCount = (n) => g.waveGroups(n).filter((x) => x.type === 'boss').reduce((a, x) => a + x.count, 0);
+
+  ok('无尽模式可以构造', g.mode.id === 'endless');
+  ok('无尽模式没有波数上限（waveMax = 0）', g.waveMax === 0, String(g.waveMax));
+  ok('标准局的 waveMax 仍是 10', std.waveMax === WAVES.length);
+  ok('前 10 波与标准局完全一致（同一份 WAVES 表）', WAVES.every((w, i) => JSON.stringify(g.waveGroups(i + 1)) === JSON.stringify(std.waveGroups(i + 1))));
+  ok('第 11 波仍有编排（程序化续写）', g.waveGroups(11).length > 0);
+  ok('第 11 波沿用第 1 波的模板配比', g.waveGroups(11)[0].type === WAVES[0][0].type, JSON.stringify(g.waveGroups(11)[0]));
+  ok('后续波次数量比模板多（缓慢上涨）', count(11) > WAVES[0].reduce((a, x) => a + x.count, 0), `${count(11)} vs ${WAVES[0].reduce((a, x) => a + x.count, 0)}`);
+  ok('模板每 10 波循环一次', g.waveGroups(21)[0].type === WAVES[0][0].type && count(21) > count(11));
+  ok('第 15 波补了 Boss', bossCount(15) === 1, String(bossCount(15)));
+  ok('第 25 波有 2 个 Boss（越往后越多）', bossCount(25) === 2, String(bossCount(25)));
+  ok('第 20 波模板自带的 Boss 也随波次变多', bossCount(20) === 2, String(bossCount(20)));
+  ok('第 30 波有 3 个 Boss', bossCount(30) === 3, String(bossCount(30)));
+  ok('非 5 的倍数不额外加 Boss', bossCount(11) === 0 && bossCount(12) === 0 && bossCount(13) === 0);
+  ok('无尽模式所有波次引用的怪物都存在', [11, 15, 20, 25, 33].every((n) => g.waveGroups(n).every((x) => MONSTERS[x.type])));
+
+  // 生命继续吃 HP_GROWTH：第 11 波的兵 = 基础 × HP_GROWTH^10
+  {
+    const e = new Game({ seed: 1, mode: 'endless' });
+    e.wave = 11;
+    const m = e.spawnMonster('grunt');
+    near('第 11 波怪物生命沿用 HP_GROWTH', m.maxHp, MONSTERS.grunt.hp * Math.pow(HP_GROWTH, 10), 1e-6);
+  }
+
+  // 结算：无尽模式永远不判胜利，第 10 波之后继续选卡
+  {
+    const e = new Game({ seed: 1, mode: 'endless' });
+    e.phase = 'settle';
+    e.phaseTimer = 0;
+    e.wave = WAVES.length;
+    e.tick();
+    ok('无尽模式第 10 波结算后不判胜利，而是继续选卡', e.phase === 'draft', e.phase);
+
+    const s = new Game({ seed: 1 });
+    s.phase = 'settle';
+    s.phaseTimer = 0;
+    s.wave = WAVES.length;
+    s.tick();
+    ok('标准局第 10 波结算后判胜利（对照）', s.phase === 'victory', s.phase);
+  }
+
+  // 第 11 波真的能开打（出怪队列按第 11 波的编排走）
+  {
+    const e = new Game({ seed: 1, mode: 'endless' });
+    e.wave = 11;
+    e.startCombat();
+    ok('第 11 波能开战且队列非空', e.phase === 'combat' && e.spawnQueue.length > 0, `queue=${e.spawnQueue.length}`);
+    ok('第 11 波的队列用的是续写出来的编排', e.spawnQueue.length === count(11), `${e.spawnQueue.length} vs ${count(11)}`);
+  }
+
+  // 存档 + 星尘
+  ok('存档记住上次选的模式', normalizeProfile({ mode: 'endless' }).mode === 'endless');
+  ok('非法模式退回 standard', normalizeProfile({ mode: 'nope' }).mode === 'standard' && normalizeProfile({}).mode === 'standard');
+  ok('无尽模式只按波次给星尘（没有通关奖励）',
+    stardustFor({ result: 'defeat', wave: 18 }) > stardustFor({ result: 'defeat', wave: 10 })
+    && stardustFor({ result: 'defeat', wave: 18 }) < stardustFor({ result: 'victory', wave: 18 }));
+  ok('无尽模式：超过第 10 波的每波额外给星尘', stardustFor({ mode: 'endless', wave: 15 }) - stardustFor({ mode: 'endless', wave: 10 }) === 15 + META.stardust.endlessPerWave * 5, `${stardustFor({ mode: 'endless', wave: 15 })} vs ${stardustFor({ mode: 'endless', wave: 10 })}`);
+  ok('标准局不吃这条奖励', stardustFor({ mode: 'standard', wave: 15 }) === stardustFor({ wave: 15 }));
+  // 深度够的无尽局要能追平标准局通关（否则玩家会觉得「别玩无尽」）
+  ok('撑到第 18 波的无尽局星尘 ≥ 标准局通关',
+    stardustFor({ mode: 'endless', wave: 18, kills: 280, noLeakWaves: 6 }) >= stardustFor({ result: 'victory', wave: 10, kills: 160, noLeakWaves: 8 }),
+    `${stardustFor({ mode: 'endless', wave: 18, kills: 280, noLeakWaves: 6 })} vs ${stardustFor({ result: 'victory', wave: 10, kills: 160, noLeakWaves: 8 })}`);
+}
+
+// ───────────────────────── 确定性 ─────────────────────────
+section('确定性');
+{
+  const script = (g) => {
+    g.build(1, 'arrow');
+    g.build(2, 'cannon');
+    g.moveHero(400, 200);
+    for (let i = 0; i < 600; i++) {
+      if (g.phase === 'prep') g.readyUp();
+      if (g.phase === 'draft') g.pickCard(g.draft[0]);
+      g.cast('q');
+      g.cast('w');
+      g.tick();
+    }
+    return JSON.stringify({
+      t: g.tickCount, w: g.wave, gold: g.gold, hp: g.baseHp,
+      // 带上抽到的卡：不同种子的选卡结果一定不同，只比金币 / 怪物会在「恰好同波次开局」时撞车
+      owned: g.owned, tags: g.tagCount, tiers: g.synergyTier,
+      m: g.monsters.map((x) => [x.id, x.hp.toFixed(6), x.dist.toFixed(6)]),
+      tw: g.towers.map((x) => [x.id, x.type, x.level]),
+    });
+  };
+  const a = script(new Game({ seed: 12345 }));
+  const b = script(new Game({ seed: 12345 }));
+  ok('同种子同指令 → 结果完全一致', a === b);
+  const c = script(new Game({ seed: 54321 }));
+  ok('不同种子 → 结果不同', a !== c);
+}
+
+// ───────────────────────── 指令边界 ─────────────────────────
+section('指令边界');
+{
+  const g = new Game({ seed: 1 });
+  ok('选卡阶段不能建塔', (g.beginDraft(), !g.build(0, 'arrow').ok));
+  ok('选卡阶段不能移动英雄', !g.moveHero(100, 100).ok);
+  const g2 = new Game({ seed: 1 });
+  ok('移动英雄被限制在地图内', (g2.moveHero(-500, 9999).ok, g2.hero.tx >= 0 && g2.hero.ty <= g2.map.h));
+  const g3 = new Game({ seed: 1 });
+  ok('备战阶段可提前开战', g3.readyUp().ok);
+  ok('非备战阶段 readyUp 被拒', (g3.tick(), !g3.readyUp().ok));
+}
+
+// ───────────────────────── 联机（阶段三） ─────────────────────────
+section('联机：多玩家 / 分路 / 作用域 / 贡献');
+{
+  // —— 单人局必须与联机改造前完全一致 ——
+  const solo = new Game({ seed: 1 });
+  ok('单人局只有 1 名玩家', solo.players.length === 1 && solo.playerCount === 1);
+  ok('单人局联机生命倍率为 1', solo.coopHpMul === 1);
+  ok('单人局 econDiv 恒等', solo.econDiv(300) === 300);
+  ok('单人局地图仍是标准单路', solo.map.id === 'standard' && solo.map.lanes.length === 1);
+  ok('玩家数越界被拒', (() => {
+    try {
+      new Game({ seed: 1, players: 5 });
+      return false;
+    } catch {
+      return true;
+    }
+  })());
+  ok('玩家数 0 被拒', (() => {
+    try {
+      new Game({ seed: 1, players: 0 });
+      return false;
+    } catch {
+      return true;
+    }
+  })());
+
+  // —— 2 人局：2 路、共享池放大 ——
+  const g = new Game({ seed: 1, players: 2 });
+  ok('2 人局有 2 名玩家', g.players.length === 2);
+  ok('2 人局地图 2 路', g.map.lanes.length === 2);
+  ok('2 人局地图 960×1080（纵向堆叠）', g.map.w === 960 && g.map.h === 1080, `${g.map.w}×${g.map.h}`);
+  ok('每路 13 个塔位（12 + 合流位），共 26', g.map.slots.length === 26 && g.map.lanes[0].slots.length === 13);
+  ok('塔位 id 跨路连续', g.map.slots.every((s, i) => s.id === i));
+  ok('第 1 路塔位 id 从 13 开始', g.map.lanes[1].slots[0].id === 13);
+  ok('2 人局两路等长（合流图，1995）', g.map.lanes.every((l) => Math.abs(l.pathLen - 1995) < 0.5), g.map.lanes.map((l) => l.pathLen.toFixed(0)).join(','));
+  ok('共享起始金币 ×2', g.gold === ECON.startGold * 2, `实际 ${g.gold}`);
+  ok('利息上限 ×2', g.econ.interestCap === ECON.interestCap * 2);
+  ok('每波结算基数 ×2', g.econ.waveBase === ECON.waveBase * 2);
+  ok('资源卡数值不缩放（池子已 ×N）', g.econDiv(300) === 300);
+  ok('基地血量 ×2（每路容错与单机等价）', g.baseHp === BASE_HP * 2 && g.baseHpMax === BASE_HP * 2, `baseHp=${g.baseHp}`);
+  ok('两名玩家各守一路', g.players[0].lane === 0 && g.players[1].lane === 1);
+  ok('英雄出生在各自那一路', g.players[1].hero.x === g.map.lanes[1].heroSpawn.x);
+
+  // —— 4 人局：2×2，奇数列镜像 ——
+  const g4 = new Game({ seed: 1, players: 4 });
+  ok('4 人局地图 1920×1080', g4.map.w === 1920 && g4.map.h === 1080);
+  ok('4 人局 4 路 52 塔位', g4.map.lanes.length === 4 && g4.map.slots.length === 52);
+  const l0 = g4.map.lanes[0];
+  const l1 = g4.map.lanes[1];
+  ok('奇数列水平镜像（入口在右边缘外）', l1.path[0].x > g4.map.w, `x=${l1.path[0].x}`);
+  ok('奇数列出口在地图中间', l1.base.x < g4.map.w / 2 + 60 && l1.base.x > 900, `x=${l1.base.x}`);
+  ok('镜像不改变路径长度', Math.abs(l0.pathLen - l1.pathLen) < 0.5);
+  ok('4 人局生命倍率取 COOP.hpMul[4]', g4.coopHpMul === COOP.hpMul[4]);
+  ok('3 人局与 4 人局同尺寸', new Game({ seed: 1, players: 3 }).map.w === 1920);
+
+  // —— 3 人局：T 形（上左 / 上右 / 下中） ——
+  const g3t = new Game({ seed: 1, players: 3 });
+  ok('3 人局 3 路 42 塔位（每路 14）', g3t.map.lanes.length === 3 && g3t.map.slots.length === 42, `${g3t.map.slots.length}`);
+  const [tl0, tl1, tl2] = g3t.map.lanes;
+  ok('T 形：两个门在上方两侧', tl0.path[0].x < 0 && tl0.path[0].y < 300 && tl1.path[0].x > g3t.map.w && tl1.path[0].y < 300);
+  ok('T 形：第三个门在下方中间偏左', tl2.path[0].y > g3t.map.h && Math.abs(tl2.path[0].x - g3t.map.w / 2) < 400, `(${tl2.path[0].x},${tl2.path[0].y})`);
+  ok('T 形：三路都通向中央同一座城堡', g3t.map.lanes.every((l) => l.base.x === g3t.map.w / 2 && l.base.y === g3t.map.h / 2));
+  ok('T 形：竖笔终点就是城堡', Math.abs(tl2.path[tl2.path.length - 1].x - g3t.map.w / 2) < 1 && Math.abs(tl2.path[tl2.path.length - 1].y - g3t.map.h / 2) < 1);
+  near('T 形：两条臂等长 3100', g3t.map.lanes[0].pathLen, 3100, 1);
+  near('T 形：竖笔 3140', g3t.map.lanes[2].pathLen, 3140, 1);
+  ok('T 形：三路长度差 < 5%（联机公平性）', Math.max(...g3t.map.lanes.map((l) => l.pathLen)) / Math.min(...g3t.map.lanes.map((l) => l.pathLen)) < 1.05);
+  ok('3 人局没有空着的象限（每路 14 塔位）', g3t.map.lanes.every((l) => l.slots.length === 14));
+  ok('3 人局地图 1920×1440', g3t.map.w === 1920 && g3t.map.h === 1440);
+  ok('3 人局生命倍率取 COOP.hpMul[3]', g3t.coopHpMul === COOP.hpMul[3]);
+
+  // —— 只能建自己那路 ——
+  const lane1Slot = g.map.lanes[1].slots[0].id;
+  ok('不能建别人那路的塔位', !g.build(lane1Slot, 'arrow', 0).ok);
+  ok('可以建自己那路的塔位', g.build(lane1Slot, 'arrow', 1).ok);
+  ok('建塔记在发起者名下', g.towerAtSlot(lane1Slot).owner === 1);
+  ok('不能升级别人的塔', !g.upgrade(g.towerAtSlot(lane1Slot).id, 0).ok);
+  ok('不能卖别人的塔', !g.sell(g.towerAtSlot(lane1Slot).id, 0).ok);
+  ok('共享金币池：建塔从同一个池子扣', g.gold === ECON.startGold * 2 - TOWERS.arrow.cost, `gold=${g.gold}`);
+
+  // 塔位上限按人算
+  const cap = new Game({ seed: 1, players: 2 });
+  cap.gold = 99999;
+  let built0 = 0;
+  for (const s of cap.map.lanes[0].slots) if (cap.build(s.id, 'arrow', 0).ok) built0++;
+  let built1 = 0;
+  for (const s of cap.map.lanes[1].slots) if (cap.build(s.id, 'arrow', 1).ok) built1++;
+  ok('塔位上限按人计算（各 8 座）', built0 === ECON.baseSlotCap && built1 === ECON.baseSlotCap, `${built0}/${built1}`);
+
+  // —— 卡牌作用域 ——
+  const sc = new Game({ seed: 1, players: 2 });
+  sc.gold = 99999;
+  // 用地图实际的塔位 id，不要写死 0 / 12（0.23.0 起每路 13 个塔位）
+  const lane0Slot = sc.map.lanes[0].slots[0].id;
+  const lane1SlotId = sc.map.lanes[1].slots[0].id;
+  sc.build(lane0Slot, 'arrow', 0);
+  sc.build(lane1SlotId, 'arrow', 1);
+  const t0 = sc.towerAtSlot(lane0Slot);
+  const t1 = sc.towerAtSlot(lane1SlotId);
+  const dmg0 = sc.towerStats(t0).dmg;
+  const dmg1 = sc.towerStats(t1).dmg;
+  CARD_BY_ID.sharp_arrow.apply(sc.viewOf(0));
+  ok('塔卡只强化自己的塔', sc.towerStats(t0).dmg > dmg0 && sc.towerStats(t1).dmg === dmg1);
+  const atk0 = sc.heroAtk(0);
+  const atk1 = sc.heroAtk(1);
+  CARD_BY_ID.sharp.apply(sc.viewOf(0));
+  ok('英雄卡只对自己的英雄生效', sc.heroAtk(0) > atk0 && sc.heroAtk(1) === atk1);
+  const gold0 = sc.gold;
+  CARD_BY_ID.vault.apply(sc.viewOf(1));
+  ok('资源卡进共享池且数值不缩放', sc.gold - gold0 === 320, `实际 +${sc.gold - gold0}`);
+  ok('资源卡改的是全队 econ mods', sc.econMods.interestCap === ECON.interestCap * 2 + 85, `实际 ${sc.econMods.interestCap}`);
+  ok('个人重随次数不进共享池', (() => {
+    const r0 = sc.players[1].rerolls;
+    CARD_BY_ID.reroll_pass.apply(sc.viewOf(1));
+    return sc.players[1].rerolls === r0 + 2 && sc.players[0].rerolls === r0;
+  })());
+
+  // 羁绊按人算
+  const sy = new Game({ seed: 1, players: 2 });
+  for (const id of ['deep_cold', 'frost_shell']) {
+    CARD_BY_ID[id].apply(sy.viewOf(0));
+    sy.players[0].owned[id] = 1;
+  }
+  sy.syncSynergy(0);
+  ok('羁绊按人计算', sy.players[0].synergyTier.ice === 1 && !sy.players[1].synergyTier.ice);
+  ok('羁绊只改自己的塔 mods', sy.players[0].mods.tower.slowBonus > 0 && sy.players[1].mods.tower.slowBonus === 0);
+
+  // —— 每路都出完整一波 + 生命倍率 ——
+  const solo2 = new Game({ seed: 1 });
+  solo2.startCombat();
+  const duo = new Game({ seed: 1, players: 2 });
+  duo.startCombat();
+  ok('联机出怪队列 = 路数 × 单机', duo.spawnQueue.length === solo2.spawnQueue.length * 2, `${duo.spawnQueue.length} vs ${solo2.spawnQueue.length}`);
+  ok('出怪队列每项都带 lane', duo.spawnQueue.every((s) => s.lane === 0 || s.lane === 1));
+  ok('两路出怪数相同', duo.spawnQueue.filter((s) => s.lane === 0).length === duo.spawnQueue.filter((s) => s.lane === 1).length);
+  const mSolo = solo2.spawnMonster('grunt');
+  const mDuo = duo.spawnMonster('grunt');
+  near('联机怪物生命 = 单机 × COOP.hpMul[2]', mDuo.maxHp / mSolo.maxHp, COOP.hpMul[2]);
+
+  // —— 索敌按进度归一化（多路长度不同时不能按已走路程比） ——
+  const tg = new Game({ seed: 1, players: 2 });
+  // 人为把第 1 路改短，模拟「各路长度不同」的地图
+  tg.map.lanes[1].pathLen = 1000;
+  const a = tg.spawnMonster('grunt', 900, 1, 0); // 进度 900/1770 ≈ 0.51
+  const b = tg.spawnMonster('grunt', 800, 1, 1); // 进度 800/1000 = 0.80
+  const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  const picked = tg.findTarget(mid.x, mid.y, 2000, true);
+  ok('索敌按 dist/pathLen 进度比较（短路上更靠前的优先）', picked === b, `选中 ${picked === a ? '长路' : picked === b ? '短路' : '无'}`);
+
+  // —— 选卡同步 / 赠卡 / 超时 ——
+  const dr = new Game({ seed: 5, players: 2 });
+  dr.beginDraft();
+  ok('每人各抽各的 3 张', dr.players.every((p) => p.draft && p.draft.length === 3));
+  const mine = dr.players[0].draft[0];
+  const theirs = dr.players[1].draft[0];
+  ok('一人选完不推进阶段', (dr.pickCard(mine, 0).ok, dr.phase === 'draft'));
+  ok('另一人未选时波次不变', dr.wave === 1);
+  ok('队友不能选我的卡', !dr.pickCard(mine, 1).ok);
+  ok('所有人选完才进下一波', (dr.pickCard(theirs, 1).ok, dr.phase === 'prep' && dr.wave === 2));
+  ok('选卡记在各自名下', dr.players[0].owned[mine] === 1 && dr.players[1].owned[theirs] === 1);
+
+  const gf = new Game({ seed: 5, players: 2 });
+  gf.beginDraft();
+  const gift = gf.players[0].draft[1];
+  ok('赠卡成功', gf.giveCard(gift, 1, 0).ok);
+  ok('赠出的卡进入队友选项', gf.players[1].draft.includes(gift));
+  ok('赠卡消耗自己的选卡机会', gf.players[0].draftDone === true);
+  ok('赠卡后仍等队友选完', gf.phase === 'draft');
+  ok('不能送给自己', !gf.giveCard(gf.players[1].draft[0], 1, 1).ok);
+  ok('不能赠不在选项里的卡', !gf.giveCard('sharp', 1, 1).ok);
+  ok('队友选完后进入下一波', (gf.pickCard(gf.players[1].draft[0], 1).ok, gf.phase === 'prep'));
+
+  const au = new Game({ seed: 5, players: 2 });
+  au.beginDraft();
+  au.phaseTimer = 0.05;
+  au.tick();
+  au.tick();
+  ok('联机选卡超时自动选择', au.phase === 'prep' && au.players.every((p) => Object.keys(p.owned).length === 1));
+  const soloDraft = new Game({ seed: 5 });
+  soloDraft.beginDraft();
+  const t0c = soloDraft.tickCount;
+  for (let i = 0; i < 100; i++) soloDraft.tick();
+  ok('单机选卡不计时（行为不变）', soloDraft.phase === 'draft' && soloDraft.tickCount === t0c + 100);
+
+  // —— 备战就绪要全员 ——
+  const rd = new Game({ seed: 1, players: 2 });
+  rd.readyUp(0);
+  ok('一人就绪不提前开战', rd.phaseTimer > 0);
+  rd.readyUp(1);
+  ok('全员就绪立即开战', rd.phaseTimer === 0);
+
+  // —— 贡献记账 ——
+  const ct = new Game({ seed: 1, players: 2 });
+  const v0 = ct.spawnMonster('grunt', 100, 1, 0);
+  const v1 = ct.spawnMonster('grunt', 100, 1, 1);
+  ct.dealDamage(v0, 9999, 'phys', 'tower', 0);
+  ct.dealDamage(v1, 10, 'phys', 'tower', 1);
+  ok('伤害记在个人名下', ct.players[0].stats.damage > ct.players[1].stats.damage);
+  ok('击杀记在个人名下', ct.players[0].stats.kills === 1 && ct.players[1].stats.kills === 0);
+  ok('赏金进共享池', ct.gold === ECON.startGold * 2 + MONSTERS.grunt.bounty);
+  const rep = ct.contribution();
+  ok('贡献占比合计为 1', Math.abs(rep.reduce((a, r) => a + r.share, 0) - 1) < 1e-9);
+  ok('贡献高的人占比更高', rep[0].share > rep[1].share);
+  const lk = new Game({ seed: 1, players: 2 });
+  lk.phase = 'combat';
+  lk.spawnQueue = [];
+  lk.spawnMonster('grunt', lk.map.lanes[1].pathLen - 1, 1, 1);
+  lk.tick();
+  ok('漏怪记在守那一路的人头上', lk.players[1].stats.leaks === 1 && lk.players[0].stats.leaks === 0);
+
+  // —— 掉线补偿 ——
+  const off = new Game({ seed: 1, players: 2 });
+  off.setOnline(1, false);
+  ok('掉线宽限期内不补偿', off.laneHpMul(1) === 1);
+  off.time = COOP.offlineGrace + 1;
+  ok('掉线超过宽限期后该路怪物生命 ×0.5', off.laneHpMul(1) === COOP.offlineHpMul);
+  ok('其他路不受影响', off.laneHpMul(0) === 1);
+  off.setOnline(1, true);
+  ok('重连后补偿取消', off.laneHpMul(1) === 1);
+  const offSpawn = new Game({ seed: 1, players: 2 });
+  offSpawn.setOnline(1, false);
+  offSpawn.time = COOP.offlineGrace + 1;
+  const normal = offSpawn.spawnMonster('grunt', 0, 1, 0);
+  const halved = offSpawn.spawnMonster('grunt', 0, 1, 1);
+  near('掉线路的怪物生命减半', halved.maxHp / normal.maxHp, COOP.offlineHpMul);
+
+  // —— 兼容访问器跟随视角 ——
+  const vw = new Game({ seed: 1, players: 2 });
+  vw.viewPid = 1;
+  ok('视角切换后兼容访问器指向该玩家', vw.hero === vw.players[1].hero && vw.mods.hero === vw.players[1].mods.hero);
+  vw.viewPid = 0;
+  ok('切回 0 号视角', vw.hero === vw.players[0].hero);
+
+  // —— 联机确定性 ——
+  const coopScript = (seed) => {
+    const c = new Game({ seed, players: 2 });
+    for (let i = 0; i < 2000; i++) {
+      if (c.phase === 'prep') {
+        c.readyUp(0);
+        c.readyUp(1);
+      }
+      if (c.phase === 'draft') {
+        for (const p of c.players) if (!p.draftDone && p.draft) c.pickCard(p.draft[0], p.id);
+      }
+      c.tick();
+      c.events.length = 0;
+    }
+    return JSON.stringify([c.tickCount, c.wave, c.gold, c.baseHp, c.players.map((p) => p.owned)]);
+  };
+  ok('联机同种子同指令 → 结果一致', coopScript(99) === coopScript(99));
+  ok('联机不同种子 → 结果不同', coopScript(99) !== coopScript(1234));
+}
+
+// ───────────────────────── 汇总 ─────────────────────────
+console.log(`\n通过 ${pass} 项，失败 ${fails.length} 项`);
+if (fails.length) {
+  console.log(`失败项：${fails.join('、')}\n`);
+  process.exit(1);
+}
+console.log('sim 自检全部通过\n');

@@ -1,0 +1,1747 @@
+// Canvas 2D 渲染层。
+// 铁律：只读 sim 状态，不得反向修改。事件队列由 main.js 在传给本层后清空。
+//
+// 地图：渲染层**不 import map.js**，统一从 game.map 读（地图是数据驱动的实例，
+// 模式切换 / 多路 / Plus 大地图都会换实例）。见 CHANGELOG 0.5.0。
+//
+// 平滑策略：sim 固定 20 tick/s，渲染每帧调用 draw(game, dtSinceTick)。
+// 本层用「沿路径外推 dtSinceTick 秒」的方式得到亚帧位置，不需要 sim 记录上一帧坐标。
+//
+// ── 0.8.0 美术重做 ──
+//   · 角色 / 塔 / 装饰 / 弹道全部来自 src/render/art.js 的 SVG 路径数据（Path2D 绘制）
+//   · 地图背景（草地 / 土路 / 鹅卵石 / 装饰物）画进**离屏画布**缓存，每帧只贴一次
+//   · 表现效果改成粒子系统：弹道、爆炸、冰霜、毒雾、闪电、陨石、飘字、震屏
+//   · 塔会转向目标并在开火时后坐；怪物有冰冻 / 中毒 / 灼烧的外观
+//   本层可以用 Math.random（纯表现，不影响 sim 的确定性）。
+
+import { TOWERS, MONSTERS, COMMANDER_RADIUS, MELEE_RADIUS, PLAYER_COLORS } from '../sim/config.js';
+import { makeRng } from '../sim/rng.js';
+import { SPRITES, drawSprite } from './art.js';
+
+const COL = {
+  frame: '#2A2E22',
+  grass: '#CFE2B0',
+  grassDark: '#C1D8A0',
+  grassLight: '#DCECC4',
+  grassEdge: '#9FBF7A',
+  roadEdge: '#A89068',
+  road: '#DCCBA6',
+  roadCenter: '#E6D8B8',
+  pebble: '#B8A47E',
+  chevron: '#C4B189',
+  slot: '#8D8B83',
+  slotHover: '#378ADD',
+  base: '#E24B4A',
+  text: '#2C2C2A',
+  textSoft: '#5F5E5A',
+  hpBack: 'rgba(20,24,14,0.35)',
+  hp: '#639922',
+  hpLow: '#E24B4A',
+  white: '#FFFFFF',
+  ice: '#85B7EB',
+  poison: '#639922',
+  fire: '#EF9F27',
+};
+
+const TAU = Math.PI * 2;
+const rnd = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+// 老浏览器没有 roundRect（Chrome 99+ / Firefox 112+ / Safari 16+ 才有），补一个降级
+if (typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D.prototype.roundRect) {
+  CanvasRenderingContext2D.prototype.roundRect = function roundRect(x, y, w, h) {
+    this.rect(x, y, w, h);
+  };
+}
+
+/** 地图配色：不同地图换一套地表色，联机 3 / 4 路的格子也能区分开 */
+const GROUND = {
+  standard: { grass: '#CFE2B0', dark: '#C1D8A0', light: '#DCECC4', edge: '#9FBF7A' },
+  // 0.13.0 的三张新图：色相拉开一点，光看背景就知道换了图
+  serpent: { grass: '#C3DCA4', dark: '#B4D092', light: '#D2E7B8', edge: '#8CAE6C' }, // 苔绿（长路）
+  crossroads: { grass: '#E3DDB0', dark: '#D5CE9C', light: '#EDE8C6', edge: '#B5AE7C' }, // 干草黄（路口）
+  gauntlet: { grass: '#CFD3BE', dark: '#BFC4AC', light: '#DEE2CE', edge: '#9AA08A' }, // 岩灰（隘口）
+  coop2: { grass: '#D4E3B4', dark: '#C6D9A4', light: '#E1EDC9', edge: '#A6C282' },
+  coop3: { grass: '#D2E0C0', dark: '#C3D5AE', light: '#DFEBD2', edge: '#A2BC8C' },
+  coop4: { grass: '#D6E2B8', dark: '#C7D8A6', light: '#E3EDCB', edge: '#A9C286' },
+};
+
+function hashStr(s) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function distToSeg(px, py, ax, ay, bx, by) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len2 = dx * dx + dy * dy || 1;
+  const t = clamp(((px - ax) * dx + (py - ay) * dy) / len2, 0, 1);
+  return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
+}
+
+export class Renderer {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    /** 一次性表现效果，由 sim 事件驱动 */
+    this.fx = [];
+    this.fxSeq = 0;
+    this.shake = 0;
+    /** 漏怪时整屏泛红（0..1） */
+    this.hurt = 0;
+    /** 当前绑定的地图实例，由 setMap / draw 维护 */
+    this.map = null;
+    /** 塔的朝向与最近一次开火时间（表现用，不进 sim） */
+    this.aim = new Map();
+    this.fireAt = new Map();
+    /** 怪物 / 英雄的朝向缓存：只有横向移动时才更新，避免竖直走时来回翻 */
+    this.face = new Map();
+    /** 背景缓存 */
+    this.bg = null;
+    this.decor = [];
+    /** 飘落的叶子 */
+    this.leaves = [];
+    this.now = 0;
+    this.view = {
+      hoverSlot: -1,
+      selectedSlot: -1,
+      selectedTowerId: 0,
+    };
+    this.resize();
+  }
+
+  /** 绑定地图实例并重算缩放。模式切换 / 换地图时必须调用。 */
+  /**
+   * 绑定地图实例并重算相机。模式切换 / 换地图时必须调用。
+   * @param {object} map 地图实例
+   * @param {{x:number,y:number}} [focus] 初始对焦点（0.25.0，一般传 `focusFor(game)`）
+   */
+  setMap(map, focus) {
+    if (this.map === map) return;
+    this.map = map;
+    this.bg = null;
+    this.aim.clear();
+    this.fireAt.clear();
+    this.face.clear();
+    this.fx.length = 0;
+    this.leaves = [];
+    // 换地图 = 换相机（不同地图尺寸不同，旧的缩放 / 平移没有意义）。
+    // 注意不是 resetView()：0.25.0 起初始视角要按「屏幕够不够看清」自适应。
+    this.applyDefaultView(map, focus);
+  }
+
+  resize() {
+    const rect = this.canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    /** 设备像素比（0.25.0 起要拿它把「逻辑 px」换算成「CSS px」做可读性判断） */
+    this.dpr = dpr;
+    const w = Math.max(1, Math.round(rect.width * dpr));
+    const h = Math.max(1, Math.round(rect.height * dpr));
+    if (this.canvas.width !== w || this.canvas.height !== h) {
+      this.canvas.width = w;
+      this.canvas.height = h;
+      this.bg = null;
+    }
+    if (this.cam) this.clampCam();
+    this.computeXf();
+  }
+
+  /**
+   * 等比缩放 + 居中，再叠加相机（缩放倍率 + 平移）。
+   * 逻辑画布尺寸取自地图（标准局 960×540），画布实际比例不一定是 16:9，
+   * 必须保持等比，否则圆会被压成椭圆、文字会被拉伸。
+   */
+  computeXf() {
+    const cw = this.canvas.width;
+    const ch = this.canvas.height;
+    const mw = this.map ? this.map.w : 960;
+    const mh = this.map ? this.map.h : 540;
+    const base = Math.min(cw / mw, ch / mh);
+    if (!this.cam) this.cam = { z: 1, cx: mw / 2, cy: mh / 2 };
+    const s = base * this.cam.z;
+    const ox = cw / 2 - this.cam.cx * s;
+    const oy = ch / 2 - this.cam.cy * s;
+    this.baseS = base;
+    this.xf = { s, ox, oy, z: this.cam.z, base };
+    return this.xf;
+  }
+
+  /** 把屏幕坐标换算成逻辑坐标（与 computeXf 互逆） */
+  toLogical(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    const px = ((clientX - rect.left) / rect.width) * this.canvas.width;
+    const py = ((clientY - rect.top) / rect.height) * this.canvas.height;
+    const { s, ox, oy } = this.xf || this.computeXf();
+    return { x: (px - ox) / s, y: (py - oy) / s };
+  }
+
+  /**
+   * 把逻辑坐标换算成屏幕（CSS 像素）坐标。toLogical 的逆运算。
+   * 用于把 DOM 浮层摆到地图某个点上，以及自动化测试的点击定位。
+   */
+  toClient(lx, ly) {
+    const { s, ox, oy } = this.xf || this.computeXf();
+    const px = ox + lx * s;
+    const py = oy + ly * s;
+    const rect = this.canvas.getBoundingClientRect();
+    return {
+      x: rect.left + (px / this.canvas.width) * rect.width,
+      y: rect.top + (py / this.canvas.height) * rect.height,
+    };
+  }
+
+  // ───────────────────────── 粒子 ─────────────────────────
+
+  add(f) {
+    f.life = -(f.delay || 0);
+    f.dur = f.dur ?? 0.4;
+    this.fx.push(f);
+    if (this.fx.length > 900) this.fx.splice(0, this.fx.length - 900);
+  }
+
+  /** 火花：朝四面八方飞的小点 */
+  sparks(x, y, n, color, speed = 110, size = 1.8, dur = 0.28) {
+    for (let i = 0; i < n; i++) {
+      const a = rnd(0, TAU);
+      const v = rnd(speed * 0.35, speed);
+      this.add({
+        kind: 'spark', x, y,
+        vx: Math.cos(a) * v, vy: Math.sin(a) * v - 20,
+        grav: 180, color, size: rnd(size * 0.7, size * 1.3), dur: rnd(dur * 0.7, dur * 1.3),
+      });
+    }
+  }
+
+  /** 烟 / 尘：会膨胀并淡出 */
+  smoke(x, y, n, color, spread = 26, r0 = 5, dur = 0.55) {
+    for (let i = 0; i < n; i++) {
+      const a = rnd(0, TAU);
+      const v = rnd(spread * 0.3, spread);
+      this.add({
+        kind: 'puff', x: x + rnd(-3, 3), y: y + rnd(-3, 3),
+        vx: Math.cos(a) * v, vy: Math.sin(a) * v * 0.6 - 16,
+        r0: rnd(r0 * 0.7, r0 * 1.3), r1: rnd(r0 * 1.8, r0 * 2.8),
+        color, dur: rnd(dur * 0.7, dur * 1.2),
+      });
+    }
+  }
+
+  ring(x, y, r0, r1, color, width = 2, dur = 0.35, delay = 0) {
+    this.add({ kind: 'ring', x, y, r0, r1, color, width, dur, delay });
+  }
+
+  flash(x, y, r, color = '#FFFFFF', dur = 0.14) {
+    this.add({ kind: 'flash', x, y, r, color, dur });
+  }
+
+  text(x, y, str, color, dur = 0.9, size = 13) {
+    this.add({ kind: 'text', text: str, x, y, color, dur, size });
+  }
+
+  /** 命中：一小撮火花 + 一下闪白 */
+  hit(x, y, color, n = 3, big = false) {
+    this.sparks(x, y, n, color, big ? 170 : 110, big ? 2.4 : 1.6, big ? 0.34 : 0.24);
+    this.flash(x, y, big ? 14 : 8, big ? '#FFF1C9' : '#FFFFFF', 0.1);
+    if (big) this.ring(x, y, 4, 20, '#FAC775', 2, 0.28);
+  }
+
+  /** 火系命中 */
+  fireHit(x, y, k = 1) {
+    this.ring(x, y, 4 * k, 22 * k, '#EF9F27', 2, 0.3);
+    this.flash(x, y, 16 * k, '#FFF1C9', 0.12);
+    this.sparks(x, y, Math.round(4 * k), '#FAC775', 120, 2, 0.3);
+    this.smoke(x, y, Math.round(2 * k), 'rgba(90,70,60,0.35)', 16, 4, 0.4);
+  }
+
+  /** 爆炸：闪光 + 冲击环 + 火花 + 烟 */
+  explosion(x, y, r, o = {}) {
+    const { color = '#EF9F27', smoke = 'rgba(70,60,55,0.42)', sparks = 8, k = 1 } = o;
+    this.flash(x, y, r * 0.8, '#FFF1C9', 0.14);
+    this.ring(x, y, r * 0.25, r, color, 3, 0.36);
+    this.ring(x, y, r * 0.1, r * 0.7, '#FFF1C9', 1.5, 0.24);
+    this.sparks(x, y, Math.round(sparks * k), color, 190, 2.2, 0.4);
+    this.smoke(x, y, Math.round(5 * k), smoke, r * 0.55, r * 0.16, 0.6);
+  }
+
+  // ───────────────────────── 事件 → 表现 ─────────────────────────
+
+  towerNear(game, x, y) {
+    for (const t of game.towers) {
+      if (Math.abs(t.x - x) < 3 && Math.abs(t.y - y) < 3) return t;
+    }
+    return null;
+  }
+
+  /** 读取 sim 事件，生成表现效果。不修改事件本身。 */
+  consume(events, game) {
+    this.now = performance.now() / 1000;
+    const now = this.now;
+    for (const e of events) {
+      switch (e.t) {
+        case 'tracer': {
+          const t = this.towerNear(game, e.x1, e.y1);
+          if (t) {
+            this.aim.set(t.id, Math.atan2(e.y2 - e.y1, e.x2 - e.x1));
+            this.fireAt.set(t.id, now);
+          }
+          const dist = Math.hypot(e.x2 - e.x1, e.y2 - e.y1);
+          const proj = (name, dur, arc = 0, scale = 1) =>
+            this.add({ kind: 'proj', name, x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2, dur, arc, scale });
+          if (e.kind === 'arrow') {
+            proj('p_arrow', clamp(dist / 900, 0.05, 0.14));
+            this.hit(e.x2, e.y2, e.crit ? '#FAC775' : '#F1ECE0', e.crit ? 6 : 3, !!e.crit);
+          } else if (e.kind === 'shell') {
+            proj('p_ball', clamp(dist / 520, 0.1, 0.26), 16);
+          } else if (e.kind === 'ice') {
+            proj('p_ice', clamp(dist / 800, 0.05, 0.14));
+            this.ring(e.x2, e.y2, 3, 17, COL.ice, 1.6, 0.26);
+            this.add({ kind: 'sprite', name: 'fx_snow', x: e.x2, y: e.y2, vx: 0, vy: 0, grav: 0, rot: 0, vr: 3, scale: 0.75, dur: 0.32, fade: true });
+            this.sparks(e.x2, e.y2, 3, '#E6F1FB', 80, 1.6, 0.26);
+          } else if (e.kind === 'poison') {
+            proj('p_glob', clamp(dist / 620, 0.08, 0.2), 12);
+            this.ring(e.x2, e.y2, 3, 15, COL.poison, 1.6, 0.3);
+            for (let i = 0; i < 2; i++) {
+              this.add({
+                kind: 'sprite', name: 'fx_bubble', x: e.x2 + rnd(-5, 5), y: e.y2 + rnd(-4, 4),
+                vx: rnd(-10, 10), vy: rnd(-34, -18), grav: 0, rot: 0, vr: 0, scale: rnd(0.5, 0.8), dur: rnd(0.35, 0.55), fade: true,
+              });
+            }
+          } else if (e.kind === 'chain') {
+            this.add({ kind: 'bolt', x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2, color: '#AFA9EC', dur: 0.2, seed: this.fxSeq++ });
+            this.hit(e.x2, e.y2, '#CECBF6', 3);
+          } else if (e.kind === 'arc') {
+            // 电磁塔（0.17.0）：同一条 bolt，配色换成电光黄
+            this.add({ kind: 'bolt', x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2, color: '#FAC775', dur: 0.16, seed: this.fxSeq++ });
+            this.hit(e.x2, e.y2, '#FFF1C9', 2);
+          } else if (e.kind === 'sniper') {
+            // 狙击塔（0.17.0）：一条瞬时直线 + 命中爆点；打 Boss 时是金色
+            this.add({ kind: 'beam', x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2, color: e.boss ? '#FAC775' : '#E8E4D8', dur: 0.13 });
+            this.hit(e.x2, e.y2, e.boss ? '#FAC775' : '#F1ECE0', e.boss ? 8 : 4, true);
+            this.ring(e.x2, e.y2, 3, e.boss ? 26 : 16, e.boss ? '#FAC775' : '#FFFFFF', 1.6, 0.22);
+          } else {
+            // hero / clone：火弹
+            const k = e.kind === 'clone' ? 0.72 : 1;
+            proj('p_fire', clamp(dist / 720, 0.06, 0.16), 0, k);
+            this.fireHit(e.x2, e.y2, k);
+          }
+          break;
+        }
+        case 'boom': {
+          if (e.kind === 'shell') {
+            this.explosion(e.x, e.y, e.r, { color: '#D85A30', sparks: 7 });
+            this.shake = Math.max(this.shake, 3);
+          } else if (e.kind === 'meteor') {
+            this.explosion(e.x, e.y, e.r, { color: '#D85A30', sparks: 14, k: 1.8 });
+            this.ring(e.x, e.y, e.r * 0.3, e.r * 1.5, '#FAC775', 2, 0.5, 0.06);
+            this.add({ kind: 'decal', x: e.x, y: e.y, r: e.r * 0.8, dur: 3.2 });
+            this.smoke(e.x, e.y, 8, 'rgba(60,50,45,0.5)', e.r * 0.6, e.r * 0.2, 0.9);
+            this.shake = Math.max(this.shake, 11);
+          } else if (e.kind === 'bomb') {
+            this.explosion(e.x, e.y, e.r, { color: '#E24B4A', sparks: 9, k: 1.2 });
+            this.shake = Math.max(this.shake, 6);
+          } else {
+            this.explosion(e.x, e.y, e.r, { color: '#EF9F27', sparks: 9, k: 1.2 });
+            this.shake = Math.max(this.shake, 4);
+          }
+          break;
+        }
+        case 'gold': {
+          this.add({
+            kind: 'sprite', name: 'fx_coin', x: e.x, y: e.y,
+            vx: rnd(-14, 14), vy: -62, grav: 150, rot: 0, vr: 0, scale: e.streak ? 1.25 : 1, dur: 0.7, fade: true,
+          });
+          this.text(e.x, e.y - 6, `+${e.amount}`, '#7A4E0B', 0.85, e.streak ? 15 : 13);
+          break;
+        }
+        case 'death': {
+          const def = MONSTERS[e.monsterType];
+          const big = def?.boss ? 2 : def?.elite ? 1.4 : 1;
+          const color = def?.color || COL.textSoft;
+          this.smoke(e.x, e.y, Math.round(5 * big), color, 30 * big, e.r * 0.5, 0.45);
+          this.sparks(e.x, e.y, Math.round(4 * big), '#FFFFFF', 90, 1.5, 0.25);
+          this.add({
+            kind: 'sprite', name: 'fx_wisp', x: e.x, y: e.y,
+            vx: rnd(-6, 6), vy: -38, grav: 0, rot: 0, vr: 0, scale: 0.8 * big, dur: 0.7, fade: true,
+          });
+          if (big > 1) {
+            this.ring(e.x, e.y, e.r, e.r * 2.6, color, 2.5, 0.45);
+            this.shake = Math.max(this.shake, def.boss ? 9 : 4);
+          }
+          break;
+        }
+        case 'leak': {
+          const base = game.map.lanes[e.lane ?? 0].base;
+          this.text(base.x, base.y - 34, `-${e.dmg}`, COL.hpLow, 1.0, 16);
+          this.ring(base.x, base.y, 12, 62, COL.base, 3, 0.5);
+          this.sparks(base.x, base.y, 8, '#E24B4A', 150, 2.2, 0.4);
+          this.shake = Math.max(this.shake, 7);
+          this.hurt = 1;
+          break;
+        }
+        case 'build':
+          this.smoke(e.x, e.y + 6, 6, 'rgba(180,170,150,0.55)', 34, 6, 0.5);
+          this.ring(e.x, e.y, 10, 34, '#1D9E75', 2.5, 0.4);
+          this.starBurst(e.x, e.y, 4, '#FFF1C9');
+          break;
+        case 'upgrade':
+          this.ring(e.x, e.y, 10, 38, '#C99A2E', 3, 0.45);
+          this.flash(e.x, e.y, 26, '#FFF1C9', 0.16);
+          this.starBurst(e.x, e.y, 7, '#FAC775');
+          break;
+        case 'sell':
+          this.smoke(e.x, e.y + 6, 5, 'rgba(180,170,150,0.55)', 30, 6, 0.5);
+          for (let i = 0; i < 3; i++) {
+            this.add({
+              kind: 'sprite', name: 'fx_coin', x: e.x, y: e.y,
+              vx: rnd(-40, 40), vy: rnd(-90, -50), grav: 200, rot: 0, vr: 0, scale: 1, dur: 0.6, fade: true,
+            });
+          }
+          break;
+        case 'move':
+          this.ring(e.x, e.y, 10, 32, '#1D9E75', 2, 0.4);
+          this.smoke(e.x, e.y + 6, 4, 'rgba(180,170,150,0.5)', 26, 5, 0.4);
+          break;
+        case 'freeze':
+          this.ring(e.x, e.y, 4, (e.r ?? 16) + 8, COL.ice, 2, 0.32);
+          this.flash(e.x, e.y, (e.r ?? 16) + 4, '#E6F1FB', 0.14);
+          for (let i = 0; i < 3; i++) {
+            this.add({
+              kind: 'sprite', name: 'fx_snow', x: e.x + rnd(-8, 8), y: e.y + rnd(-8, 8),
+              vx: rnd(-30, 30), vy: rnd(-40, -10), grav: 60, rot: rnd(0, 3), vr: rnd(-4, 4), scale: rnd(0.5, 0.8), dur: 0.5, fade: true,
+            });
+          }
+          break;
+        case 'stun':
+          // 电磁塔的瘫痪（0.17.0）：一圈电光，不要和冰塔的雪花混掉
+          this.ring(e.x, e.y, 4, 18, '#FAC775', 1.6, 0.26);
+          this.sparks(e.x, e.y, 3, '#FFF1C9', 70, 1.4, 0.22);
+          break;
+        case 'warp':
+          // 传送陷阱（0.17.0）：起点收束 + 终点展开 + 中间虚线
+          this.add({ kind: 'warp', x1: e.x, y1: e.y, x2: e.tx, y2: e.ty, dur: 0.4 });
+          this.ring(e.x, e.y, 13, 2, '#5DCAA5', 2, 0.3);
+          this.ring(e.tx, e.ty, 2, 20, '#B7F0DC', 2, 0.45, 0.06);
+          this.sparks(e.tx, e.ty, 4, '#D8FBEE', 80, 1.5, 0.3);
+          break;
+        case 'totem':
+          this.ring(e.x, e.y, 14, 74, '#534AB7', 3, 0.7);
+          this.ring(e.x, e.y, 10, 56, '#AFA9EC', 1.5, 0.5, 0.08);
+          this.text(e.x, e.y - 34, '免死', '#534AB7', 1.1, 14);
+          break;
+        case 'quake':
+          this.shake = Math.max(this.shake, 12);
+          for (let i = 0; i < 3; i++) this.ring(e.x, e.y, 16, e.radius ?? 130, '#8D8B83', 3 - i * 0.6, 0.6, i * 0.1);
+          this.smoke(e.x, e.y + 10, 10, 'rgba(150,140,120,0.5)', 80, 9, 0.7);
+          break;
+        case 'roar':
+          this.ring(e.x, e.y, 16, e.radius ?? 200, '#EF9F27', 3, 0.55);
+          this.ring(e.x, e.y, 10, (e.radius ?? 200) * 0.72, '#FAC775', 2, 0.45, 0.08);
+          this.text(e.x, e.y - 34, '战吼', '#854F0B', 1.0, 13);
+          break;
+        case 'heroDown':
+          this.ring(e.x, e.y, 12, 66, COL.hpLow, 3, 0.6);
+          this.smoke(e.x, e.y, 8, 'rgba(120,60,50,0.45)', 40, 7, 0.7);
+          this.text(e.x, e.y - 30, '倒地', COL.hpLow, 1.2, 14);
+          break;
+        case 'heroRevive':
+          this.ring(e.x, e.y, 10, 56, '#1D9E75', 3, 0.5);
+          this.flash(e.x, e.y, 30, '#EAF3DE', 0.18);
+          this.starBurst(e.x, e.y, 7, '#C0DD97');
+          break;
+        case 'summon':
+          this.ring(e.x, e.y, 8, 46, '#F0997B', 2.5, 0.5);
+          this.smoke(e.x, e.y, 6, 'rgba(240,153,123,0.45)', 30, 6, 0.5);
+          break;
+        case 'chest':
+          this.text(e.x, e.y - 22, '额外选卡 +1', '#534AB7', 1.4, 14);
+          this.starBurst(e.x, e.y, 8, '#FAC775');
+          this.flash(e.x, e.y, 30, '#FFF1C9', 0.2);
+          break;
+        case 'cast':
+          // 大招（0.14.0）的起手表现要比普通技能重一倍：金色双环 + 轻微震屏
+          if (e.ability === 'r') {
+            this.ring(e.x, e.y, 10, 70, '#EF9F27', 3, 0.45);
+            this.ring(e.x, e.y, 40, 140, '#FAC775', 2, 0.6, 0.08);
+            this.flash(e.x, e.y, 40, '#FFE0A6', 0.2);
+            this.shake = Math.max(this.shake, 6);
+          } else {
+            this.ring(e.x, e.y, 8, 30, '#EF9F27', 2, 0.3);
+            this.flash(e.x, e.y, 18, '#FFF1C9', 0.12);
+          }
+          break;
+        case 'meteorCast':
+          this.ring(e.x, e.y, e.radius, e.radius * 0.6, '#D85A30', 2, 0.4);
+          break;
+        case 'victory': {
+          // 撒花
+          const m = game.map;
+          for (let i = 0; i < 46; i++) {
+            this.add({
+              kind: 'sprite', name: 'fx_star', x: rnd(40, m.w - 40), y: rnd(-40, m.h * 0.5),
+              vx: rnd(-20, 20), vy: rnd(40, 110), grav: 30, rot: rnd(0, 3), vr: rnd(-4, 4),
+              scale: rnd(0.7, 1.4), dur: rnd(1.4, 2.6), fade: true, delay: rnd(0, 0.8),
+              palette: { main: ['#FAC775', '#F0997B', '#AFA9EC', '#97C459'][i % 4], dark: '#854F0B' },
+            });
+          }
+          break;
+        }
+        default:
+          break;
+      }
+    }
+  }
+
+  starBurst(x, y, n, color) {
+    for (let i = 0; i < n; i++) {
+      const a = rnd(0, TAU);
+      const v = rnd(30, 90);
+      this.add({
+        kind: 'sprite', name: 'fx_star', x, y,
+        vx: Math.cos(a) * v, vy: Math.sin(a) * v - 40, grav: 90,
+        rot: rnd(0, 3), vr: rnd(-5, 5), scale: rnd(0.45, 0.8), dur: rnd(0.4, 0.7), fade: true,
+        palette: { main: color, dark: '#854F0B' },
+      });
+    }
+  }
+
+  // ───────────────────────── 相机（缩放 / 平移，0.15.0） ─────────────────────────
+  //
+  // 只做「表现层」的缩放：`cam.z` 是相对「刚好装下整张地图」的倍率，
+  // `cam.cx / cam.cy` 是**画布中心对着地图上的哪一点**（逻辑坐标）。
+  // 所有换算最后都落回 computeXf() 的 { s, ox, oy }，所以 toLogical / toClient
+  // 一行都不用改就跟着缩放走 —— 这是这套变换唯一该被信任的地方。
+
+  /** 缩放下限 = 1（刚好装下地图），上限 4×（0.25.0：大地图在小屏上要能放到能看清） */
+  static get ZOOM_MIN() {
+    return 1;
+  }
+  static get ZOOM_MAX() {
+    return 4;
+  }
+
+  /**
+   * 「塔精灵大约多大」（逻辑 px）。初始倍率的可读性判断用它当基准。
+   * 和 art.js 里塔的绘制尺寸同量级，改了记得同步。
+   */
+  static get TOWER_PX() {
+    return 34;
+  }
+  /** 屏幕上一座塔至少要有这么多 CSS px 才算「看得清」 */
+  static get READABLE_PX() {
+    return 20;
+  }
+
+  /**
+   * 初始相机（0.25.0）：**不是永远「刚好装下整张图」**。
+   *
+   * 桌面（fit 之后塔已经有 ≥20px）→ 保持 1×（全图）。塔防要看全局，这是默认。
+   * 手机 / 大地图（fit 之后塔只有 7–12px）→ 自动放大到「塔 ≥20px」，并对焦到 `focus`。
+   * 上限 4×，下限 1×（不会缩得比全图更小）。
+   *
+   * @param {object} map 地图实例
+   * @param {{x:number,y:number}} [focus] 初始对焦点（联机 = 自己那路的中点）
+   */
+  defaultViewFor(map, focus) {
+    const cw = this.canvas.width;
+    const ch = this.canvas.height;
+    const base = Math.min(cw / map.w, ch / map.h) || 1; // 设备 px / 逻辑 px
+    const dpr = this.dpr || 1;
+    // 只算到 2 位小数：免得因为一两个像素反复触发「要不要放大」的判断
+    const need = (Renderer.READABLE_PX * dpr) / (Renderer.TOWER_PX * base);
+    const z = Math.max(1, Math.min(Renderer.ZOOM_MAX, Math.round(need * 100) / 100));
+    const c = focus || { x: map.w / 2, y: map.h / 2 };
+    return { z, cx: c.x, cy: c.y };
+  }
+
+  /** 套用初始相机（换地图 / 开新局面时调用） */
+  applyDefaultView(map, focus) {
+    if (!map) return;
+    this.cam = this.defaultViewFor(map, focus);
+    this.clampCam();
+    this.computeXf();
+    this.bg = null;
+  }
+
+  /**
+   * 初始对焦点：联机（多人）看**自己那路的中间**，单机看地图中心。
+   * Plus 的城堡就在地图正中，所以单机规则顺带把镜头对准了家。
+   */
+  focusFor(game) {
+    const map = game.map;
+    if (!map) return null;
+    if (game.playerCount > 1 && game.me && map.lanes[game.me.lane]) {
+      const lane = map.lanes[game.me.lane];
+      return map.pointAt(lane.id, lane.pathLen / 2);
+    }
+    return { x: map.w / 2, y: map.h / 2 };
+  }
+
+  /** 地图中心作为初始相机位置（换图 / 首次渲染时用） */
+  resetView(map = this.map) {
+    const mw = map ? map.w : 960;
+    const mh = map ? map.h : 540;
+    this.cam = { z: 1, cx: mw / 2, cy: mh / 2 };
+    this.bg = null;
+    this.computeXf();
+  }
+
+  get zoom() {
+    return this.cam ? this.cam.z : 1;
+  }
+
+  /**
+   * 把相机夹回地图内：任何缩放级别下，可视区域都不应该露出地图外面。
+   * z = 1 时可视区正好等于地图，所以 cx / cy 被钉在中心。
+   */
+  clampCam() {
+    const mw = this.map ? this.map.w : 960;
+    const mh = this.map ? this.map.h : 540;
+    const cw = this.canvas.width;
+    const ch = this.canvas.height;
+    const base = Math.min(cw / mw, ch / mh) || 1;
+    const s = base * this.cam.z;
+    const vw = cw / s;
+    const vh = ch / s;
+    this.cam.cx = vw >= mw ? mw / 2 : Math.max(vw / 2, Math.min(mw - vw / 2, this.cam.cx));
+    this.cam.cy = vh >= mh ? mh / 2 : Math.max(vh / 2, Math.min(mh - vh / 2, this.cam.cy));
+  }
+
+  /**
+   * 缩放到 z，并让 (clientX, clientY) 底下的那个地图点**保持在原地**。
+   * 不传坐标就绕着画布中心缩放。
+   */
+  zoomTo(z, clientX = null, clientY = null) {
+    if (!this.map) return;
+    const rect = this.canvas.getBoundingClientRect();
+    const anchor = clientX === null || clientY === null
+      ? { px: this.canvas.width / 2, py: this.canvas.height / 2 }
+      : {
+          px: ((clientX - rect.left) / rect.width) * this.canvas.width,
+          py: ((clientY - rect.top) / rect.height) * this.canvas.height,
+        };
+    const before = clientX === null || clientY === null
+      ? { x: this.cam.cx, y: this.cam.cy }
+      : this.toLogical(clientX, clientY);
+    this.cam.z = Math.max(Renderer.ZOOM_MIN, Math.min(Renderer.ZOOM_MAX, z));
+    const mw = this.map.w;
+    const mh = this.map.h;
+    const base = Math.min(this.canvas.width / mw, this.canvas.height / mh) || 1;
+    const s = base * this.cam.z;
+    // 让 before 这个地图点仍然落在 (px, py)：ox = px - before.x*s，而 cx = (cw/2 - ox)/s
+    this.cam.cx = before.x + (this.canvas.width / 2 - anchor.px) / s;
+    this.cam.cy = before.y + (this.canvas.height / 2 - anchor.py) / s;
+    this.clampCam();
+    this.computeXf();
+  }
+
+  /** 以 CSS 像素为单位平移（手指拖动 / 触控板双指） */
+  panClient(dx, dy) {
+    if (!this.cam || !this.map) return;
+    const rect = this.canvas.getBoundingClientRect();
+    const kx = this.canvas.width / (rect.width || 1);
+    const ky = this.canvas.height / (rect.height || 1);
+    const s = this.xf ? this.xf.s : 1;
+    this.cam.cx -= (dx * kx) / s;
+    this.cam.cy -= (dy * ky) / s;
+    this.clampCam();
+    this.computeXf();
+  }
+
+  // ───────────────────────── 背景（离屏缓存） ─────────────────────────
+
+  buildBackground(map) {
+    const key = `${map.id}|${this.canvas.width}x${this.canvas.height}|${this.xf.s.toFixed(3)}|${this.xf.ox.toFixed(1)}|${this.xf.oy.toFixed(1)}`;
+    if (this.bg && this.bg.key === key) return this.bg;
+    // 缩放 / 平移过程中每帧重建背景太贵（几百个装饰），所以：
+    // 离上次重建不到 90ms 就先拿旧图按「变换差」顶着，等手停下来再重建。
+    const t = performance.now();
+    if (this.bg && this.bg.mapId === map.id && t - (this.bg.at || 0) < 90) {
+      this.bg.stale = true;
+      return this.bg;
+    }
+    const cv = document.createElement('canvas');
+    cv.width = this.canvas.width;
+    cv.height = this.canvas.height;
+    const c = cv.getContext('2d');
+    const { s, ox, oy } = this.xf;
+    c.setTransform(s, 0, 0, s, ox, oy);
+    // 画布比地图高 / 宽时（信箱留边），把草地与装饰也铺到地图外，看起来不是一块黑边
+    const bounds = {
+      x0: -ox / s,
+      y0: -oy / s,
+      x1: (this.canvas.width - ox) / s,
+      y1: (this.canvas.height - oy) / s,
+    };
+    this.paintGround(c, map, bounds);
+    this.paintRoad(c, map);
+    this.paintDecor(c, map, bounds);
+    this.bg = { key, canvas: cv, xf: { s, ox, oy }, mapId: map.id, at: t, stale: false };
+    return this.bg;
+  }
+
+  paintGround(c, map, b) {
+    const g = GROUND[map.id] || GROUND.standard;
+    const rng = makeRng(hashStr(map.id) || 1);
+    c.fillStyle = g.grass;
+    c.fillRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
+    // 深浅色斑，让草地不是一整块死色
+    const area = (b.x1 - b.x0) * (b.y1 - b.y0);
+    for (let i = 0; i < Math.round(area / 9000); i++) {
+      const x = b.x0 + rng.next() * (b.x1 - b.x0);
+      const y = b.y0 + rng.next() * (b.y1 - b.y0);
+      c.beginPath();
+      c.ellipse(x, y, rng.int(26, 74), rng.int(14, 38), rng.next() * 0.6, 0, TAU);
+      c.fillStyle = rng.chance(0.5) ? g.dark : g.light;
+      c.globalAlpha = 0.55;
+      c.fill();
+    }
+    c.globalAlpha = 1;
+    // 地图边框：标出可玩区域
+    c.strokeStyle = g.edge;
+    c.lineWidth = 6;
+    c.strokeRect(3, 3, map.w - 6, map.h - 6);
+    c.strokeStyle = 'rgba(255,255,255,0.4)';
+    c.lineWidth = 1.5;
+    c.strokeRect(7.5, 7.5, map.w - 15, map.h - 15);
+  }
+
+  paintRoad(c, map) {
+    const rng = makeRng((hashStr(map.id) ^ 0x9e3779b9) || 7);
+    c.lineJoin = 'round';
+    c.lineCap = 'round';
+    for (const lane of map.lanes) {
+      const trace = () => {
+        c.beginPath();
+        c.moveTo(lane.path[0].x, lane.path[0].y);
+        for (let i = 1; i < lane.path.length; i++) c.lineTo(lane.path[i].x, lane.path[i].y);
+      };
+      trace();
+      c.strokeStyle = COL.roadEdge;
+      c.lineWidth = 46;
+      c.stroke();
+      trace();
+      c.strokeStyle = COL.road;
+      c.lineWidth = 40;
+      c.stroke();
+      trace();
+      c.strokeStyle = COL.roadCenter;
+      c.lineWidth = 22;
+      c.stroke();
+
+      // 路沿鹅卵石
+      for (let d = 12; d < lane.pathLen - 8; d += rng.int(13, 22)) {
+        const p = map.pointAt(lane.id, d);
+        const side = rng.chance(0.5) ? 1 : -1;
+        const off = 21 + rng.next() * 3;
+        const x = p.x - p.dirY * side * off;
+        const y = p.y + p.dirX * side * off;
+        c.beginPath();
+        c.ellipse(x, y, rng.int(2, 4), rng.int(1.4, 2.6), rng.next() * 3, 0, TAU);
+        c.fillStyle = rng.chance(0.5) ? COL.pebble : '#CFC0A0';
+        c.fill();
+      }
+
+      // 行进方向箭头
+      c.fillStyle = COL.chevron;
+      for (let d = 60; d < lane.pathLen - 40; d += 110) {
+        const p = map.pointAt(lane.id, d);
+        c.save();
+        c.translate(p.x, p.y);
+        c.rotate(Math.atan2(p.dirY, p.dirX));
+        c.beginPath();
+        c.moveTo(7, 0);
+        c.lineTo(-5, -6);
+        c.lineTo(-2, 0);
+        c.lineTo(-5, 6);
+        c.closePath();
+        c.fill();
+        c.restore();
+      }
+
+      // 基地广场：路的圆头端点会鼓出去一块，这里垫一块石台让它看起来是有意的
+      c.beginPath();
+      c.ellipse(lane.base.x, lane.base.y + 6, 40, 30, 0, 0, TAU);
+      c.fillStyle = COL.roadEdge;
+      c.fill();
+      c.beginPath();
+      c.ellipse(lane.base.x, lane.base.y + 5, 36, 26, 0, 0, TAU);
+      c.fillStyle = COL.road;
+      c.fill();
+      c.beginPath();
+      c.ellipse(lane.base.x, lane.base.y + 4, 30, 21, 0, 0, TAU);
+      c.fillStyle = COL.roadCenter;
+      c.fill();
+    }
+  }
+
+  /** 装饰物：按地图 id 确定性撒点，避开路 / 塔位 / 基地 / 出生点 */
+  paintDecor(c, map, b) {
+    const rng = makeRng((hashStr(map.id) ^ 0x51ed270b) || 11);
+    const segs = [];
+    for (const lane of map.lanes) {
+      for (let i = 1; i < lane.path.length; i++) {
+        segs.push([lane.path[i - 1].x, lane.path[i - 1].y, lane.path[i].x, lane.path[i].y]);
+      }
+    }
+    const keepOut = [
+      ...map.slots.map((s) => [s.x, s.y, 34]),
+      ...map.lanes.map((l) => [l.base.x, l.base.y, 48]),
+      ...map.lanes.map((l) => [l.heroSpawn.x, l.heroSpawn.y, 32]),
+      ...map.lanes.map((l) => [clamp(l.path[0].x, 26, map.w - 26), l.path[0].y, 44]),
+    ];
+    const ok = (x, y, pad) => {
+      if (x < b.x0 + 18 || y < b.y0 + 22 || x > b.x1 - 18 || y > b.y1 - 14) return false;
+      for (const [ax, ay, bx, by] of segs) if (distToSeg(x, y, ax, ay, bx, by) < 34 + pad) return false;
+      for (const [kx, ky, kr] of keepOut) if (Math.hypot(x - kx, y - ky) < kr + pad) return false;
+      return true;
+    };
+
+    const table = [
+      ['d_tree', 16, 10], ['d_pine', 11, 10], ['d_bush', 18, 6], ['d_rock', 11, 6],
+      ['d_grass', 26, 0], ['d_flower', 8, 2], ['d_shroom', 4, 2], ['d_crystal', 3, 6], ['d_stump', 3, 6],
+    ];
+    const total = table.reduce((a, t) => a + t[1], 0);
+    const items = [];
+    const step = 42;
+    for (let gy = b.y0 + 20; gy < b.y1; gy += step) {
+      for (let gx = b.x0 + 20; gx < b.x1; gx += step) {
+        const x = gx + rng.int(-14, 14);
+        const y = gy + rng.int(-14, 14);
+        let roll = rng.next() * total;
+        let pick = table[0];
+        for (const t of table) {
+          roll -= t[1];
+          if (roll <= 0) { pick = t; break; }
+        }
+        if (!ok(x, y, pick[2])) continue;
+        // 大件再稀疏一点
+        if (pick[2] >= 10 && rng.chance(0.45)) continue;
+        items.push({ name: pick[0], x, y, s: 0.9 + rng.next() * 0.25, flip: rng.chance(0.5) });
+      }
+    }
+    items.sort((a, b) => a.y - b.y);
+    this.decor = items;
+    for (const it of items) {
+      drawSprite(c, SPRITES[it.name], it.x, it.y, {
+        scale: it.s,
+        flip: it.flip,
+        phase: it.x * 0.01,
+        palette: it.name === 'd_flower' ? { main: ['#ED93B1', '#FAC775', '#AFA9EC', '#FFFFFF'][Math.floor(it.x) % 4] } : undefined,
+      });
+    }
+  }
+
+  // ───────────────────────── 主绘制 ─────────────────────────
+
+  /**
+   * @param {import('../sim/game.js').Game} game
+   * @param {number} dt 距上一个 sim tick 过去的秒数，用于亚帧外推
+   * @param {number} now 秒，用于动画相位
+   */
+  draw(game, dt, now) {
+    const ctx = this.ctx;
+    this.now = now;
+    this.setMap(game.map, this.focusFor(game));
+    const { s, ox, oy } = this.xf || this.computeXf();
+    const map = game.map;
+
+    // 信箱留边区域
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = COL.frame;
+    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+
+    let shx = 0;
+    let shy = 0;
+    if (this.shake > 0.2) {
+      shx = (Math.sin(now * 90) * this.shake) / 2;
+      shy = (Math.cos(now * 77) * this.shake) / 2;
+      this.shake *= 0.88;
+    } else {
+      this.shake = 0;
+    }
+
+    // 背景：整张缓存图贴一次（跟着震屏一起抖）。
+    // 缓存是按「某一次的变换」画好的，缩放 / 平移之后用它画会错位，
+    // 所以这里按「旧变换 → 新变换」的差值把它贴上去：视角永远是对的，
+    // 代价只是手在动的那一瞬间背景略糊（松手后 90ms 内会重建，见 buildBackground）。
+    const bg = this.buildBackground(map);
+    const bs = bg.xf.s;
+    const k = s / bs;
+    ctx.setTransform(k, 0, 0, k, ox + shx * s - bg.xf.ox * k, oy + shy * s - bg.xf.oy * k);
+    ctx.drawImage(bg.canvas, 0, 0);
+
+    ctx.setTransform(s, 0, 0, s, ox + shx * s, oy + shy * s);
+
+    this.drawDecals(ctx, dt);
+    this.drawGates(ctx, map, now);
+    this.drawBase(ctx, game, now);
+    this.drawZones(ctx, game, now);
+    this.drawSlots(ctx, game);
+    this.drawRanges(ctx, game);
+    this.drawTowers(ctx, game, now);
+    this.drawMonsters(ctx, game, dt, now);
+    this.drawClones(ctx, game, now);
+    this.drawHeroes(ctx, game, dt, now);
+    this.drawProjectiles(ctx, game, dt, now);
+    this.drawFx(ctx, dt);
+    this.drawLeaves(ctx, map, dt, now);
+
+    // 画布外的危险（0.25.0）：在屏幕空间画，所以先复位变换
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.drawEdgeAlerts(ctx, game);
+
+    // 漏怪时整屏泛红
+    if (this.hurt > 0.01) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      const g = ctx.createRadialGradient(
+        this.canvas.width / 2, this.canvas.height / 2, Math.min(this.canvas.width, this.canvas.height) * 0.35,
+        this.canvas.width / 2, this.canvas.height / 2, Math.max(this.canvas.width, this.canvas.height) * 0.75,
+      );
+      g.addColorStop(0, 'rgba(226,75,74,0)');
+      g.addColorStop(1, `rgba(226,75,74,${0.5 * this.hurt})`);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+      this.hurt *= 0.9;
+    }
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+
+  /**
+   * 画布外危险指示（0.25.0）。放大 / 平移之后，可视区外可能正在漏怪——
+   * 每路只画**一个**箭头（不是每只怪一个，否则边缘会变成弹幕），
+   * 指向该路「最靠后、已经走过 55% 路程」的那只怪，并标出这一路还有几只怪没露面。
+   *
+   * 只在屏幕空间调用（ctx 变换已复位成 1:1 设备像素）。
+   */
+  drawEdgeAlerts(ctx, game) {
+    const cw = this.canvas.width;
+    const ch = this.canvas.height;
+    const { s, ox, oy } = this.xf;
+    /** 视野外「值得提醒」的怪：按路分组 */
+    const byLane = new Map();
+    for (const mon of game.monsters) {
+      if (mon.dead) continue;
+      const lane = game.map.lanes[mon.lane];
+      if (!lane) continue;
+      const px = mon.x * s + ox;
+      const py = mon.y * s + oy;
+      const off = px < 0 || px > cw || py < 0 || py > ch;
+      if (!off) continue;
+      // 只提醒「已经过半场」的：开场的怪不值得让人分心
+      const late = mon.dist >= lane.pathLen * 0.55;
+      const g = byLane.get(mon.lane) || { count: 0, worst: null };
+      g.count += 1;
+      if (late && (!g.worst || mon.dist > g.worst.dist)) g.worst = { mon, px, py, dist: mon.dist };
+      byLane.set(mon.lane, g);
+    }
+
+    const k = this.dpr || 1;
+    const margin = 26 * k;
+    for (const [laneId, g] of byLane) {
+      if (!g.worst) continue; // 还没过半场的怪不提示
+      const { px, py } = g.worst;
+      const x = clamp(px, margin, cw - margin);
+      const y = clamp(py, margin, ch - margin);
+      const ang = Math.atan2(py - y, px - x) || 0;
+      ctx.save();
+      ctx.translate(x, y);
+      // 指向箭头（三角）
+      ctx.rotate(ang);
+      ctx.beginPath();
+      ctx.moveTo(13 * k, 0);
+      ctx.lineTo(-7 * k, -9 * k);
+      ctx.lineTo(-7 * k, 9 * k);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(226,75,74,0.92)';
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.lineWidth = 1.5 * k;
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      // 数量
+      ctx.font = `700 ${11 * k}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const bx = clamp(x - Math.cos(ang) * 22 * k, 14 * k, cw - 14 * k);
+      const by = clamp(y - Math.sin(ang) * 22 * k, 12 * k, ch - 12 * k);
+      ctx.fillStyle = 'rgba(20,24,14,0.72)';
+      ctx.beginPath();
+      ctx.roundRect(bx - 10 * k, by - 8 * k, 20 * k, 16 * k, 8 * k);
+      ctx.fill();
+      ctx.fillStyle = '#FFF';
+      ctx.fillText(String(g.count), bx, by);
+    }
+  }
+
+  /** 出生门：画在每路起点（起点在地图外时夹到地图内侧） */
+  drawGates(ctx, map, now) {
+    for (const lane of map.lanes) {
+      const p0 = lane.path[0];
+      const x = clamp(p0.x, 26, map.w - 26);
+      const y = clamp(p0.y, 34, map.h - 20);
+      drawSprite(ctx, SPRITES.gate, x, y, { phase: now });
+    }
+  }
+
+  /**
+   * 出口（城堡）。基地血量是全局共享的，所以每座城堡都显示同一个数字。
+   * **多路共用同一座城堡时（Plus 的「中间一个家」）只画一次**——否则同一个位置会叠两遍。
+   */
+  drawBase(ctx, game, now) {
+    const map = game.map;
+    const seen = new Set();
+    for (const lane of map.lanes) {
+      const { x, y } = lane.base;
+      const key = `,`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      // 基地贴着地图边时往里收一点，免得城堡被边框切掉
+      const dx = x > map.w - 44 ? -12 : x < 44 ? 12 : 0;
+      const hurt = this.hurt > 0.05;
+      drawSprite(ctx, SPRITES.keep, x + dx, y, { phase: now, scale: 0.92 });
+      if (hurt) {
+        ctx.beginPath();
+        ctx.ellipse(x + dx, y + 6, 30, 26, 0, 0, TAU);
+        ctx.fillStyle = `rgba(226,75,74,${0.35 * this.hurt})`;
+        ctx.fill();
+      }
+
+      // 血量牌
+      const bw = 42;
+      ctx.fillStyle = 'rgba(20,24,14,0.6)';
+      ctx.beginPath();
+      ctx.roundRect(x + dx - bw / 2, y - 48, bw, 18, 9);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '600 12px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`♥ ${game.baseHp}`, x + dx, y - 39);
+    }
+  }
+
+  drawSlots(ctx, game) {
+    const canBuild = game.canBuild;
+    // 联机是一人一路（别人的塔位画淡一点）；单机多路（Plus）所有塔位都是自己的
+    const multiOwner = game.playerCount > 1;
+    for (const s of game.map.slots) {
+      const occupied = !!game.towerAtSlot(s.id);
+      if (occupied) continue;
+      const mine = multiOwner ? s.lane === game.me.lane : true;
+      const hover = this.view.hoverSlot === s.id;
+      const selected = this.view.selectedSlot === s.id;
+      const active = selected || hover;
+      ctx.globalAlpha = mine ? 1 : 0.5;
+
+      // 石台
+      ctx.beginPath();
+      ctx.ellipse(s.x, s.y + 3, 19, 8.4, 0, 0, TAU);
+      ctx.fillStyle = active ? 'rgba(55,138,221,0.20)' : 'rgba(255,255,255,0.42)';
+      ctx.fill();
+      ctx.strokeStyle = active ? COL.slotHover : 'rgba(141,139,131,0.75)';
+      ctx.lineWidth = active ? 2 : 1.2;
+      ctx.stroke();
+
+      // 虚线圈：点击范围提示
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 20, 0, TAU);
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = active ? COL.slotHover : COL.slot;
+      ctx.lineWidth = active ? 2 : 1;
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      if (canBuild && mine) {
+        ctx.fillStyle = active ? COL.slotHover : COL.slot;
+        ctx.font = '600 15px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('+', s.x, s.y + 1);
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  /** 选中塔位 / 塔时显示射程圈 */
+  drawRanges(ctx, game) {
+    const v = this.view;
+    let r = 0;
+    let x = 0;
+    let y = 0;
+    if (v.selectedTowerId) {
+      const t = game.towers.find((tw) => tw.id === v.selectedTowerId);
+      if (t) {
+        const st = game.towerStats(t);
+        r = st.range;
+        x = t.x;
+        y = t.y;
+      }
+    }
+    if (!r && v.selectedSlot >= 0) {
+      const s = game.map.slotById(v.selectedSlot);
+      if (s) {
+        r = 160;
+        x = s.x;
+        y = s.y;
+      }
+    }
+    if (!r) return;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, TAU);
+    ctx.fillStyle = 'rgba(55,138,221,0.07)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(55,138,221,0.5)';
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([6, 5]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  drawTowers(ctx, game, now) {
+    for (const t of game.towers) {
+      const def = TOWERS[t.type];
+      const stunned = game.time < t.stunUntil;
+      const quaked = game.time < t.quakeUntil;
+      const selected = this.view.selectedTowerId === t.id;
+      let x = t.x;
+      let y = t.y;
+      if (quaked) {
+        x += Math.sin(now * 40 + t.id) * 1.5;
+        y += Math.cos(now * 33 + t.id) * 1.2;
+      }
+
+      // 辅助塔 / 传送陷阱：先画作用范围，方便看清它罩住了谁
+      if ((t.type === 'support' || t.type === 'trap') && !stunned) {
+        const st = game.towerStats(t);
+        const rgb = t.type === 'support' ? '239,159,39' : '93,202,165';
+        ctx.beginPath();
+        ctx.arc(x, y, st.range, 0, TAU);
+        ctx.fillStyle = `rgba(${rgb},0.06)`;
+        ctx.fill();
+        ctx.setLineDash([3, 5]);
+        ctx.strokeStyle = `rgba(${rgb},0.4)`;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      const base = SPRITES[`t_${t.type}_base`];
+      const top = SPRITES[`t_${t.type}_top`];
+      const opts = { level: t.level, phase: now + t.id * 0.7 };
+      drawSprite(ctx, base, x, y, opts);
+
+      // 箭塔 / 炮塔 / 狙击塔转向目标，开火时后坐
+      const rotating = t.type === 'arrow' || t.type === 'cannon' || t.type === 'sniper';
+      let aim = this.aim.get(t.id);
+      if (aim == null) aim = -Math.PI / 2;
+      const sinceFire = now - (this.fireAt.get(t.id) ?? -9);
+      const kick = t.type === 'cannon' ? 5 : t.type === 'sniper' ? 4 : 2.5;
+      const recoil = sinceFire >= 0 && sinceFire < 0.14 ? (1 - sinceFire / 0.14) * kick : 0;
+      const tx = rotating ? x - Math.cos(aim) * recoil : x;
+      const ty = rotating ? y - Math.sin(aim) * recoil : y;
+      drawSprite(ctx, top, tx, ty, { ...opts, rot: rotating ? aim : 0 });
+
+      // 4 级（传奇）没有新图层，所以用一枚金色角标区分（0.19.0）。
+      // 不给每座塔画第 4 套精灵：3 级已经是最精细的一套，再叠图层在 22px 的塔上分不出来。
+      if (t.level > 3) {
+        ctx.beginPath();
+        ctx.moveTo(x - 5, y - 30);
+        ctx.lineTo(x, y - 38);
+        ctx.lineTo(x + 5, y - 30);
+        ctx.closePath();
+        ctx.fillStyle = '#FAC775';
+        ctx.strokeStyle = '#854F0B';
+        ctx.lineWidth = 1;
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // 联机时用塔主配色在外圈标一下，方便分清谁的塔
+      if (game.playerCount > 1) {
+        ctx.beginPath();
+        ctx.ellipse(x, y + 3, 22, 10.4, 0, 0, TAU);
+        ctx.strokeStyle = PLAYER_COLORS[(t.owner ?? 0) % PLAYER_COLORS.length];
+        ctx.globalAlpha = 0.7;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+
+      if (selected) {
+        ctx.beginPath();
+        ctx.ellipse(x, y + 3, 24, 11.4, 0, 0, TAU);
+        ctx.strokeStyle = COL.slotHover;
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+      }
+
+      if (stunned) {
+        ctx.beginPath();
+        ctx.arc(x, y - 2, 21, 0, TAU);
+        ctx.fillStyle = 'rgba(20,24,14,0.35)';
+        ctx.fill();
+        // 电火花
+        ctx.strokeStyle = '#FAC775';
+        ctx.lineWidth = 1.4;
+        for (let i = 0; i < 3; i++) {
+          const a = now * 9 + i * 2.1 + t.id;
+          ctx.beginPath();
+          ctx.moveTo(x + Math.cos(a) * 8, y - 4 + Math.sin(a) * 6);
+          ctx.lineTo(x + Math.cos(a + 0.4) * 15, y - 4 + Math.sin(a + 0.4) * 11);
+          ctx.stroke();
+        }
+        ctx.fillStyle = COL.text;
+        ctx.font = '600 11px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('瘫痪', x, y - 30);
+      }
+
+      // 等级点
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath();
+        ctx.arc(x - 8 + i * 8, y + 20, 2.8, 0, TAU);
+        ctx.fillStyle = i < t.level ? def.color : 'rgba(20,24,14,0.25)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+      }
+    }
+  }
+
+  monsterPos(game, m, dt) {
+    let d = m.dist;
+    if (game.time >= m.stunUntil) {
+      const f = game.time < m.slowUntil ? 1 - m.slowFactor : 1;
+      d += m.speed * f * dt;
+    }
+    return game.map.pointAt(m.lane, d);
+  }
+
+  drawMonsters(ctx, game, dt, now) {
+    for (const m of game.monsters) {
+      const def = MONSTERS[m.type];
+      const p = this.monsterPos(game, m, dt);
+      const r = def.r;
+      const stunned = game.time < m.stunUntil;
+      const slowed = !stunned && game.time < m.slowUntil;
+
+      // 朝向：只有横向移动时更新
+      if (Math.abs(p.dirX) > 0.05) this.face.set(m.id, p.dirX < 0);
+      const flip = this.face.get(m.id) ?? false;
+
+      const yOff = m.flying ? -9 + Math.sin(now * 6 + m.id) * 2 : 0;
+      if (m.flying) {
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y + r + 3, r * 0.8, r * 0.32, 0, 0, TAU);
+        ctx.fillStyle = 'rgba(20,30,10,0.18)';
+        ctx.fill();
+      }
+
+      // 精英 / Boss 脚下的光圈
+      if (def.elite || def.boss) {
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y + r * 0.9, r * 1.35, r * 0.5, 0, 0, TAU);
+        ctx.fillStyle = def.boss ? 'rgba(226,75,74,0.22)' : 'rgba(83,74,183,0.22)';
+        ctx.fill();
+      }
+
+      const sprite = SPRITES[`m_${m.type}`];
+      drawSprite(ctx, sprite, p.x, p.y + yOff, {
+        flip,
+        phase: stunned ? 0 : now + m.id * 0.37,
+        palette: { main: def.color },
+      });
+
+      const cy = p.y + yOff;
+      // 冰冻：罩一层冰壳
+      if (stunned) {
+        ctx.beginPath();
+        ctx.moveTo(p.x - r - 3, cy + r + 2);
+        ctx.lineTo(p.x - r - 1, cy - r * 0.4);
+        ctx.lineTo(p.x - r * 0.4, cy - r - 5);
+        ctx.lineTo(p.x + r * 0.5, cy - r - 4);
+        ctx.lineTo(p.x + r + 3, cy - r * 0.2);
+        ctx.lineTo(p.x + r + 2, cy + r + 2);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(181,216,247,0.42)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      } else if (slowed) {
+        ctx.beginPath();
+        ctx.arc(p.x, cy, r + 3, 0, TAU);
+        ctx.strokeStyle = COL.ice;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        drawSprite(ctx, SPRITES.fx_snow, p.x - r, cy - r, { scale: 0.45, phase: now * 2 });
+      }
+
+      if (m.poisonStacks > 0 && game.time < m.poisonUntil) {
+        const n = Math.min(3, m.poisonStacks);
+        for (let i = 0; i < n; i++) {
+          const ph = now * 2.4 + i * 1.7 + m.id;
+          drawSprite(ctx, SPRITES.fx_bubble, p.x - r + 2 + i * 5, cy + r * 0.4 - ((ph % 2) / 2) * 12, {
+            scale: 0.42,
+            alpha: 1 - ((ph % 2) / 2) * 0.8,
+          });
+        }
+      }
+      if (game.time < m.burnUntil) {
+        drawSprite(ctx, SPRITES.fx_flame, p.x + r * 0.5, cy - r * 0.9, { scale: 0.55, phase: now + m.id });
+      }
+
+      // 血条
+      const bw = Math.max(18, r * 2.2);
+      const ratio = Math.max(0, m.hp / m.maxHp);
+      const by = cy - r - 9;
+      ctx.fillStyle = COL.hpBack;
+      ctx.beginPath();
+      ctx.roundRect(p.x - bw / 2 - 1, by - 1, bw + 2, 5.5, 2.5);
+      ctx.fill();
+      ctx.fillStyle = ratio > 0.35 ? COL.hp : COL.hpLow;
+      ctx.beginPath();
+      ctx.roundRect(p.x - bw / 2, by, Math.max(2, bw * ratio), 3.5, 2);
+      ctx.fill();
+
+      // 词条标记：血条上方一排小菱形
+      if (m.traits && m.traits.length) {
+        const n = m.traits.length;
+        for (let i = 0; i < n; i++) {
+          const tx = p.x - ((n - 1) * 7) / 2 + i * 7;
+          const ty = by - 6;
+          ctx.fillStyle = '#534AB7';
+          ctx.beginPath();
+          ctx.moveTo(tx, ty - 3.4);
+          ctx.lineTo(tx + 3.4, ty);
+          ctx.lineTo(tx, ty + 3.4);
+          ctx.lineTo(tx - 3.4, ty);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = 0.7;
+          ctx.stroke();
+        }
+      }
+    }
+  }
+
+  drawClones(ctx, game, now) {
+    for (const c of game.clones) {
+      drawSprite(ctx, SPRITES.clone, c.x, c.y, { phase: now + c.x * 0.01, alpha: 0.72, palette: { main: '#F0997B' } });
+    }
+  }
+
+  heroPos(game, p, dt) {
+    const h = p.hero;
+    if (h.dead) return { x: h.x, y: h.y };
+    const dx = h.tx - h.x;
+    const dy = h.ty - h.y;
+    const d = Math.hypot(dx, dy);
+    const step = game.heroDef(p.id).speed * p.mods.hero.speedMul * dt;
+    if (d <= 1 || d <= step) return { x: h.tx, y: h.ty };
+    return { x: h.x + (dx / d) * step, y: h.y + (dy / d) * step };
+  }
+
+  /** 联机时每名玩家一个英雄，各用各的配色 */
+  drawHeroes(ctx, game, dt, now) {
+    for (const p of game.players) this.drawHero(ctx, game, p, dt, now);
+  }
+
+  drawHero(ctx, game, p, dt, now) {
+    const h = p.hero;
+    const pos = this.heroPos(game, p, dt);
+    const color = PLAYER_COLORS[p.id % PLAYER_COLORS.length];
+    const isMe = p.id === game.viewPid;
+    const moving = !h.dead && Math.hypot(h.tx - h.x, h.ty - h.y) > 4;
+    if (moving && Math.abs(h.tx - h.x) > 2) this.face.set(`h${p.id}`, h.tx < h.x);
+    const flip = this.face.get(`h${p.id}`) ?? false;
+
+    // 指挥官光环
+    if (p.mods.hero.commanderAura > 0 && !h.dead) {
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, COMMANDER_RADIUS, 0, TAU);
+      ctx.strokeStyle = 'rgba(216,90,48,0.25)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([5, 6]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // 移动目标标记
+    if (moving) {
+      ctx.beginPath();
+      ctx.arc(h.tx, h.ty, 5 + Math.sin(now * 8) * 1.5, 0, TAU);
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = 0.6;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
+    if (h.dead) {
+      drawSprite(ctx, SPRITES.hero_dead, pos.x, pos.y, { phase: now });
+      ctx.fillStyle = COL.text;
+      ctx.font = '600 12px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${Math.ceil(h.reviveTimer)}`, pos.x, pos.y - 20);
+      return;
+    }
+
+    const bob = moving ? Math.sin(now * 13) * 1.4 : Math.sin(now * 2.4 + p.id) * 0.6;
+    // 三名英雄各有一套造型：pyro 的精灵 key 是老的 'hero'（不改名，免得画廊 / 截图脚本全要改）
+    const sprite = SPRITES[p.heroId === 'pyro' ? 'hero' : `hero_${p.heroId}`] || SPRITES.hero;
+    drawSprite(ctx, sprite, pos.x, pos.y + bob, { flip, phase: now + p.id, palette: { main: color } });
+
+    if (isMe) {
+      // 自己的英雄：脚下一圈 + 头顶一个小箭头，联机时一眼能找到自己
+      ctx.beginPath();
+      ctx.ellipse(pos.x, pos.y + 14, 14, 5, 0, 0, TAU);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(pos.x, pos.y - 31);
+      ctx.lineTo(pos.x - 5, pos.y - 38);
+      ctx.lineTo(pos.x + 5, pos.y - 38);
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+    }
+
+    // 等级
+    ctx.fillStyle = COL.text;
+    ctx.font = '600 11px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`Lv${h.level}`, pos.x + 15, pos.y + 4);
+
+    // 血条
+    const ratio = Math.max(0, h.hp / game.heroMaxHp(p.id));
+    ctx.fillStyle = COL.hpBack;
+    ctx.beginPath();
+    ctx.roundRect(pos.x - 19, pos.y + 19, 38, 6, 3);
+    ctx.fill();
+    ctx.fillStyle = ratio > 0.4 ? COL.hp : COL.hpLow;
+    ctx.beginPath();
+    ctx.roundRect(pos.x - 18, pos.y + 20, Math.max(2, 36 * ratio), 4, 2);
+    ctx.fill();
+
+    // 挨打提示
+    if (game.time - h.lastHitAt < 0.25) {
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, MELEE_RADIUS, 0, TAU);
+      ctx.strokeStyle = 'rgba(226,75,74,0.55)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+  }
+
+  drawZones(ctx, game, now) {
+    for (const z of game.zones) {
+      if (z.kind === 'firestorm') {
+        const left = z.until - game.time;
+        const a = Math.min(1, left / 0.5);
+        ctx.beginPath();
+        ctx.arc(z.x, z.y, z.radius, 0, TAU);
+        ctx.fillStyle = `rgba(239,159,39,${0.16 * a})`;
+        ctx.fill();
+        ctx.strokeStyle = `rgba(216,90,48,${0.55 * a})`;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        // 火舌：绕着圈转
+        const n = 9;
+        for (let i = 0; i < n; i++) {
+          const ang = (i / n) * TAU + now * 0.8;
+          const rr = z.radius * (0.35 + 0.5 * Math.abs(Math.sin(now * 1.7 + i * 2.3)));
+          drawSprite(ctx, SPRITES.fx_flame, z.x + Math.cos(ang) * rr, z.y + Math.sin(ang) * rr * 0.9, {
+            scale: 0.8 + 0.3 * Math.sin(now * 6 + i),
+            alpha: 0.85 * a,
+            phase: now + i,
+          });
+        }
+      } else if (z.kind === 'meteor') {
+        const total = 1.0;
+        const left = Math.max(0, z.until - game.time);
+        const k = 1 - left / total;
+        ctx.beginPath();
+        ctx.arc(z.x, z.y, z.radius, 0, TAU);
+        ctx.setLineDash([6, 5]);
+        ctx.strokeStyle = 'rgba(216,90,48,0.75)';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.arc(z.x, z.y, z.radius * k, 0, TAU);
+        ctx.fillStyle = 'rgba(216,90,48,0.14)';
+        ctx.fill();
+        // 十字准星
+        ctx.beginPath();
+        ctx.moveTo(z.x - 9, z.y);
+        ctx.lineTo(z.x + 9, z.y);
+        ctx.moveTo(z.x, z.y - 9);
+        ctx.lineTo(z.x, z.y + 9);
+        ctx.strokeStyle = 'rgba(216,90,48,0.9)';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        // 下落的陨石
+        if (k < 0.92) {
+          const d = (1 - k) * 260;
+          const mx = z.x + d * 0.5;
+          const my = z.y - d;
+          ctx.beginPath();
+          ctx.arc(mx, my, 12, 0, TAU);
+          ctx.fillStyle = '#D85A30';
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(mx - 3, my + 3, 6, 0, TAU);
+          ctx.fillStyle = '#FAC775';
+          ctx.fill();
+          ctx.beginPath();
+          ctx.moveTo(mx + 5, my - 5);
+          ctx.lineTo(mx + 46, my - 60);
+          ctx.lineTo(mx + 14, my - 12);
+          ctx.closePath();
+          ctx.fillStyle = 'rgba(239,159,39,0.55)';
+          ctx.fill();
+        }
+      }
+    }
+  }
+
+  /** sim 里的飞行物（英雄火球 / 陨石） */
+  drawProjectiles(ctx, game, dt, now) {
+    for (const p of game.projectiles) {
+      const dx = p.tx - p.x;
+      const dy = p.ty - p.y;
+      const d = Math.hypot(dx, dy);
+      const step = p.speed * dt;
+      const x = d <= step ? p.tx : p.x + (dx / d) * step;
+      const y = d <= step ? p.ty : p.y + (dy / d) * step;
+      const rot = Math.atan2(dy, dx);
+      const k = p.small ? 0.7 : 1.15;
+      drawSprite(ctx, SPRITES.p_fire, x, y, { rot, scale: k, phase: now });
+      // 尾焰
+      for (let i = 1; i <= 2; i++) {
+        drawSprite(ctx, SPRITES.fx_ember, x - Math.cos(rot) * i * 8, y - Math.sin(rot) * i * 8, {
+          scale: k * (1 - i * 0.25),
+          alpha: 0.7 - i * 0.2,
+        });
+      }
+    }
+  }
+
+  // ───────────────────────── 特效绘制 ─────────────────────────
+
+  /** 地表贴花（焦痕）画在角色下面 */
+  drawDecals(ctx, dt) {
+    for (const f of this.fx) {
+      if (f.kind !== 'decal' || f.life < 0) continue;
+      f.life += dt;
+      const k = f.life / f.dur;
+      const a = k < 0.7 ? 1 : 1 - (k - 0.7) / 0.3;
+      ctx.beginPath();
+      ctx.ellipse(f.x, f.y, f.r, f.r * 0.55, 0, 0, TAU);
+      ctx.fillStyle = `rgba(40,28,22,${0.34 * a})`;
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(f.x, f.y, f.r * 0.55, f.r * 0.3, 0, 0, TAU);
+      ctx.fillStyle = `rgba(20,14,10,${0.3 * a})`;
+      ctx.fill();
+    }
+    this.fx = this.fx.filter((f) => !(f.kind === 'decal' && f.life >= f.dur));
+  }
+
+  drawFx(ctx, dt) {
+    if (!this.fx.length) return;
+    for (const f of this.fx) {
+      if (f.kind === 'decal') continue;
+      f.life += dt;
+      if (f.life < 0) continue;
+      const k = Math.min(1, f.life / f.dur);
+      const a = 1 - k;
+
+      switch (f.kind) {
+        case 'proj': {
+          const x = f.x1 + (f.x2 - f.x1) * k;
+          const y = f.y1 + (f.y2 - f.y1) * k - (f.arc ? f.arc * 4 * k * (1 - k) : 0);
+          const rot = Math.atan2(f.y2 - f.y1, f.x2 - f.x1);
+          if (f.arc) {
+            ctx.beginPath();
+            ctx.ellipse(x, f.y1 + (f.y2 - f.y1) * k + 6, 5, 2, 0, 0, TAU);
+            ctx.fillStyle = 'rgba(20,30,10,0.18)';
+            ctx.fill();
+          }
+          drawSprite(ctx, SPRITES[f.name], x, y, { rot, scale: f.scale ?? 1 });
+          break;
+        }
+        case 'bolt': {
+          // 闪电：每一帧重新抖一次折线
+          const seg = 6;
+          const dx = f.x2 - f.x1;
+          const dy = f.y2 - f.y1;
+          const nx = -dy / (Math.hypot(dx, dy) || 1);
+          const ny = dx / (Math.hypot(dx, dy) || 1);
+          const pts = [];
+          for (let i = 0; i <= seg; i++) {
+            const t = i / seg;
+            const j = i === 0 || i === seg ? 0 : Math.sin((f.seed + i * 7.3 + f.life * 60) * 12.9898) * 9;
+            pts.push([f.x1 + dx * t + nx * j, f.y1 + dy * t + ny * j]);
+          }
+          const stroke = (w, col, al) => {
+            ctx.beginPath();
+            ctx.moveTo(pts[0][0], pts[0][1]);
+            for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+            ctx.lineWidth = w;
+            ctx.strokeStyle = col;
+            ctx.globalAlpha = al;
+            ctx.lineJoin = 'round';
+            ctx.stroke();
+            ctx.globalAlpha = 1;
+          };
+          const wide = f.color || '#7F77DD';
+          const mid = f.color || '#CECBF6';
+          stroke(5, wide, 0.35 * a);
+          stroke(2, mid, a);
+          stroke(1, '#FFFFFF', a);
+          break;
+        }
+        case 'beam': {
+          // 狙击弹道（0.17.0）：一条几乎不拖尾的直线，外层柔光 + 内层白芯
+          ctx.beginPath();
+          ctx.moveTo(f.x1, f.y1);
+          ctx.lineTo(f.x2, f.y2);
+          ctx.lineWidth = 3.2;
+          ctx.strokeStyle = f.color;
+          ctx.globalAlpha = 0.28 * a;
+          ctx.stroke();
+          ctx.lineWidth = 1.2;
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.globalAlpha = a;
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+          break;
+        }
+        case 'warp': {
+          // 传送轨迹（0.17.0）：虚线，读作「被挪走了」而不是「被打到了」
+          ctx.beginPath();
+          ctx.moveTo(f.x1, f.y1);
+          ctx.lineTo(f.x2, f.y2);
+          ctx.setLineDash([7, 6]);
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = '#5DCAA5';
+          ctx.globalAlpha = 0.5 * a;
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.globalAlpha = 1;
+          break;
+        }
+        case 'ring': {
+          const r = f.r0 + (f.r1 - f.r0) * (1 - (1 - k) * (1 - k));
+          ctx.beginPath();
+          ctx.arc(f.x, f.y, r, 0, TAU);
+          ctx.strokeStyle = f.color;
+          ctx.globalAlpha = a;
+          ctx.lineWidth = f.width;
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+          break;
+        }
+        case 'flash': {
+          ctx.beginPath();
+          ctx.arc(f.x, f.y, f.r * (0.6 + 0.4 * k), 0, TAU);
+          ctx.fillStyle = f.color;
+          ctx.globalAlpha = 0.7 * a;
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          break;
+        }
+        case 'spark': {
+          f.vy += (f.grav ?? 0) * dt;
+          f.x += f.vx * dt;
+          f.y += f.vy * dt;
+          ctx.beginPath();
+          ctx.arc(f.x, f.y, f.size * (1 - k * 0.5), 0, TAU);
+          ctx.fillStyle = f.color;
+          ctx.globalAlpha = a;
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          break;
+        }
+        case 'puff': {
+          f.x += f.vx * dt;
+          f.y += f.vy * dt;
+          f.vx *= 0.94;
+          f.vy *= 0.94;
+          const r = f.r0 + (f.r1 - f.r0) * k;
+          ctx.beginPath();
+          ctx.arc(f.x, f.y, r, 0, TAU);
+          ctx.fillStyle = f.color;
+          ctx.globalAlpha = a;
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          break;
+        }
+        case 'sprite': {
+          f.vy += (f.grav ?? 0) * dt;
+          f.x += (f.vx ?? 0) * dt;
+          f.y += (f.vy ?? 0) * dt;
+          f.rot = (f.rot ?? 0) + (f.vr ?? 0) * dt;
+          drawSprite(ctx, SPRITES[f.name], f.x, f.y, {
+            rot: f.rot,
+            scale: f.scale ?? 1,
+            alpha: f.fade ? Math.min(1, a * 1.6) : 1,
+            palette: f.palette,
+          });
+          break;
+        }
+        case 'text': {
+          ctx.globalAlpha = Math.min(1, a * 1.5);
+          ctx.font = `600 ${f.size}px system-ui, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+          ctx.strokeText(f.text, f.x, f.y - k * 22);
+          ctx.fillStyle = f.color;
+          ctx.fillText(f.text, f.x, f.y - k * 22);
+          ctx.globalAlpha = 1;
+          break;
+        }
+        default:
+          break;
+      }
+    }
+    this.fx = this.fx.filter((f) => f.kind === 'decal' || f.life < f.dur);
+  }
+
+  /** 环境：几片叶子慢慢飘过 */
+  drawLeaves(ctx, map, dt, now) {
+    if (!this.leaves.length) {
+      const n = Math.round((map.w * map.h) / 90000) + 4;
+      for (let i = 0; i < n; i++) {
+        this.leaves.push({
+          x: rnd(0, map.w), y: rnd(0, map.h),
+          vx: rnd(10, 26), vy: rnd(6, 16),
+          rot: rnd(0, TAU), vr: rnd(-1.4, 1.4), ph: rnd(0, 10), s: rnd(0.6, 1),
+        });
+      }
+    }
+    for (const l of this.leaves) {
+      l.x += (l.vx + Math.sin(now * 1.3 + l.ph) * 10) * dt;
+      l.y += l.vy * dt;
+      l.rot += l.vr * dt;
+      if (l.x > map.w + 10) l.x = -10;
+      if (l.y > map.h + 10) l.y = -10;
+      drawSprite(ctx, SPRITES.fx_leaf, l.x, l.y, { rot: l.rot, scale: l.s, alpha: 0.75 });
+    }
+  }
+}

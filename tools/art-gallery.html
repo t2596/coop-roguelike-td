@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>美术画廊 · SVG 精灵</title>
+<style>
+  body { margin: 0; padding: 20px 24px 40px; background: #f4f2ec; color: #2c2c2a;
+         font: 13px/1.5 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  p.sub { margin: 0 0 16px; color: #5f5e5a; }
+  h2 { font-size: 14px; margin: 22px 0 8px; padding-bottom: 4px; border-bottom: 1px solid #dedbd2; }
+  .grid { display: flex; flex-wrap: wrap; gap: 10px; }
+  .cell { background: #fff; border: 1px solid #dedbd2; border-radius: 8px; padding: 8px 10px;
+          display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 84px; }
+  .cell.dark { background: #cfe2b0; }
+  .cell b { font-weight: 500; font-size: 11px; color: #5f5e5a; }
+  .cell svg { display: block; }
+  .lv { display: flex; gap: 6px; align-items: flex-end; }
+</style>
+</head>
+<body>
+<h1>美术画廊</h1>
+<p class="sub">全部精灵都来自 <code>src/render/art.js</code> 的同一份 SVG 路径数据：这里用真正的 <code>&lt;svg&gt;</code> 渲染，游戏里用 Path2D 画到 Canvas。</p>
+<div id="root"></div>
+<script type="module">
+import { SPRITES, SPRITE_GROUPS, svgMarkup, towerIcon } from '../src/render/art.js';
+import { TOWERS, MONSTERS, TOWER_ORDER, PLAYER_COLORS } from '../src/sim/config.js';
+
+const root = document.getElementById('root');
+// ?size=150 可以放大看细节
+const BIG = Number(new URLSearchParams(location.search).get('size')) || 72;
+const LABEL = {
+  m_grunt: '小兵', m_runner: '快速兵', m_armored: '重甲兵', m_resist: '抗魔兵', m_flyer: '飞行兵',
+  m_healer: '治疗兵', m_splitter: '分裂兵', m_bomber: '自爆兵', m_elite: '精英', m_boss: '巨像',
+  hero: '烈焰术士', hero_ranger: '游侠', hero_guardian: '守卫', hero_dead: '倒地', clone: '残影', keep: '基地', gate: '出生门',
+  d_tree: '阔叶树', d_pine: '松树', d_rock: '岩石', d_bush: '灌木', d_grass: '草丛',
+  d_flower: '花', d_shroom: '蘑菇', d_crystal: '晶簇', d_stump: '树桩',
+  p_arrow: '箭', p_ball: '炮弹', p_ice: '冰刺', p_glob: '毒弹', p_fire: '火球',
+  fx_coin: '金币', fx_snow: '雪花', fx_star: '星', fx_flame: '火苗', fx_bubble: '毒泡',
+  fx_shard: '碎石', fx_ember: '火星', fx_leaf: '落叶', fx_wisp: '魂火',
+  i_scroll: '秘卷', i_gear: '符文齿轮', i_deed: '扩建图纸', i_reroll: '重随', i_relic: '残页 / 护符',
+};
+
+function cell(inner, label, dark = false) {
+  const el = document.createElement('div');
+  el.className = `cell${dark ? ' dark' : ''}`;
+  el.innerHTML = `${inner}<b>${label}</b>`;
+  return el;
+}
+
+for (const g of SPRITE_GROUPS) {
+  if (g.name.startsWith('塔')) continue;
+  const h = document.createElement('h2');
+  h.textContent = g.name;
+  root.appendChild(h);
+  const grid = document.createElement('div');
+  grid.className = 'grid';
+  for (const key of g.keys) {
+    const def = SPRITES[key];
+    if (!def) continue;
+    // 怪物 / 装饰 / 特效放在草地底色上预览，和游戏里一致
+    const onGrass = key.startsWith('m_') || key.startsWith('d_') || key.startsWith('fx_') || key.startsWith('p_');
+    grid.appendChild(cell(svgMarkup(def, { size: BIG, palette: key.startsWith('m_') ? { main: MONSTERS[key.slice(2)]?.color } : undefined }), LABEL[key] || key, onGrass));
+  }
+  root.appendChild(grid);
+}
+
+// 塔：底座 + 炮台，1–3 级
+{
+  const h = document.createElement('h2');
+  h.textContent = '塔（1 / 2 / 3 级）';
+  root.appendChild(h);
+  const grid = document.createElement('div');
+  grid.className = 'grid';
+  for (const type of TOWER_ORDER) {
+    const lv = document.createElement('div');
+    lv.className = 'lv';
+    for (let level = 1; level <= 3; level++) lv.innerHTML += towerIcon(type, BIG * 0.9, level);
+    grid.appendChild(cell(lv.innerHTML, TOWERS[type].name, true));
+  }
+  root.appendChild(grid);
+}
+
+// 四名玩家的英雄配色
+{
+  const h = document.createElement('h2');
+  h.textContent = '英雄配色（按玩家）';
+  root.appendChild(h);
+  const grid = document.createElement('div');
+  grid.className = 'grid';
+  PLAYER_COLORS.forEach((c, i) => {
+    grid.appendChild(cell(svgMarkup(SPRITES.hero, { size: BIG * 1.15, palette: { main: c } }), `玩家 ${i + 1}`, true));
+  });
+  root.appendChild(grid);
+}
+</script>
+</body>
+</html>

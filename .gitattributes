@@ -1,0 +1,7 @@
+# 统一用 LF 存仓库，避免 Windows / macOS 之间来回改行尾
+* text=auto eol=lf
+
+# 图片与二进制不参与行尾转换
+*.png binary
+*.jpg binary
+*.ico binary

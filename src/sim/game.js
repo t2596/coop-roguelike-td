@@ -1,0 +1,2648 @@
+// 游戏核心：状态机 + 20 tick/s 推进 + 全部指令方法。
+//
+// 铁律（见 docs/HANDOFF.md §3）：
+//   1. 本文件不得 import 任何 DOM / Canvas 相关内容，必须能在 Node 里直接运行。
+//   2. 所有随机走 rng.js，禁止 Math.random()。
+//   3. 外界只能通过指令方法修改状态，指令内部做合法性校验（阶段三起由服务器调用）。
+//
+// ── 阶段三：多玩家（设计文档 §8）──
+//   · 人数 = 路数。每名玩家一个英雄、守一路、有一套自己的卡牌 build。
+//   · 金币是一个共享池子；基地血量共享；波次节奏共享。
+//   · 卡牌作用域：英雄卡 → 个人；塔卡 → 只强化自己那路的塔；资源卡 → 全队池子且数值 ÷N。
+//   · 所有指令都带一个「发起者 pid」，服务器权威模式下由服务器填，客户端不能伪造。
+//
+// ── 兼容层（为什么还留着 hero / mods / draft 这些字段）──
+//   单机与测试（tools/selftest.mjs、balance.mjs）大量直接读写 game.hero / game.mods /
+//   game.draft。它们现在是对「当前视角玩家 viewPid」的转发访问器：
+//   单机 viewPid 恒为 0，所以旧代码与旧断言逐位不变；联机客户端把 viewPid 设成自己的 pid。
+//   **sim 内部一律用 this.players[i]，不要用兼容访问器**——否则多玩家下会串号。
+
+import {
+  DT,
+  ECON,
+  BASE_HP,
+  PHASE_TIME,
+  HP_GROWTH,
+  HERO,
+  HEROES,
+  HERO_ORDER,
+  COMMANDER_RADIUS,
+  TOWERS,
+  TOWER_ORDER,
+  BASE_TOWER_ORDER,
+  TOWER_UNLOCK,
+  TOWER_LEVEL_MUL,
+  TOWER_LEVEL_RANGE,
+  TOWER_UPGRADE_COST,
+  MAX_TOWER_LEVEL,
+  TOWER_CARD_COST_MUL,
+  TOWER_LV3,
+  TRAP_IMMUNE,
+  SUPPORT_LEVEL,
+  ARROW_BURN,
+  CANNON_SLOW,
+  VENOM_ICE,
+  SACRIFICE,
+  AFTERIMAGE,
+  KILLSTREAK,
+  SNOWBALL,
+  SYNERGY_FX,
+  HERO_CARD,
+  MONSTERS,
+  MELEE_RADIUS,
+  TRAITS,
+  ELITE_TRAIT_POOL,
+  ELITE_TRAIT_COUNT,
+  WAVES,
+  RARITY,
+  MODES,
+  COOP,
+  SHOP,
+  SHOP_ITEMS,
+  SHOP_ORDER,
+} from './config.js';
+import { createMap, coopMapDef, dist2, MAP_DEFS } from './map.js';
+import { CARDS, CARD_BY_ID, DIR_ORDER, SYNERGIES } from './cards.js';
+import { makeRng } from './rng.js';
+
+const ok = () => ({ ok: true });
+const fail = (reason) => ({ ok: false, reason });
+
+/**
+ * 解析模式：默认 standard；未启用的模式直接抛错，
+ * 避免「参数写了但玩法没实现」时被误当成能玩。
+ */
+function resolveMode(modeId) {
+  const id = modeId || 'standard';
+  const mode = MODES[id];
+  if (!mode) throw new Error(`未知模式：${id}`);
+  if (!mode.enabled) throw new Error(`模式「${mode.name}」尚未实现（enabled: false）`);
+  return mode;
+}
+
+/**
+ * 共享金币池随人数放大（设计文档 §8.2）。
+ * 每路都出完整一波 → 赏金收入天然 ×N；起始金币、每波结算奖励、利息上限跟着 ×N，
+ * 经济卡再 ÷N，三类卡的相对价值就和单机一致。1 人局原样返回。
+ */
+function scaleEcon(econ, n) {
+  if (n <= 1) return econ;
+  return {
+    ...econ,
+    startGold: econ.startGold * n,
+    waveBase: econ.waveBase * n,
+    wavePerWave: econ.wavePerWave * n,
+    interestCap: econ.interestCap * n,
+  };
+}
+
+/** 个人 mods：英雄卡改 hero，塔卡改 tower / build，命运骰子改 draft */
+function makePlayerMods(econ) {
+  return {
+    hero: {
+      atkMul: 1,
+      hpMul: 1,
+      speedMul: 1,
+      cdMul: 1,
+      critChance: 0,
+      critMul: 2.5,
+      lifesteal: 0,
+      lowHpDmg: 0,
+      killBountyMul: 1,
+      splitFireball: false,
+      chainLightning: false,
+      meteor: false,
+      commanderAura: 0,
+      summon: false,
+      cloneAtkMul: 0.5,
+      // —— 0.6.0 新增 ——
+      /** 「猎手」：对精英与 Boss 的伤害加成 */
+      eliteDmg: 0,
+      /** 「破甲之刃」：英雄伤害无视的护甲 / 魔抗比例 */
+      armorPen: 0,
+      /** 「残影步」：移动后攻速加成 */
+      afterimage: false,
+      /** 「时光沙漏」：复活时间倍率 */
+      reviveMul: 1,
+      /** 「献祭光环」 */
+      sacrifice: false,
+      /** 「守护图腾」：每波免死一次 */
+      totem: false,
+      /** 「无尽潜能」：等级上限 +N 与每级成长倍率 */
+      levelCapBonus: 0,
+      perLevelMul: 1,
+      /** 「守护」羁绊 III：英雄承伤倍率 */
+      dmgTakenMul: 1,
+      // —— 0.12.0 英雄专属卡（只有对应英雄能抽到，见 cards.js 的 heroOnly）——
+      /** 游侠「齐射」：多重射击额外箭数 */
+      multishotExtra: 0,
+      /** 游侠「霜矢」：箭雨附带减速 */
+      rainSlow: false,
+      /** 游侠「箭幕」类卡：箭雨范围倍率 / 持续加时 */
+      rainRadiusMul: 1,
+      rainDurExtra: 0,
+      /** 游侠「连射」：普攻额外射一箭的几率 */
+      extraShotChance: 0,
+      /** 守卫「余震」：震地后留下减速区域 */
+      quakeCrater: false,
+      /** 守卫「怒吼」：战吼持续加时 */
+      roarDurExtra: 0,
+      /** 守卫「重锤」：普攻击晕几率 */
+      stunChance: 0,
+    },
+    tower: {
+      arrowDmgMul: 1,
+      cannonRadiusMul: 1,
+      iceSlowBonus: 0,
+      iceSlowDurBonus: 0,
+      atkSpeedMul: 1,
+      rangeMul: 1,
+      /** 0.9.0「锋刃符文」：所有塔的伤害倍率（不含毒塔的毒伤，毒伤走 poisonDmgMul） */
+      dmgMul: 1,
+      arrowBurn: false,
+      cannonSlow: false,
+      poisonMaxStacks: 0,
+      poisonSpread: false,
+      arrowDouble: false,
+      resonance: false,
+      resonanceMul: 1.4,
+      // —— 0.6.0 新增 ——
+      /** 「烈焰」羁绊 I：灼烧伤害倍率 */
+      burnMul: 1,
+      /** 「烈焰」羁绊 II：灼烧中的敌人死亡爆炸 */
+      burnExplode: false,
+      /** 「霜冻」羁绊 I：全局减速加成（对冰塔与冰霜炮弹都生效） */
+      slowBonus: 0,
+      /** 「霜冻」羁绊 II：被减速敌人死亡冻结周围 */
+      frostNova: false,
+      /** 「剧毒」羁绊 I：毒伤倍率 */
+      poisonDmgMul: 1,
+      /** 「剧毒冰刺」：冰塔命中叠毒 */
+      venomIce: false,
+      /** 「超载」：辅助塔光环倍率与是否作用于英雄 */
+      supportAuraMul: 1,
+      supportAuraHero: false,
+    },
+    build: {
+      slotCap: econ.baseSlotCap,
+      costMul: 1,
+      refund: econ.sellRefund,
+      // —— 0.6.0 新增 ——
+      /** 「建筑师」：备战阶段可免费移动塔 */
+      architect: false,
+    },
+    draft: {
+      /** 「命运骰子」：每次选卡多给几张 */
+      extraChoices: 0,
+    },
+    // —— 0.9.0 商店 ——
+    // 「黑市」改 slots / premium，「打折卡」改 priceMul。
+    // 货架是全队共享的，所以 slots 取全队最大值、premium 任一人解锁即可（见 SHOP 注释）。
+    shop: {
+      premium: false,
+      slots: SHOP.baseSlots,
+      priceMul: 1,
+    },
+  };
+}
+
+/** 全队共享的经济 mods（资源卡改这里）。联机时数值已 ÷N。 */
+function makeEconMods(econ) {
+  return {
+    interestRate: econ.interestRate,
+    interestCap: econ.interestCap,
+    bountyMul: 1,
+    waveBonus: 0,
+    noLeakBonus: 0,
+    eliteBounty: 0,
+    // —— 0.6.0 新增 ——
+    /** 「连杀奖励」 */
+    killstreak: false,
+    /** 「滚雪球」 */
+    snowball: false,
+    /** 「完美主义」 */
+    perfectionist: false,
+  };
+}
+
+/**
+ * 技能 id → 英雄身上那条冷却字段（0.14.0 加大招时抽出来的）。
+ * 以前写成 `id === 'q' ? 'qCd' : 'wCd'`，加第三技能必然漏一个分支。
+ */
+const ABILITY_CD_FIELD = { q: 'qCd', w: 'wCd', r: 'rCd' };
+
+function makeHero(def, spawn) {
+  return {
+    /** 用的是哪名英雄（HEROES 的 key）。渲染 / 界面 / 技能结算都按它查表 */
+    heroId: def.id,
+    x: spawn.x,
+    y: spawn.y,
+    tx: spawn.x,
+    ty: spawn.y,
+    moving: false,
+    level: 1,
+    hp: def.hp,
+    dead: false,
+    reviveTimer: 0,
+    reviveCount: 0,
+    cd: 0,
+    qCd: 0,
+    wCd: 0,
+    /**
+     * 大招冷却（0.14.0）。三个技能各有一条冷却，用 `ABILITY_CD_FIELD` 映射字段名，
+     * 不要再写成 `id === 'q' ? ... : ...` —— 加第三技能时那种写法一定会漏。
+     */
+    rCd: 0,
+    attackCount: 0,
+    summonTimer: 0,
+    lastHitAt: -99,
+    /** 「残影步」：最近一次处于移动状态的时刻 */
+    lastMoveAt: -99,
+    /** 「守护图腾」：本波是否已用过免死 */
+    totemUsed: false,
+    /** 「连杀奖励」：连杀计数与窗口截止时刻 */
+    streak: 0,
+    streakUntil: 0,
+  };
+}
+
+/** 个人贡献记账（设计文档 §8.2「贡献记账」）。只影响结算时星尘怎么分，不改玩法。 */
+function makePlayerStats() {
+  return {
+    damage: 0,
+    kills: 0,
+    heroKills: 0,
+    towerKills: 0,
+    goldSpent: 0,
+    goldEarned: 0,
+    leaks: 0,
+    cardsPicked: 0,
+    heroDowns: 0,
+    revives: 0,
+  };
+}
+
+function makePlayer(id, name, lane, map, econ, mode, bonusRerolls = 0, heroId = 'pyro') {
+  const heroDef = HEROES[heroId] || HEROES.pyro;
+  return {
+    id,
+    name,
+    /** 这名玩家选的英雄（HEROES 的 key）。对局中不会变。 */
+    heroId: heroDef.id,
+    /** 守哪一路。只能在自己这一路建塔，但英雄可以跨路支援。 */
+    lane,
+    /** 是否在线。掉线后英雄原地不动，该路仍由塔防守。 */
+    online: true,
+    offlineAt: -1,
+    mods: makePlayerMods(econ),
+    /** 已拥有卡牌：cardId -> 层数 */
+    owned: {},
+    /** 协同标签计数（不同卡牌各算 1）与已激活的羁绊档位 */
+    tagCount: {},
+    synergyTier: {},
+    /** 锁定的卡牌 id：下次选卡（含重随）必定出现在选项里 */
+    locked: null,
+    /** 局外成长给的额外重随（metaBonuses 的 extraRerolls） */
+    rerolls: mode.rerolls + bonusRerolls,
+    /** 本轮选卡选项（联机时每人各抽各的） */
+    draft: null,
+    /** 精英掉落的额外选卡次数 */
+    pendingDrafts: 0,
+    /** 本轮选卡是否已完成 */
+    draftDone: false,
+    /** 备战阶段是否已点「准备就绪」 */
+    ready: false,
+    /** 「建筑师」每个备战阶段可用一次 */
+    architectUsed: false,
+    /**
+     * 技能自动施放（0.14.0）。**默认开**：手机上不想一边盯塔位一边点技能。
+     * 只管 Q / W；大招（r）永远手动——它是要玩家自己决定时机的。
+     */
+    autoCast: true,
+    /** 商店每局限购计数：itemId -> 该玩家已买次数（货架本身是全队共享的） */
+    shopBought: {},
+    hero: makeHero(heroDef, map.lanes[lane].heroSpawn),
+    stats: makePlayerStats(),
+    /** 卡牌 apply 用的作用域视图，惰性创建 */
+    view: null,
+  };
+}
+
+/**
+ * 卡牌 apply 收到的作用域视图：个人 mods + 全队 econ / gold。
+ * 这样 47 张卡的 apply 一行都不用改，就自动满足联机作用域规则。
+ */
+function makeView(game, p) {
+  const mods = {
+    hero: p.mods.hero,
+    tower: p.mods.tower,
+    build: p.mods.build,
+    draft: p.mods.draft,
+    shop: p.mods.shop,
+    econ: game.econMods,
+  };
+  return {
+    mods,
+    get gold() {
+      return game.gold;
+    },
+    set gold(v) {
+      game.gold = v;
+    },
+    get stats() {
+      return game.stats;
+    },
+    get rerolls() {
+      return p.rerolls;
+    },
+    set rerolls(v) {
+      p.rerolls = v;
+    },
+    get owned() {
+      return p.owned;
+    },
+    econDiv: (n) => game.econDiv(n),
+  };
+}
+
+export class Game {
+  /**
+   * @param {{seed?: number, mode?: string, players?: number|string[],
+   *          heroes?: string[], hero?: string, meta?: object, map?: string}} opts
+   *   players 玩家数（1–4，人数 = 路数）或玩家名数组。默认 1（单机）。
+   *   hero / heroes 每名玩家选的英雄（HEROES 的 key）。非法 / 缺省时退回 pyro。
+   *   map 单机地图（MAP_DEFS 的 key，0.13.0）。缺省用 mode.map；联机时忽略。
+   *   meta 局外成长的扁平加成（`src/meta/profile.js` 的 metaBonuses() 返回值）。
+   *        **不传就是原样**，所以 balance.mjs / 服务器 / 老测试都不受影响。
+   */
+  constructor(opts = {}) {
+    this.seed = (opts.seed ?? 1) >>> 0;
+    this.mode = resolveMode(opts.mode);
+    /**
+     * 局外成长加成。只有单机开局会传（联机时服务器不持有玩家存档）。
+     * 只认两个字段：起始金币、额外重随次数。
+     */
+    this.meta = opts.meta
+      ? {
+          startGoldBonus: Math.max(0, Number(opts.meta.startGoldBonus) || 0),
+          extraRerolls: Math.max(0, Math.floor(Number(opts.meta.extraRerolls) || 0)),
+        }
+      : null;
+
+    const names = Array.isArray(opts.players)
+      ? opts.players
+      : Array.from({ length: opts.players ?? 1 }, (_, i) => `玩家 ${i + 1}`);
+    if (names.length < 1 || names.length > COOP.maxPlayers) {
+      throw new Error(`玩家数必须在 1–${COOP.maxPlayers} 之间（当前 ${names.length}）`);
+    }
+    this.playerCount = names.length;
+    /** 玩家名（reset 时用来重建玩家） */
+    this.playerNames = names.map((n, i) => String(n || `玩家 ${i + 1}`));
+    /**
+     * 每名玩家的英雄（HEROES 的 key）。非法 id 一律退回 pyro，
+     * 这样存档 / 消息里塞垃圾也不会让对局起不来。
+     */
+    const heroes = Array.isArray(opts.heroes)
+      ? opts.heroes
+      : names.map(() => opts.hero || 'pyro');
+    this.heroIds = names.map((_, i) => (HEROES[heroes[i]] ? heroes[i] : 'pyro'));
+    /** 联机怪物生命倍率（1 人恒为 1，不影响单机平衡基线；Plus 自己用 mode.monsterHpMul） */
+    this.coopHpMul = COOP.hpMul[this.playerCount] ?? 1;
+
+    /**
+     * 地图实例。渲染层从 game.map 读，不要 import map.js 的常量。
+     *
+     * 联机（人数 > 1）：按人数生成 N 路地图（`coopMapDef`），**忽略 opts.map** ——
+     *       人数 = 路数是联机的硬规则，地图由人数决定。
+     * 单机多路模式（Plus）：用**模式专用地图**（`mode.map`，0.22.0 起 `plus` 有自己的
+     *       「两路出怪、中间一个家」地图），同样忽略 opts.map。
+     * 其余单机：`opts.map` 覆盖模式默认地图（开始界面选图，0.13.0）；
+     *       非法 / 未传的 id 一律退回 `mode.map`，所以老调用方（服务器、balance.mjs、
+     *       老测试）不传就是不传，行为与之前逐位相同。
+     */
+    const forcedMap = this.playerCount === 1 && this.mode.lanes > 1 ? this.mode.map : null;
+    this.mapId =
+      this.playerCount > 1
+        ? null
+        : MAP_DEFS[forcedMap]
+          ? forcedMap
+          : MAP_DEFS[opts.map]
+            ? opts.map
+            : this.mode.map;
+    this.map = this.playerCount > 1 ? createMap(coopMapDef(this.playerCount)) : createMap(this.mapId);
+    /**
+     * 路数（0.22.0）= **地图的路数**。三种情况自然统一：
+     *   · 联机：地图按人数生成 → 路数 = 人数，这是联机的硬规则
+     *   · 单机 Plus：'plus' 地图本身就是 2 路 → 路数 = 2，**1 名玩家守 2 路**
+     *   · 其余单机：1 路
+     * 后面的「经济按路数放大」「基地血按路数放大」都用它而不是人数 —— 这两条本来就是为了
+     * 「每路一份标准资源、每路 20 点容错」，跟一座城由几个玩家操作无关。
+     */
+    this.laneCount = this.map.lanes.length;
+
+    /** 模式覆盖后的经济参数，按**路数**放大。标准局单人单路 = ECON。 */
+    this.econ = scaleEcon({ ...ECON, ...this.mode.econ }, this.laneCount);
+    // 局外成长：起始金币按「每人一份」加（联机共享池下就是 ×N，但联机目前不传 meta）
+    if (this.meta?.startGoldBonus) {
+      this.econ.startGold += this.meta.startGoldBonus * this.playerCount;
+    }
+
+    /**
+     * 总波数。`0` 表示**没有上限**（无尽模式）：界面看到它就用「第 N 波」而不是「N / 10」，
+     * 结算也不会进入 victory。除此之外没有别的地方依赖它的取值。
+     */
+    this.waveMax = this.mode.endless ? 0 : this.mode.waveCount ?? WAVES.length;
+    /**
+     * 当前视角玩家。单机恒为 0；联机客户端设成自己的 pid。
+     * 只影响兼容访问器（hero / mods / draft …）与指令的默认发起者。
+     */
+    this.viewPid = 0;
+    this.reset();
+  }
+
+  reset() {
+    this.rng = makeRng(this.seed);
+    /** 全队共享的经济 mods */
+    this.econMods = makeEconMods(this.econ);
+
+    this.players = [];
+    for (let i = 0; i < this.playerCount; i++) {
+      const name = this.playerNames?.[i] ?? `玩家 ${i + 1}`;
+      this.players.push(
+        makePlayer(
+          i,
+          name,
+          i,
+          this.map,
+          this.econ,
+          this.mode,
+          this.meta?.extraRerolls || 0,
+          this.heroIds?.[i] || 'pyro',
+        ),
+      );
+    }
+
+    this.tickCount = 0;
+    this.time = 0;
+
+    this.phase = 'prep';
+    this.phaseTimer = PHASE_TIME.prep;
+    this.wave = 1;
+    /** 共享金币池 */
+    this.gold = this.econ.startGold;
+    /** 共享基地血量：按人数放大，让每一路的容错与单机等价（见 CHANGELOG 0.7.0） */
+    this.baseHp = BASE_HP * this.laneCount;
+
+    /** 每波词条缓存：wave -> { monsterType: [traitId] }。按波缓存以保证预告与实际一致 */
+    this.traitCache = new Map();
+    /** 「滚雪球」连续达标波数 */
+    this.snowballStreak = 0;
+    /** 「完美主义」每局只能用一次 */
+    this.perfectionistUsed = false;
+
+    /**
+     * 商店货架：{ wave, items: [{ id, stock }] }。
+     * 每个备战阶段刷新一次（reset 与 nextPrep 各调一次 beginShop），只在备战阶段能买。
+     */
+    this.shop = { wave: 0, items: [] };
+    this.beginShop();
+
+    /** @type {any[]} */ this.towers = [];
+    /** @type {any[]} */ this.monsters = [];
+    /** @type {any[]} */ this.projectiles = [];
+    /** @type {any[]} */ this.zones = [];
+    /** @type {any[]} */ this.clones = [];
+    /** @type {any[]} */ this.spawnQueue = [];
+    /** @type {any[]} */ this.events = [];
+
+    this.spawnClock = 0;
+    this.waveLeaks = 0;
+    this.lastSettle = null;
+    this.result = null;
+    this.nextId = 1;
+
+    /** 全队汇总统计 */
+    this.stats = {
+      kills: 0,
+      leaks: 0,
+      goldEarned: 0,
+      noLeakWaves: 0,
+      damage: 0,
+      cardsPicked: 0,
+    };
+  }
+
+  emit(e) {
+    this.events.push(e);
+  }
+
+  // ═══════════════════════════ 玩家与兼容访问器 ═══════════════════════════
+
+  /** 当前视角玩家 */
+  get me() {
+    return this.players[this.viewPid] || this.players[0];
+  }
+
+  /** 某玩家的卡牌作用域视图（惰性创建并缓存） */
+  viewOf(pid) {
+    const p = this.players[pid];
+    if (!p) throw new Error(`没有玩家 ${pid}`);
+    if (!p.view) p.view = makeView(this, p);
+    return p.view;
+  }
+
+  /**
+   * 资源卡数值的作用域缩放。
+   *
+   * ⚠️ 0.7.0 起**恒等**（不做 ÷N）。原因见 CHANGELOG 0.7.0「决策」：
+   *   金币池已经按人数放大 N 倍（scaleEcon），同样的绝对值在 N 人池子里的
+   *   相对效果自然就是 1/N——再 ÷N 就成了 1/N²，实测让 2 人局人均收入少 21%、
+   *   4 人局少 30%，联机明显偏难。保留这个方法是为了让卡面数值与实际一致、
+   *   也方便以后真要缩放时只改一处。
+   */
+  econDiv(n) {
+    return n;
+  }
+
+  /** 该路当前是否处于「掉线补偿」状态：怪物生命 ×0.5 */
+  laneHpMul(lane) {
+    if (this.playerCount <= 1) return 1;
+    const p = this.players[lane];
+    if (!p || p.online) return 1;
+    return this.time - p.offlineAt >= COOP.offlineGrace ? COOP.offlineHpMul : 1;
+  }
+
+  // —— 以下是「当前视角玩家」的转发访问器，仅供单机 / 测试 / 渲染 / 界面使用 ——
+  get hero() {
+    return this.me.hero;
+  }
+  set hero(v) {
+    this.me.hero = v;
+  }
+  get mods() {
+    return this.viewOf(this.me.id).mods;
+  }
+  get owned() {
+    return this.me.owned;
+  }
+  set owned(v) {
+    this.me.owned = v;
+  }
+  get tagCount() {
+    return this.me.tagCount;
+  }
+  set tagCount(v) {
+    this.me.tagCount = v;
+  }
+  get synergyTier() {
+    return this.me.synergyTier;
+  }
+  set synergyTier(v) {
+    this.me.synergyTier = v;
+  }
+  get locked() {
+    return this.me.locked;
+  }
+  set locked(v) {
+    this.me.locked = v;
+  }
+  get rerolls() {
+    return this.me.rerolls;
+  }
+  set rerolls(v) {
+    this.me.rerolls = v;
+  }
+  get draft() {
+    return this.me.draft;
+  }
+  set draft(v) {
+    this.me.draft = v;
+  }
+  get pendingDrafts() {
+    return this.me.pendingDrafts;
+  }
+  set pendingDrafts(v) {
+    this.me.pendingDrafts = v;
+  }
+  get architectUsed() {
+    return this.me.architectUsed;
+  }
+  set architectUsed(v) {
+    this.me.architectUsed = v;
+  }
+
+  // ═══════════════════════════ 派生属性 ═══════════════════════════
+
+  /** 基地血量上限：按人数放大（每路 20 点容错，与单机等价） */
+  get baseHpMax() {
+    return BASE_HP * this.laneCount;
+  }
+
+  /** 某玩家用的英雄定义（HEROES 的条目）。所有英雄相关的派生属性都从这里取。 */
+  heroDef(pid = this.viewPid) {
+    const p = this.players[pid];
+    return HEROES[p?.heroId] || HEROES.pyro;
+  }
+
+  heroMaxHp(pid = this.viewPid) {
+    const p = this.players[pid];
+    const h = p.hero;
+    const def = this.heroDef(pid);
+    const per = def.perLevel.hp * p.mods.hero.perLevelMul;
+    return Math.round((def.hp + (h.level - 1) * per) * p.mods.hero.hpMul);
+  }
+
+  heroAtk(pid = this.viewPid) {
+    const p = this.players[pid];
+    const h = p.hero;
+    const def = this.heroDef(pid);
+    const per = def.perLevel.atk * p.mods.hero.perLevelMul;
+    const base = def.atk + (h.level - 1) * per;
+    const low = !h.dead && h.hp < this.heroMaxHp(pid) * 0.4;
+    return base * p.mods.hero.atkMul * (low ? 1 + p.mods.hero.lowHpDmg : 1);
+  }
+
+  /** 英雄等级上限（「无尽潜能」+5） */
+  heroLevelCap(pid = this.viewPid) {
+    return this.heroDef(pid).levelCap + this.players[pid].mods.hero.levelCapBonus;
+  }
+
+  /** 英雄每秒攻击次数。残影步 / 超载都会加成 */
+  heroRate(pid = this.viewPid) {
+    const p = this.players[pid];
+    const h = p.hero;
+    const mh = p.mods.hero;
+    let rate = this.heroDef(pid).rate;
+    if (mh.afterimage && this.time - h.lastMoveAt < AFTERIMAGE.dur) {
+      rate *= AFTERIMAGE.rateMul;
+    }
+    // 「超载」开关在 mods.tower 上（它是塔防卡），别读成 mods.hero
+    if (p.mods.tower.supportAuraHero) {
+      rate *= 1 + this.supportAuraAt(h.x, h.y, null, pid);
+    }
+    return rate;
+  }
+
+  /** 技能威力倍率，随等级成长 */
+  skillPower(pid = this.viewPid) {
+    const p = this.players[pid];
+    return p.mods.hero.atkMul * (1 + (p.hero.level - 1) * this.heroDef(pid).skillLevelGrowth);
+  }
+
+  /** 塔的属性读**塔主**的 mods —— 塔卡只强化自己那路的塔（设计文档 §8.2） */
+  towerStats(t) {
+    const def = TOWERS[t.type];
+    const lv = t.level - 1;
+    const mt = this.players[t.owner ?? 0].mods.tower;
+    // 3 级质变从 3 级起一直生效（0.19.0 加了 4 级，升 4 级不该丢特性）
+    const lv3 = t.level >= 3 ? TOWER_LV3[t.type] : null;
+    const st = {
+      dmg: def.dmg * TOWER_LEVEL_MUL[lv] * (t.type === 'arrow' ? mt.arrowDmgMul : 1) * mt.dmgMul,
+      rate: def.rate,
+      range: def.range * TOWER_LEVEL_RANGE[lv] * mt.rangeMul,
+      aoe: def.aoe
+        ? def.aoe * (lv3?.aoeMul ?? 1) * mt.cannonRadiusMul
+        : 0,
+      slow: def.slow
+        ? Math.min(0.8, def.slow + lv * 0.05 + mt.iceSlowBonus)
+        : 0,
+      slowDur: def.slowDur ? def.slowDur + mt.iceSlowDurBonus : 0,
+      // 毒伤倍率在 applyPoison 里统一乘，这里不要重复乘
+      poisonDps: def.poisonDps ? def.poisonDps * TOWER_LEVEL_MUL[lv] : 0,
+      poisonStacks: def.poisonStacks
+        ? def.poisonStacks + (lv3?.extraStacks ?? 0) + mt.poisonMaxStacks
+        : 0,
+      // —— 辅助塔专用 ——
+      aura: 0,
+      goldPerWave: 0,
+      // —— 电磁塔专用（0.17.0）——
+      /** 一次攻击总共命中几个目标（含主目标），3 级质变再加 2 */
+      chain: def.chain ? def.chain + (lv3?.chainExtra ?? 0) : 0,
+      /** 电弧跳跃半径 */
+      jumpR: def.jumpR ?? 0,
+      /** 瘫痪时长（秒）。只停移动，与冰塔冻结同义 */
+      stun: def.stun ?? 0,
+      // —— 狙击塔专用（0.17.0）——
+      /** 3 级质变：穿甲弹，无视护甲与魔抗 */
+      pierce: !!lv3?.pierce,
+      // —— 传送陷阱专用（0.17.0）——
+      /** 每次往回推的路径比例（每级 +15%，见 config.js 的 TOWERS.trap） */
+      push: def.push ? def.push * (1 + 0.15 * lv) : 0,
+      /** 充能时间（秒）；3 级质变 -25% */
+      recharge: def.cd ? def.cd * (lv3?.cdMul ?? 1) : 0,
+    };
+    if (t.type === 'support') {
+      st.aura = SUPPORT_LEVEL.aura[lv] * mt.supportAuraMul;
+      st.goldPerWave = SUPPORT_LEVEL.gold[lv];
+      st.range = def.range * (lv3?.rangeMul ?? 1) * mt.rangeMul;
+    }
+    return st;
+  }
+
+  /**
+   * 某点受到的辅助塔光环攻速加成（取范围内最强的一座，不叠加）。
+   * 只算**同一名玩家**的辅助塔：塔卡与光环都不跨路。
+   * @param {object|null} self 排除的塔（自己不吃自己的光环）
+   * @param {number} pid 吃光环的玩家
+   */
+  supportAuraAt(x, y, self, pid = this.viewPid) {
+    let best = 0;
+    for (const s of this.towers) {
+      if (s.type !== 'support' || s === self) continue;
+      if (s.owner !== pid) continue;
+      if (this.time < s.stunUntil) continue;
+      const st = this.towerStats(s);
+      if (dist2(x, y, s.x, s.y) <= st.range * st.range) best = Math.max(best, st.aura);
+    }
+    return best;
+  }
+
+  /**
+   * 某玩家现在能建哪几种塔（0.17.0）。
+   *
+   * 基础 5 塔人人都有；狙击 / 电磁 / 传送陷阱要先抽到对应的解锁卡。
+   * **由 `owned` 派生**，不另存字段：`owned` 是选卡 / 赠卡 / 商店秘卷唯一会写的地方，
+   * 也是联机快照里本来就有的一份数据，所以解锁状态不会漏同步。
+   * 返回顺序 = config.js 的 TOWER_ORDER 顺序（= 建塔菜单与数字键 1–8 的顺序）。
+   */
+  unlockedTowers(pid = this.viewPid) {
+    const owned = this.players[pid]?.owned;
+    return TOWER_ORDER.filter(
+      (type) => BASE_TOWER_ORDER.includes(type) || (owned && owned[TOWER_UNLOCK[type]] > 0),
+    );
+  }
+
+  buildCost(type, pid = this.viewPid) {
+    return Math.round(TOWERS[type].cost * this.players[pid].mods.build.costMul);
+  }
+
+  upgradeCost(t) {
+    if (t.level >= MAX_TOWER_LEVEL) return null;
+    const costMul = this.players[t.owner ?? 0].mods.build.costMul;
+    return Math.round(TOWERS[t.type].cost * TOWER_UPGRADE_COST[t.level - 1] * costMul);
+  }
+
+  sellValue(t) {
+    return Math.round(t.invested * this.players[t.owner ?? 0].mods.build.refund);
+  }
+
+  towerAtSlot(slotId) {
+    return this.towers.find((t) => t.slot === slotId) || null;
+  }
+
+  /** 某玩家已建了几座塔（塔位上限是按人算的） */
+  towerCountOf(pid) {
+    let n = 0;
+    for (const t of this.towers) if (t.owner === pid) n++;
+    return n;
+  }
+
+  /** 当前能否建塔 / 升级 / 出售 */
+  get canBuild() {
+    return this.phase === 'prep' || this.phase === 'combat';
+  }
+
+  // ═══════════════════════════ 指令 ═══════════════════════════
+  //
+  // 每个指令的最后一个参数都是发起者 pid（默认 = 当前视角玩家）。
+  // 服务器权威模式下由服务器根据连接身份填入，客户端无法伪造。
+
+  build(slotId, type, pid = this.viewPid) {
+    if (!this.canBuild) return fail('当前阶段不能建塔');
+    const p = this.players[pid];
+    if (!p) return fail('玩家不存在');
+    const slot = this.map.slotById(slotId);
+    if (!slot) return fail('塔位不存在');
+    // 「一人一路」是**玩家**规则（联机），不是路数规则：单机多路（Plus，0.22.0）一人守所有路
+    if (this.playerCount > 1 && slot.lane !== p.lane) return fail('只能在自己那一路建塔');
+    if (!TOWERS[type]) return fail('未知的塔类型');
+    // 解锁塔：没抽到对应的卡就不能建（服务器也会走这条校验，客户端藏按钮只是提前提示）
+    if (!this.unlockedTowers(pid).includes(type)) return fail(`还没有解锁「${TOWERS[type].name}」`);
+    if (this.towerAtSlot(slotId)) return fail('该塔位已被占用');
+    if (this.towerCountOf(pid) >= p.mods.build.slotCap) {
+      return fail(`塔位已达上限（${p.mods.build.slotCap}）`);
+    }
+    const cost = this.buildCost(type, pid);
+    if (this.gold < cost) return fail('金币不足');
+    this.gold -= cost;
+    p.stats.goldSpent += cost;
+    const t = {
+      id: this.nextId++,
+      slot: slotId,
+      lane: slot.lane,
+      /** 塔主。塔卡只对塔主的塔生效。 */
+      owner: pid,
+      type,
+      x: slot.x,
+      y: slot.y,
+      level: 1,
+      cd: 0,
+      invested: cost,
+      stunUntil: 0,
+      quakeUntil: 0,
+      quakeRate: 1,
+      aimX: slot.x,
+      aimY: slot.y,
+      builtAt: this.time,
+    };
+    this.towers.push(t);
+    this.emit({ t: 'build', x: t.x, y: t.y, towerType: type, pid });
+    return ok();
+  }
+
+  upgrade(towerId, pid = this.viewPid) {
+    if (!this.canBuild) return fail('当前阶段不能升级');
+    const t = this.towers.find((x) => x.id === towerId);
+    if (!t) return fail('塔不存在');
+    if (t.owner !== pid) return fail('不能操作别人的塔');
+    const cost = this.upgradeCost(t);
+    if (cost === null) return fail('已满级');
+    if (this.gold < cost) return fail('金币不足');
+    this.gold -= cost;
+    this.players[pid].stats.goldSpent += cost;
+    t.level += 1;
+    t.invested += cost;
+    this.emit({ t: 'upgrade', x: t.x, y: t.y, level: t.level, pid });
+    return ok();
+  }
+
+  sell(towerId, pid = this.viewPid) {
+    if (!this.canBuild) return fail('当前阶段不能出售');
+    const i = this.towers.findIndex((x) => x.id === towerId);
+    if (i < 0) return fail('塔不存在');
+    const t = this.towers[i];
+    if (t.owner !== pid) return fail('不能操作别人的塔');
+    const value = this.sellValue(t);
+    this.gold += value;
+    this.towers.splice(i, 1);
+    this.emit({ t: 'sell', x: t.x, y: t.y, value, pid });
+    return ok();
+  }
+
+  /** 「建筑师」：备战阶段免费把一座已建成的塔挪到空塔位（每个备战阶段一次） */
+  moveTower(towerId, slotId, pid = this.viewPid) {
+    if (this.phase !== 'prep') return fail('只能在备战阶段移动塔');
+    const p = this.players[pid];
+    if (!p) return fail('玩家不存在');
+    if (!p.mods.build.architect) return fail('需要「建筑师」卡');
+    if (p.architectUsed) return fail('本回合已移动过塔');
+    const t = this.towers.find((x) => x.id === towerId);
+    if (!t) return fail('塔不存在');
+    if (t.owner !== pid) return fail('不能操作别人的塔');
+    const slot = this.map.slotById(slotId);
+    if (!slot) return fail('塔位不存在');
+    if (this.playerCount > 1 && slot.lane !== p.lane) return fail('只能挪到自己那一路的塔位');
+    if (this.towerAtSlot(slotId)) return fail('该塔位已被占用');
+    t.slot = slotId;
+    t.lane = slot.lane;
+    t.x = slot.x;
+    t.y = slot.y;
+    t.aimX = slot.x;
+    t.aimY = slot.y;
+    p.architectUsed = true;
+    this.emit({ t: 'move', x: t.x, y: t.y, towerType: t.type, pid });
+    return ok();
+  }
+
+  moveHero(x, y, pid = this.viewPid) {
+    if (this.phase === 'draft' || this.phase === 'victory' || this.phase === 'defeat') {
+      return fail('当前阶段不能移动英雄');
+    }
+    const h = this.players[pid].hero;
+    if (h.dead) return fail('英雄已倒地');
+    const p = this.map.clamp(x, y);
+    h.tx = p.x;
+    h.ty = p.y;
+    return ok();
+  }
+
+  /** 提前结束备战。联机时所有人点就绪才开战。 */
+  readyUp(pid = this.viewPid) {
+    if (this.phase !== 'prep') return fail('不在备战阶段');
+    const p = this.players[pid];
+    if (!p) return fail('玩家不存在');
+    p.ready = true;
+    if (this.players.every((x) => x.ready)) this.phaseTimer = 0;
+    return ok();
+  }
+
+  /**
+   * 放技能。**按英雄的 `abilities[x].kind` 结算**，不是按 q / w 硬编码——
+   * 三个英雄的 Q / W 机制完全不同（见 config.js 的 HEROES 注释）。
+   * `roar` 这类自增益不需要目标，其余都需要射程内有敌人。
+   */
+  cast(abilityId, pid = this.viewPid) {
+    if (this.phase !== 'combat' && this.phase !== 'prep') return fail('当前阶段不能放技能');
+    const p = this.players[pid];
+    if (!p) return fail('玩家不存在');
+    const h = p.hero;
+    if (h.dead) return fail('英雄已倒地');
+    const ab = this.heroDef(pid).abilities[abilityId];
+    if (!ab) return fail('未知技能');
+    const cdField = ABILITY_CD_FIELD[abilityId];
+    if (!cdField) return fail('未知技能');
+    if (h[cdField] > 0) return fail(`${ab.name}冷却中`);
+    const mh = p.mods.hero;
+
+    // 自增益：不需要目标
+    if (ab.kind === 'roar') {
+      h[cdField] = ab.cd * mh.cdMul;
+      this.zones.push({
+        id: this.nextId++,
+        kind: 'roar',
+        owner: pid,
+        x: h.x,
+        y: h.y,
+        radius: ab.radius,
+        rateMul: ab.rateMul,
+        until: this.time + ab.dur + mh.roarDurExtra,
+      });
+      this.emit({ t: 'roar', x: h.x, y: h.y, radius: ab.radius, pid });
+      return ok();
+    }
+
+    const target = this.findTarget(h.x, h.y, ab.range, true);
+    if (!target) return fail('技能范围内没有敌人');
+    h[cdField] = ab.cd * mh.cdMul;
+
+    switch (ab.kind) {
+      // ── 烈焰术士 Q：火球（「陨石」卡把它换成延迟区域）──
+      case 'fireball': {
+        if (mh.meteor) {
+          this.zones.push({
+            id: this.nextId++,
+            kind: 'meteor',
+            owner: pid,
+            x: target.x,
+            y: target.y,
+            radius: ab.radius * 2,
+            dmg: ab.dmg * 2.2,
+            until: this.time + 1.0,
+          });
+          this.emit({ t: 'meteorCast', x: target.x, y: target.y, radius: ab.radius * 2, pid });
+        } else {
+          this.projectiles.push({
+            id: this.nextId++,
+            kind: 'fireball',
+            owner: pid,
+            x: h.x,
+            y: h.y,
+            tx: target.x,
+            ty: target.y,
+            speed: ab.projSpeed,
+            dmg: ab.dmg,
+            radius: ab.radius,
+            split: mh.splitFireball,
+          });
+          this.emit({ t: 'cast', ability: 'q', x: h.x, y: h.y, pid });
+        }
+        break;
+      }
+
+      // ── 烈焰术士 W / 游侠 W：目标点持续区域 ──
+      case 'firestorm':
+      case 'rain': {
+        const rain = ab.kind === 'rain';
+        // 大招（箭雨风暴）的 dps 挂在攻击力上，普通 W 是固定值
+        const dps = ab.dpsMul ? this.heroBaseAtk(pid) * ab.dpsMul : ab.dps;
+        this.zones.push({
+          id: this.nextId++,
+          kind: ab.kind,
+          owner: pid,
+          x: target.x,
+          y: target.y,
+          radius: ab.radius * (rain ? mh.rainRadiusMul : 1),
+          dps,
+          until: this.time + ab.dur + (rain ? mh.rainDurExtra : 0),
+          /** 游侠「霜矢」：区域里持续减速 */
+          slow: rain && mh.rainSlow ? HERO_CARD.rainSlow : null,
+        });
+        this.emit({ t: 'cast', ability: abilityId, x: target.x, y: target.y, radius: ab.radius, pid });
+        break;
+      }
+
+      // ── 游侠 Q：对射程内最靠前的 N 个敌人各射一箭 ──
+      //
+      // 为什么是「分散打 N 个」而不是「集中打同一个」：两种都试过，集中版对单体的爆发
+      // 太容易锁死整条路的队首（打死就转火下一个），实测联机 4 人局从 73% 冲到 97%，
+      // 单人却也掉到 40%（对小怪是过量伤害）。分散版两个模式都在 50%–75% 区间内。
+      case 'multishot': {
+        const dmg = this.heroBaseAtk(pid) * ab.dmgMul * this.skillPower(pid);
+        const count = ab.count + mh.multishotExtra;
+        const hits = this.targetsByProgress(h.x, h.y, ab.range, true, count);
+        for (const m of hits) {
+          this.emit({ t: 'tracer', x1: h.x, y1: h.y, x2: m.x, y2: m.y, kind: 'arrow' });
+          this.dealDamage(m, dmg, this.heroDef(pid).dmgType, 'hero', pid);
+        }
+        this.emit({ t: 'cast', ability: abilityId, x: h.x, y: h.y, pid });
+        break;
+      }
+
+      // ── 守卫 Q：范围伤害 + 眩晕 ──
+      case 'quake': {
+        this.emit({ t: 'quake', x: h.x, y: h.y, radius: ab.radius, pid });
+        const r2 = ab.radius * ab.radius;
+        // 大招（天罚）的伤害挂在攻击力上，普通 Q 是固定值
+        const dmg = (ab.dmgMul ? this.heroBaseAtk(pid) * ab.dmgMul : ab.dmg) * this.skillPower(pid);
+        for (const m of [...this.monsters]) {
+          if (m.dead) continue;
+          if (dist2(m.x, m.y, h.x, h.y) > r2) continue;
+          this.dealDamage(m, dmg, 'phys', 'hero', pid);
+          if (!m.dead && !m.controlImmune) {
+            m.stunUntil = Math.max(m.stunUntil, this.time + ab.stun);
+          }
+        }
+        // 「余震」：震完在原地留一块减速区域
+        if (mh.quakeCrater) {
+          this.zones.push({
+            id: this.nextId++,
+            kind: 'crater',
+            owner: pid,
+            x: h.x,
+            y: h.y,
+            radius: ab.radius,
+            slow: HERO_CARD.quakeCrater,
+            until: this.time + HERO_CARD.quakeCrater.dur,
+          });
+        }
+        break;
+      }
+
+      // ── 烈焰术士大招：沿路径连砸 N 颗陨石（每个落点复用 updateZones 的 meteor 结算）──
+      case 'meteorStorm': {
+        const count = ab.count || 3;
+        // 伤害挂在攻击力上（见 config.js 的 dmgMul 注释）；power 由 updateZones 再乘一次
+        const dmg = this.heroBaseAtk(pid) * (ab.dmgMul || 8);
+        for (let i = 0; i < count; i++) {
+          // 落点沿**目标所在那一路**往前摊开，不然三颗会砸在同一个点上
+          const at = this.map.pointAt(target.lane, target.dist + i * (ab.spread || 0));
+          this.zones.push({
+            id: this.nextId++,
+            kind: 'meteor',
+            owner: pid,
+            x: at.x,
+            y: at.y,
+            radius: ab.radius,
+            dmg,
+            until: this.time + 0.55 + i * (ab.gap || 0),
+          });
+        }
+        this.emit({ t: 'cast', ability: abilityId, x: target.x, y: target.y, radius: ab.radius, pid });
+        break;
+      }
+
+      default:
+        break;
+    }
+    return ok();
+  }
+
+  /**
+   * 开 / 关**技能自动施放**（0.14.0）。随时可切（包括战斗中途）。
+   * 每名玩家各自一个开关：联机时队友的自动施放不影响你。
+   */
+  setAutoCast(on, pid = this.viewPid) {
+    const p = this.players[pid];
+    if (!p) return fail('玩家不存在');
+    p.autoCast = !!on;
+    return ok();
+  }
+
+  /**
+   * 自动施放的一帧：替玩家按下 Q / W。
+   *
+   * 三条刻意的限制：
+   *   · **大招（r）不自动放** —— 它是「你自己决定什么时候打」，自动了就失去意义
+   *   · 只在**战斗**阶段放（cast 自己也会拦，但这里先拦省一次无谓调用）
+   *   · **掉线的玩家不放**（联机时掉线就该少一份输出，不能靠自动施放白赚）
+   *
+   * 规则做得「不聪明」是故意的：它只是省手，不是 AI。要让它会挑时机，
+   * 它就变成「替玩家思考」，难度和平衡都会被悄悄改掉。
+   */
+  autoCastStep(pid) {
+    const p = this.players[pid];
+    if (!p || !p.autoCast || !p.online) return;
+    if (this.phase !== 'combat' || p.hero.dead) return;
+    const h = p.hero;
+    const def = this.heroDef(pid);
+    for (const id of ['q', 'w']) {
+      const ab = def.abilities[id];
+      if (!ab) continue;
+      const cdField = ABILITY_CD_FIELD[id];
+      if (h[cdField] > 0) continue;
+      // 战吼不需要目标，但也别在没敌人时空放
+      const inRange = ab.kind === 'roar'
+        ? !!this.findTarget(h.x, h.y, ab.radius, true)
+        : !!this.findTarget(h.x, h.y, ab.range, true);
+      if (!inRange) continue;
+      this.cast(id, pid);
+    }
+  }
+
+  /**
+   * 技能伤害要用的「基础攻击」：不含「狂热」这类低血加成（技能不该二次吃），
+   * 但保留等级成长与 atkMul。
+   */
+  heroBaseAtk(pid = this.viewPid) {
+    const p = this.players[pid];
+    const def = this.heroDef(pid);
+    const per = def.perLevel.atk * p.mods.hero.perLevelMul;
+    return (def.atk + (p.hero.level - 1) * per) * p.mods.hero.atkMul;
+  }
+
+  /** 射程内按「离基地更近」排序，取前 n 个（多重射击 / 群伤类用） */
+  targetsByProgress(x, y, range, canHitFlying, n) {
+    const r2 = range * range;
+    const out = [];
+    for (const m of this.monsters) {
+      if (m.dead) continue;
+      if (m.flying && !canHitFlying) continue;
+      if (dist2(x, y, m.x, m.y) > r2) continue;
+      out.push(m);
+    }
+    out.sort((a, b) => b.dist / this.map.lanes[b.lane].pathLen - a.dist / this.map.lanes[a.lane].pathLen);
+    return out.slice(0, n);
+  }
+
+  /** 花钱让倒地的英雄立即复活 */
+  reviveHero(pid = this.viewPid) {
+    const p = this.players[pid];
+    if (!p) return fail('玩家不存在');
+    if (!p.hero.dead) return fail('英雄未倒地');
+    const cost = this.reviveCost(pid);
+    if (this.gold < cost) return fail('金币不足');
+    this.gold -= cost;
+    p.stats.goldSpent += cost;
+    this.doRevive(p);
+    return ok();
+  }
+
+  reviveCost(pid = this.viewPid) {
+    return this.econ.reviveCostBase + this.econ.reviveCostStep * this.players[pid].hero.reviveCount;
+  }
+
+  /**
+   * 把一张卡应用到某个玩家身上。**选卡与商店秘卷共用这一条路径**，
+   * 否则「买的卡不算羁绊 / 不加生命上限」这类不一致迟早会出现。
+   * 只负责「卡生效 + 记账 + 羁绊」，不推进阶段（推进由 pickCard 的 afterDraft 负责）。
+   */
+  applyCardTo(pid, cardId) {
+    const p = this.players[pid];
+    const card = CARD_BY_ID[cardId];
+    if (!p || !card) return false;
+    const before = this.heroMaxHp(pid);
+    card.apply(this.viewOf(pid));
+    // 塔卡的「工程折扣」（0.21.0）：塔卡给倍率，可塔防流没钱建塔——所以让塔卡同时把造价压下来。
+    // 放在这里而不是 16 张卡的 apply 里，是为了选卡 / 秘卷 / 赠卡 / --grant 全部一致。
+    if (card.dir === 'tower' && !card.unlockTower && TOWER_CARD_COST_MUL < 1) {
+      p.mods.build.costMul *= TOWER_CARD_COST_MUL;
+    }
+    p.owned[cardId] = (p.owned[cardId] || 0) + 1;
+    this.stats.cardsPicked += 1;
+    p.stats.cardsPicked += 1;
+    const after = this.heroMaxHp(pid);
+    if (!p.hero.dead && before > 0 && after !== before) {
+      p.hero.hp = Math.min(after, (p.hero.hp * after) / before);
+    }
+    this.emit({ t: 'card', id: cardId, pid });
+    this.syncSynergy(pid);
+    return true;
+  }
+
+  pickCard(cardId, pid = this.viewPid) {
+    const p = this.players[pid];
+    if (!p) return fail('玩家不存在');
+    if (this.phase !== 'draft' || !p.draft) return fail('不在选卡阶段');
+    if (!p.draft.includes(cardId)) return fail('该卡不在本次选项中');
+    if (!CARD_BY_ID[cardId]) return fail('未知卡牌');
+    this.applyCardTo(pid, cardId);
+    if (p.locked === cardId) p.locked = null;
+    this.afterDraft(pid);
+    return ok();
+  }
+
+  /**
+   * 锁定一张本次选项里的卡：它会一直出现在后续每一次 rollDraft 的结果里
+   * （包括本轮重随和下一波选卡），直到被选走或叠满。
+   * 传 null 取消锁定。同时只能锁 1 张，锁另一张会顶掉前一张。
+   */
+  lockCard(cardId, pid = this.viewPid) {
+    const p = this.players[pid];
+    if (!p) return fail('玩家不存在');
+    if (this.phase !== 'draft' || !p.draft) return fail('不在选卡阶段');
+    if (cardId === null) {
+      p.locked = null;
+      return ok();
+    }
+    if (!p.draft.includes(cardId)) return fail('该卡不在本次选项中');
+    p.locked = cardId;
+    return ok();
+  }
+
+  /** 重算标签计数，激活新达成的羁绊档位。卡牌不会被移除，所以只会单向激活。 */
+  syncSynergy(pid = this.viewPid) {
+    const p = this.players[pid];
+    const counts = {};
+    for (const id of Object.keys(p.owned)) {
+      if (p.owned[id] <= 0) continue;
+      const c = CARD_BY_ID[id];
+      if (!c || !c.tags) continue;
+      for (const t of c.tags) counts[t] = (counts[t] || 0) + 1;
+    }
+    p.tagCount = counts;
+    for (const syn of SYNERGIES) {
+      const n = counts[syn.tag] || 0;
+      let tier = 0;
+      for (let i = 0; i < syn.tiers.length; i++) if (n >= syn.tiers[i].need) tier = i + 1;
+      const prev = p.synergyTier[syn.tag] || 0;
+      if (tier > prev) {
+        for (let i = prev; i < tier; i++) syn.tiers[i].apply(this.viewOf(pid));
+        p.synergyTier[syn.tag] = tier;
+        this.emit({ t: 'synergy', tag: syn.tag, tier, desc: syn.tiers[tier - 1].desc, pid });
+      }
+    }
+  }
+
+  reroll(pid = this.viewPid) {
+    const p = this.players[pid];
+    if (!p) return fail('玩家不存在');
+    if (this.phase !== 'draft') return fail('不在选卡阶段');
+    if (!p.draft) return fail('不在选卡阶段');
+    if (p.rerolls <= 0) return fail('没有重随次数');
+    p.rerolls -= 1;
+    p.draft = this.rollDraft(pid);
+    return ok();
+  }
+
+  skipDraft(pid = this.viewPid) {
+    const p = this.players[pid];
+    if (!p) return fail('玩家不存在');
+    if (this.phase !== 'draft' || !p.draft) return fail('不在选卡阶段');
+    this.gold += this.econ.skipDraftGold;
+    this.stats.goldEarned += this.econ.skipDraftGold;
+    this.afterDraft(pid);
+    return ok();
+  }
+
+  /**
+   * 赠卡（设计文档 §8.3 ①）：把本次选项里的一张卡送给队友。
+   * 赠卡会**消耗自己这一轮的选卡机会**——这就是「我出卡、你出钱」的定价。
+   * 队友必须还没选完；卡会直接进入队友的选项列表。
+   */
+  giveCard(cardId, toPid, pid = this.viewPid) {
+    if (this.phase !== 'draft') return fail('不在选卡阶段');
+    const p = this.players[pid];
+    const q = this.players[toPid];
+    if (!p || !q) return fail('玩家不存在');
+    if (pid === toPid) return fail('不能送给自己');
+    if (!p.draft || p.draftDone) return fail('你已经选完了');
+    if (!q.draft || q.draftDone) return fail('队友已经选完了');
+    if (!p.draft.includes(cardId)) return fail('该卡不在你的选项中');
+    if (!q.draft.includes(cardId)) q.draft = [...q.draft, cardId];
+    this.emit({ t: 'gift', from: pid, to: toPid, id: cardId });
+    // 赠卡视同完成一次选卡：还有精英宝箱的额外次数就继续抽
+    this.afterDraft(pid);
+    return ok();
+  }
+
+  /** 服务器专用：标记玩家在线 / 掉线。掉线后该路怪物生命在宽限期后 ×0.5。 */
+  setOnline(pid, online) {
+    const p = this.players[pid];
+    if (!p) return fail('玩家不存在');
+    if (p.online === online) return ok();
+    p.online = online;
+    p.offlineAt = online ? -1 : this.time;
+    this.emit({ t: online ? 'rejoin' : 'leave', pid });
+    return ok();
+  }
+
+  /** 个人贡献与星尘分配占比（设计文档 §8.2「贡献记账」） */
+  contribution() {
+    const w = COOP.contrib;
+    const rows = this.players.map((p) => {
+      const s = p.stats;
+      const score =
+        s.damage * w.damage + s.kills * w.kills + s.goldSpent * w.goldSpent + s.leaks * w.leaks;
+      return { pid: p.id, name: p.name, lane: p.lane, score, ...s };
+    });
+    const total = rows.reduce((a, r) => a + Math.max(0, r.score), 0);
+    for (const r of rows) r.share = total > 0 ? Math.max(0, r.score) / total : 1 / rows.length;
+    return rows;
+  }
+
+  // ═══════════════════════════ 商店（阶段四，0.9.0） ═══════════════════════════
+  //
+  // 规则与定价见 config.js 的 SHOP / SHOP_ITEMS 注释。三条约束：
+  //   1. 货架用**独立随机流**（种子 + 波次派生），不消耗主 rng。
+  //      否则「看一眼商店」就会扰动整局抽卡序列——和 waveTraits 是同一个坑。
+  //   2. 只有备战阶段能买，且**所有校验都在扣钱之前**（含「这个方向还有没有卡」）。
+  //   3. 效果只落到既有状态（mods / gold / owned / rerolls），不引入并行状态机。
+
+  /** 队伍货架格数：取所有玩家里最大的（黑市开的是同一个货架，所以是全队收益） */
+  shopSlots() {
+    let n = SHOP.baseSlots;
+    for (const p of this.players) n = Math.max(n, p.mods.shop.slots);
+    return n;
+  }
+
+  /** 是否已解锁进阶商品（任一玩家有「黑市」即可） */
+  shopPremium() {
+    return this.players.some((p) => p.mods.shop.premium);
+  }
+
+  /** 这件商品现在还能不能进货架 */
+  shopEligible(id) {
+    const item = SHOP_ITEMS[id];
+    if (!item) return false;
+    if (item.premium && !this.shopPremium()) return false;
+    // 所有玩家都买满了每局限购 → 这件不再进货架
+    if (item.runLimit > 0) {
+      const anyLeft = this.players.some((p) => (p.shopBought[id] || 0) < item.runLimit);
+      if (!anyLeft) return false;
+    }
+    return true;
+  }
+
+  /**
+   * 刷新本波货架。货架内容只由「种子 + 波次 + 当前限购状态」决定，
+   * 用**派生随机流**算，不读也不写主 rng（所以不会扰动整局抽卡序列）。
+   * 没有买过东西时对同一波重复调用是幂等的（selftest 有断言）。
+   * 调用时机：reset（第 1 波）与 nextPrep（每波开始）。
+   */
+  beginShop() {
+    const slots = this.shopSlots();
+    const r = makeRng((this.seed ^ Math.imul(this.wave, 0x9e3779b1) ^ 0x51f7a3d5) >>> 0);
+    // 常备商品（0.19.0）不参与随机上架，固定追加在最后：它是金币的最终出口，
+    // 不能靠运气——「有钱但货架上没东西可买」是最难受的状态。
+    const always = (SHOP.alwaysItems || []).filter((id) => this.shopEligible(id));
+    const avail = SHOP_ORDER.filter((id) => !always.includes(id) && this.shopEligible(id));
+    const picked = [];
+    while (picked.length < slots && avail.length) {
+      const it = r.weighted(avail.map((id) => ({ w: SHOP_ITEMS[id].w, id })));
+      picked.push(it.id);
+      avail.splice(avail.indexOf(it.id), 1);
+    }
+    this.shop = { wave: this.wave, items: [...picked, ...always].map((id) => ({ id, stock: 1 })) };
+  }
+
+  /** 某玩家看到的售价（打折卡只影响自己，不影响队友）；界面显示也用这个 */
+  shopPrice(item, pid = this.viewPid) {
+    const p = this.players[pid];
+    const mul = p ? p.mods.shop.priceMul : 1;
+    // 可重复购买的商品会通胀（0.19.0）：同一件每买一次，下一次 +50%
+    const bought = p?.shopBought?.[item.id] || 0;
+    const ramp = item.runLimit === 0 ? 1 + SHOP.rampPerBuy * bought : 1;
+    return Math.max(1, Math.round(item.price * ramp * mul));
+  }
+
+  /**
+   * 按稀有度权重抽一张「该玩家还没叠满」的卡（商店秘卷用）。
+   * 用主 rng：这是玩家的一次真实指令，不是「预览」，所以应当参与确定性序列。
+   * @param {string|null} dir 限定方向（null = 不限）
+   * @param {string[]|null} rarities 限定稀有度（null = 不限）
+   * @returns {string|null} 没有可拿的卡时返回 null
+   */
+  rollScrollCard(pid, dir = null, rarities = null) {
+    const p = this.players[pid];
+    const pool = CARDS.filter((c) => {
+      if ((p.owned[c.id] || 0) >= c.max) return false;
+      // 英雄专属卡也不该被别的英雄从秘卷里抽到
+      if (c.heroOnly && c.heroOnly !== p.heroId) return false;
+      if (dir && c.dir !== dir) return false;
+      if (rarities && !rarities.includes(c.rarity)) return false;
+      return true;
+    });
+    if (!pool.length) return null;
+    return this.rng.weighted(pool.map((c) => ({ w: this.rarityWeight(c), c }))).c.id;
+  }
+
+  /** 商品效果落地。card 类由调用方先抽好 cardId 再传进来 */
+  applyShopItem(item, pid, cardId = null) {
+    const p = this.players[pid];
+    if (cardId) {
+      this.applyCardTo(pid, cardId);
+      return;
+    }
+    switch (item.effect) {
+      case 'gear':
+        p.mods.tower[item.field] *= item.mul;
+        break;
+      case 'slot':
+        p.mods.build.slotCap += item.add;
+        break;
+      case 'reroll':
+        p.rerolls += item.add;
+        break;
+      case 'hero':
+        p.mods.hero.hpMul *= item.hpMul;
+        p.mods.hero.atkMul *= item.atkMul;
+        if (!p.hero.dead) p.hero.hp = this.heroMaxHp(pid);
+        break;
+      default:
+        break;
+    }
+  }
+
+  /**
+   * 买货架上第 index 件商品。货架是全队共享的，所以每件只有 1 份库存。
+   * 校验顺序：阶段 → 库存 → 限购 → 金币 → 效果可落地，全部通过才扣钱。
+   */
+  buyShopItem(index, pid = this.viewPid) {
+    if (this.phase !== 'prep') return fail('只能在备战阶段购物');
+    const p = this.players[pid];
+    if (!p) return fail('玩家不存在');
+    const offer = this.shop?.items?.[index];
+    if (!offer) return fail('货架上没有这件商品');
+    if (offer.stock <= 0) return fail('这件已经卖光了');
+    const item = SHOP_ITEMS[offer.id];
+    if (!item) return fail('未知商品');
+    if (item.premium && !this.shopPremium()) return fail('需要「黑市」才能买进阶商品');
+    const bought = p.shopBought[item.id] || 0;
+    if (item.runLimit > 0 && bought >= item.runLimit) return fail(`这件每局最多买 ${item.runLimit} 次`);
+    const price = this.shopPrice(item, pid);
+    if (this.gold < price) return fail('金币不足');
+
+    // 卷轴类先抽卡：抽不到（该方向已叠满）就不扣钱
+    let cardId = null;
+    if (item.effect === 'card') {
+      cardId = this.rollScrollCard(pid, item.dir ?? null, item.rarities ?? null);
+      if (!cardId) return fail('已经没有可以拿的卡了');
+    }
+
+    this.gold -= price;
+    p.stats.goldSpent += price;
+    p.shopBought[item.id] = bought + 1;
+    offer.stock -= 1;
+    this.applyShopItem(item, pid, cardId);
+    this.emit({ t: 'buy', item: item.id, card: cardId, price, pid });
+    return ok();
+  }
+
+  // ═══════════════════════════ 主循环 ═══════════════════════════
+
+  /** 推进一个逻辑帧（DT = 0.05s） */
+  tick() {
+    if (this.phase === 'victory' || this.phase === 'defeat') return;
+    this.tickCount += 1;
+    this.time += DT;
+
+    switch (this.phase) {
+      case 'prep':
+        for (const p of this.players) this.updateHero(p);
+        this.updateClones();
+        this.phaseTimer -= DT;
+        if (this.phaseTimer <= 0) this.startCombat();
+        break;
+      case 'combat':
+        this.updateSpawns();
+        for (const p of this.players) this.updateHero(p);
+        // 自动施放放在英雄更新之后、塔与投射物之前：这一帧放出去的技能同一帧就能结算
+        for (const p of this.players) this.autoCastStep(p.id);
+        this.updateClones();
+        this.updateTowers();
+        this.updateProjectiles();
+        this.updateZones();
+        this.updateMonsters();
+        if (this.phase === 'combat' && this.spawnQueue.length === 0 && this.monsters.length === 0) {
+          this.endWave();
+        }
+        break;
+      case 'settle':
+        this.phaseTimer -= DT;
+        if (this.phaseTimer <= 0) {
+          // 无尽模式永远不结算成「胜利」—— 它只有「被打崩」这一种结局（0.16.0）
+          if (!this.mode.endless && this.wave >= this.waveMax) {
+            this.phase = 'victory';
+            this.result = 'victory';
+            this.emit({ t: 'victory' });
+          } else {
+            this.beginDraft();
+          }
+        }
+        break;
+      case 'draft':
+        // 单机选卡不计时；联机是 20s 窗口，超时自动选（设计文档 §8.3 ③）
+        if (this.playerCount > 1) {
+          this.phaseTimer -= DT;
+          if (this.phaseTimer <= 0) this.autoDraft();
+        }
+        break;
+      default:
+        break;
+    }
+  }
+
+  // ═══════════════════════════ 阶段流转 ═══════════════════════════
+
+  /**
+   * 第 n 波的怪物编排。
+   *
+   * 标准局直接读 `WAVES` 表；**无尽模式（0.16.0）在 10 波之后程序化续写**：
+   * 循环复用 WAVES 的编排当模板（保证近战 / 远程 / 飞行 / 重甲 / 治疗的手调配比还在），
+   * 数量随波次缓慢上涨，每 `bossEvery` 波补一个 Boss，怪物生命继续吃 `HP_GROWTH`。
+   *
+   * 为什么是「循环模板 + 数量微涨」而不是从头生成：模板的配比是手调过的，程序化重排只会更差；
+   * 而无尽的难度本来就主要由 `HP_GROWTH` 的指数曲线给——第 11 波的小兵血量已经是第 1 波的 25 倍。
+   * 所以这里只负责「别让第 11 波忽然变得比第 10 波简单」。
+   */
+  waveGroups(n) {
+    if (n <= WAVES.length) return WAVES[n - 1] || [];
+    if (!this.mode.endless) return [];
+    const extra = n - WAVES.length; //  11 → 1, 12 → 2 …
+    const template = WAVES[(n - 1) % WAVES.length];
+    const grow = 1 + extra * 0.1;
+    const out = template.map((g) => ({ ...g, count: Math.max(1, Math.round(g.count * grow)) }));
+    const hasBoss = out.some((g) => MONSTERS[g.type].boss);
+    const every = this.mode.bossEvery || 5;
+    if (hasBoss) {
+      // 模板自带 Boss（第 10 / 20 / 30 … 波）：只把数量随波次抬上去，别再加一只
+      const n2 = Math.max(1, Math.floor(n / 10));
+      for (const grp of out) if (MONSTERS[grp.type].boss) grp.count = Math.max(grp.count, n2);
+    } else if (n % every === 0) {
+      // 模板没有 Boss 的 5 的倍数波（第 15 / 25 波…）：补一批，越往后越多
+      out.push({ type: 'boss', count: Math.max(1, Math.floor(n / 10)), interval: 4, delay: 8 });
+    }
+    return out;
+  }
+
+  /**
+   * 第 n 波精英怪的词条：{ monsterType: [traitId] }。
+   * 用独立的随机流（种子 + 波次派生），不消耗主 rng —— 否则预告会扰动整局随机序列。
+   * 结果按波缓存，保证「提前一波预告」与实际出怪完全一致。
+   */
+  waveTraits(n) {
+    if (this.traitCache.has(n)) return this.traitCache.get(n);
+    const out = {};
+    const r = makeRng((this.seed ^ Math.imul(n, 0x9e3779b1)) >>> 0);
+    for (const g of this.waveGroups(n)) {
+      const def = MONSTERS[g.type];
+      if (!def.elite || out[g.type]) continue;
+      const pool = [...ELITE_TRAIT_POOL];
+      const picked = [];
+      for (let i = 0; i < ELITE_TRAIT_COUNT && pool.length; i++) {
+        const idx = Math.floor(r.next() * pool.length);
+        picked.push(pool.splice(idx, 1)[0]);
+      }
+      out[g.type] = picked;
+    }
+    this.traitCache.set(n, out);
+    return out;
+  }
+
+  startCombat() {
+    this.phase = 'combat';
+    this.phaseTimer = 0;
+    this.spawnClock = 0;
+    this.waveLeaks = 0;
+    const groups = this.waveGroups(this.wave);
+    const traits = this.waveTraits(this.wave);
+    const q = [];
+    // 每路都出完整一波：人数 = 路数，每人守一路（设计文档 §8.1）。
+    // 怪物总生命 = N × 单机，再乘 COOP.hpMul[N] 补偿「人越多越简单」。
+    for (let lane = 0; lane < this.map.lanes.length; lane++) {
+      for (const g of groups) {
+        for (let i = 0; i < g.count; i++) {
+          q.push({
+            t: (g.delay || 0) + i * (g.interval || 0),
+            type: g.type,
+            lane,
+            traits: traits[g.type] || null,
+          });
+        }
+      }
+    }
+    q.sort((a, b) => a.t - b.t);
+    this.spawnQueue = q;
+    this.emit({ t: 'waveStart', wave: this.wave });
+  }
+
+  endWave() {
+    const noLeak = this.waveLeaks === 0;
+    const ec = this.econ;
+    const me = this.econMods;
+    const waveReward =
+      Math.round((ec.waveBase + this.wave * ec.wavePerWave) * (ec.waveMul ?? 1)) +
+      me.waveBonus;
+    const interest = Math.min(
+      Math.floor(this.gold * me.interestRate),
+      me.interestCap,
+    );
+    const flawless = noLeak ? me.noLeakBonus : 0;
+
+    // 辅助塔产金
+    let supportGold = 0;
+    for (const t of this.towers) {
+      if (t.type === 'support') supportGold += this.towerStats(t).goldPerWave;
+    }
+
+    const total = waveReward + interest + flawless + supportGold;
+    this.gold += total;
+    this.stats.goldEarned += total;
+    if (noLeak) this.stats.noLeakWaves += 1;
+
+    // 「滚雪球」：连续 N 波存款达标 → 永久利息率提升（存款门槛随共享池放大）
+    let snowball = 0;
+    if (me.snowball) {
+      if (this.gold >= SNOWBALL.minGold * this.playerCount) {
+        this.snowballStreak += 1;
+        if (this.snowballStreak >= SNOWBALL.waves) {
+          this.snowballStreak = 0;
+          const inc = this.econDiv(SNOWBALL.rate);
+          me.interestRate += inc;
+          snowball = inc;
+        }
+      } else {
+        this.snowballStreak = 0;
+      }
+    }
+
+    // 「完美主义」：无漏怪额外选一次卡（每局一次，全队每人各一次）
+    let bonusDraft = false;
+    if (noLeak && me.perfectionist && !this.perfectionistUsed) {
+      this.perfectionistUsed = true;
+      for (const p of this.players) p.pendingDrafts += 1;
+      bonusDraft = true;
+    }
+
+    // 英雄升级并回满，结束倒地
+    for (const p of this.players) {
+      const h = p.hero;
+      h.level = Math.min(this.heroLevelCap(p.id), h.level + 1);
+      h.dead = false;
+      h.reviveTimer = 0;
+      h.hp = this.heroMaxHp(p.id);
+      h.totemUsed = false;
+      h.streak = 0;
+      p.architectUsed = false;
+    }
+    this.clones.length = 0;
+
+    this.lastSettle = {
+      wave: this.wave,
+      waveReward,
+      interest,
+      flawless,
+      supportGold,
+      snowball,
+      bonusDraft,
+      noLeak,
+      total,
+      gold: this.gold,
+    };
+    this.phase = 'settle';
+    this.phaseTimer = PHASE_TIME.settle;
+    this.emit({ t: 'settle', ...this.lastSettle });
+  }
+
+  beginDraft() {
+    this.phase = 'draft';
+    this.phaseTimer = this.playerCount > 1 ? COOP.draftTime : PHASE_TIME.draft;
+    for (const p of this.players) {
+      p.draft = this.rollDraft(p.id);
+      p.draftDone = false;
+      this.emit({ t: 'draft', pid: p.id, options: p.draft });
+    }
+  }
+
+  /** 联机选卡超时：没选的人自动拿第一张（设计文档 §8.3 ③） */
+  autoDraft() {
+    for (const p of this.players) {
+      if (this.phase !== 'draft') break;
+      if (p.draftDone || !p.draft) continue;
+      const id = p.draft[0];
+      if (id) this.pickCard(id, p.id);
+      else this.skipDraft(p.id);
+    }
+  }
+
+  /** 卡的抽中权重 = 稀有度基础权重 × 模式倍率（标准局倍率全为 1） */
+  rarityWeight(card) {
+    return RARITY[card.rarity].w * (this.mode.rarityBoost[card.rarity] ?? 1);
+  }
+
+  /**
+   * 三个方向各出 1 张；某方向抽空时从其他方向补位。
+   * 锁定的卡优先占一个位置（见 lockCard）。联机时每名玩家抽自己的。
+   */
+  rollDraft(pid = this.viewPid) {
+    const p = this.players[pid];
+    const want = this.mode.draftChoices + p.mods.draft.extraChoices;
+    // 英雄专属卡不会发给别的英雄（否则「陨石」对游侠就是一张废牌）
+    const eligible = (c) => (p.owned[c.id] || 0) < c.max && (!c.heroOnly || c.heroOnly === p.heroId);
+    const out = [];
+
+    if (p.locked) {
+      const c = CARD_BY_ID[p.locked];
+      if (c && eligible(c)) out.push(c.id);
+      else p.locked = null;
+    }
+
+    for (const dir of DIR_ORDER) {
+      if (out.length >= want) break;
+      if (out.some((id) => CARD_BY_ID[id].dir === dir)) continue;
+      const pool = CARDS.filter((c) => c.dir === dir && eligible(c) && !out.includes(c.id));
+      if (!pool.length) continue;
+      out.push(this.rng.weighted(pool.map((c) => ({ w: this.rarityWeight(c), c }))).c.id);
+    }
+    while (out.length < want) {
+      const pool = CARDS.filter((c) => eligible(c) && !out.includes(c.id));
+      if (!pool.length) break;
+      out.push(this.rng.weighted(pool.map((c) => ({ w: this.rarityWeight(c), c }))).c.id);
+    }
+    return out;
+  }
+
+  /**
+   * 某玩家完成一次选卡（选 / 跳 / 赠）。
+   * 还有额外选卡次数（精英宝箱 / 完美主义）就再抽一轮；否则标记完成。
+   * 所有人都完成才进下一波备战。
+   */
+  afterDraft(pid) {
+    const p = this.players[pid];
+    if (p.pendingDrafts > 0) {
+      p.pendingDrafts -= 1;
+      p.draft = this.rollDraft(pid);
+      this.emit({ t: 'draft', pid, options: p.draft, bonus: true });
+      return;
+    }
+    p.draft = null;
+    p.draftDone = true;
+    if (this.players.every((x) => x.draftDone)) this.nextPrep();
+  }
+
+  nextPrep() {
+    this.wave += 1;
+    this.phase = 'prep';
+    this.phaseTimer = PHASE_TIME.prep;
+    for (const p of this.players) {
+      p.ready = false;
+      p.draftDone = false;
+    }
+    // 每波备战刷新货架（第 1 波在 reset 里刷）
+    this.beginShop();
+    this.emit({ t: 'prepStart', wave: this.wave });
+  }
+
+  // ═══════════════════════════ 生成 ═══════════════════════════
+
+  /**
+   * @param {string} type 怪物类型
+   * @param {number} dist 在路径上已走的距离
+   * @param {number} hpScale 额外生命倍率
+   * @param {number} lane 走哪一路（默认第 0 路）
+   * @param {string[]|null} traits 挂哪些词条（见 config.js 的 TRAITS）
+   */
+  spawnMonster(type, dist = 0, hpScale = 1, lane = 0, traits = null) {
+    const def = MONSTERS[type];
+    const hpMul =
+      Math.pow(HP_GROWTH, this.wave - 1) *
+      hpScale *
+      this.mode.monsterHpMul *
+      this.coopHpMul *
+      // 地图难度调节器（0.13.0）：几何对通关率的影响是刀刃式的（见 CHANGELOG 0.13.0），
+      // 所以每张地图自己带一个生命倍率把难度拉回目标带。标准局 / 联机地图恒为 1。
+      this.map.hpMul *
+      this.laneHpMul(lane);
+    const p = this.map.pointAt(lane, dist);
+    const m = {
+      id: this.nextId++,
+      type,
+      lane,
+      hp: def.hp * hpMul,
+      maxHp: def.hp * hpMul,
+      dist,
+      x: p.x,
+      y: p.y,
+      dirX: p.dirX,
+      dirY: p.dirY,
+      speed: def.speed,
+      armor: def.armor || 0,
+      magicResist: def.magicResist || 0,
+      flying: !!def.flying,
+      bounty: def.bounty,
+      leak: def.leak,
+      melee: def.melee || 0,
+      r: def.r,
+      slowUntil: 0,
+      slowFactor: 0,
+      stunUntil: 0,
+      poisonStacks: 0,
+      poisonDps: 0,
+      poisonUntil: 0,
+      /** 毒是谁挂的（贡献记账 + 毒伤倍率归属） */
+      poisonOwner: 0,
+      burnUntil: 0,
+      burnDps: 0,
+      /** 灼烧是谁挂的 */
+      burnOwner: 0,
+      quakeTimer: def.quakeEvery || 0,
+      regen: def.regen || 0,
+      split: def.split || 0,
+      controlImmune: false,
+      /** 传送陷阱的免疫到期时间（0.17.0）：见 fireTrap 的防锁怪注释 */
+      warpImmuneUntil: 0,
+      traits: traits ? [...traits] : [],
+      dead: false,
+    };
+    for (const id of m.traits) {
+      const tr = TRAITS[id];
+      if (tr) tr.apply(m);
+    }
+    this.monsters.push(m);
+    return m;
+  }
+
+  updateSpawns() {
+    if (!this.spawnQueue.length) return;
+    this.spawnClock += DT;
+    while (this.spawnQueue.length && this.spawnQueue[0].t <= this.spawnClock) {
+      const s = this.spawnQueue.shift();
+      this.spawnMonster(s.type, 0, 1, s.lane ?? 0, s.traits ?? null);
+    }
+  }
+
+  // ═══════════════════════════ 索敌与伤害 ═══════════════════════════
+
+  /**
+   * 射程内最靠前（离基地最近）的目标。
+   * @param {boolean} canHitFlying 是否能打飞行怪
+   *
+   * 多路地图里各路长度可能不同，所以按 `dist / pathLen` 的**进度**比较先后，
+   * 否则塔会优先打路更长的那一路（CHANGELOG 0.5.0 留下的待办，阶段三已修）。
+   * 单路下 pathLen 是常数，排序结果与旧实现完全一致。
+   */
+  findTarget(x, y, range, canHitFlying, exclude = null) {
+    const r2 = range * range;
+    let best = null;
+    let bestProg = -1;
+    for (const m of this.monsters) {
+      if (m.dead || m === exclude) continue;
+      if (m.flying && !canHitFlying) continue;
+      if (dist2(x, y, m.x, m.y) > r2) continue;
+      const prog = m.dist / this.map.lanes[m.lane].pathLen;
+      if (prog > bestProg) {
+        best = m;
+        bestProg = prog;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * 距某点最近、且不在 exclude 里的敌人（电磁塔的电弧跳跃用，0.17.0）。
+   * 与 findTarget 的区别：findTarget 挑「离基地最近」的，电弧跳跃要挑「离上一个目标最近」的。
+   */
+  nearestMonster(from, exclude, radius, canHitFlying) {
+    const r2 = radius * radius;
+    let best = null;
+    let bestD = Infinity;
+    for (const m of this.monsters) {
+      if (m.dead || exclude.includes(m)) continue;
+      if (m.flying && !canHitFlying) continue;
+      const d = dist2(m.x, m.y, from.x, from.y);
+      if (d > r2 || d >= bestD) continue;
+      bestD = d;
+      best = m;
+    }
+    return best;
+  }
+
+  /**
+   * @param {'phys'|'magic'|'poison'|'true'} type phys 受护甲减免；magic / poison 受魔抗减免；
+   *        true 无视一切抗性（献祭光环这类「按最大生命扣血」用）
+   * @param {'hero'|'tower'|'dot'|'zone'} src 伤害来源，影响赏金归属与吸血
+   * @param {number} pid 伤害归属的玩家（贡献记账 + 该玩家的英雄 / 塔 mods）
+   */
+  dealDamage(m, amount, type, src, pid = this.viewPid) {
+    if (m.dead || amount <= 0) return 0;
+    const p = this.players[pid];
+    let d = amount;
+    if (type !== 'true') {
+      // 「破甲之刃」：英雄伤害无视一部分抗性
+      const pen = src === 'hero' ? p.mods.hero.armorPen : 0;
+      if (type === 'phys') d *= 1 - m.armor * (1 - pen);
+      else d *= 1 - m.magicResist * (1 - pen);
+    }
+    if (src === 'hero' && p.mods.hero.eliteDmg > 0) {
+      const def = MONSTERS[m.type];
+      if (def.elite || def.boss) d *= 1 + p.mods.hero.eliteDmg;
+    }
+    if (p.mods.tower.resonance && this.time < m.slowUntil && m.poisonStacks > 0) {
+      d *= p.mods.tower.resonanceMul;
+    }
+    m.hp -= d;
+    this.stats.damage += d;
+    p.stats.damage += d;
+    if (m.hp <= 0) this.killMonster(m, src, pid);
+    return d;
+  }
+
+  killMonster(m, src, pid = this.viewPid) {
+    if (m.dead) return;
+    m.dead = true;
+    m.hp = 0;
+    this.stats.kills += 1;
+
+    const p = this.players[pid];
+    p.stats.kills += 1;
+    if (src === 'hero') p.stats.heroKills += 1;
+    else if (src === 'tower') p.stats.towerKills += 1;
+
+    let bounty = m.bounty * this.econMods.bountyMul;
+    if (src === 'hero') bounty *= p.mods.hero.killBountyMul;
+    const def = MONSTERS[m.type];
+    if (def.elite || def.boss) bounty += this.econMods.eliteBounty;
+    bounty = Math.round(bounty);
+    this.gold += bounty;
+    this.stats.goldEarned += bounty;
+    p.stats.goldEarned += bounty;
+    this.emit({ t: 'gold', x: m.x, y: m.y, amount: bounty });
+
+    const h = p.hero;
+    if (src === 'hero' && p.mods.hero.lifesteal > 0 && !h.dead) {
+      h.hp = Math.min(this.heroMaxHp(pid), h.hp + this.heroMaxHp(pid) * p.mods.hero.lifesteal);
+    }
+
+    // 「连杀奖励」：英雄在窗口内连杀到指定数量
+    if (src === 'hero' && this.econMods.killstreak) {
+      if (this.time > h.streakUntil) h.streak = 0;
+      h.streak += 1;
+      h.streakUntil = this.time + KILLSTREAK.window;
+      if (h.streak >= KILLSTREAK.count) {
+        h.streak = 0;
+        const bonus = this.econDiv(KILLSTREAK.gold);
+        this.gold += bonus;
+        this.stats.goldEarned += bonus;
+        p.stats.goldEarned += bonus;
+        this.emit({ t: 'gold', x: h.x, y: h.y - 20, amount: bonus, streak: true });
+      }
+    }
+
+    if (m.split > 0) {
+      for (let i = 0; i < m.split; i++) {
+        this.spawnMonster('grunt', Math.max(0, m.dist - i * 5), 1, m.lane);
+      }
+    }
+
+    // 「烈焰」羁绊 II：灼烧中的敌人死亡时爆炸
+    if (p.mods.tower.burnExplode && this.time < m.burnUntil) {
+      const fx = SYNERGY_FX.burnExplode;
+      const r2 = fx.radius * fx.radius;
+      this.emit({ t: 'boom', x: m.x, y: m.y, r: fx.radius, kind: 'fire' });
+      for (const o of this.monsters) {
+        if (o.dead || o === m) continue;
+        if (dist2(o.x, o.y, m.x, m.y) > r2) continue;
+        this.dealDamage(o, fx.dmg, 'magic', 'tower', pid);
+      }
+    }
+
+    // 「霜冻」羁绊 II：被减速的敌人死亡时冻结周围
+    if (p.mods.tower.frostNova && this.time < m.slowUntil) {
+      const fx = SYNERGY_FX.frostNova;
+      const r2 = fx.radius * fx.radius;
+      this.emit({ t: 'freeze', x: m.x, y: m.y, r: fx.radius });
+      for (const o of this.monsters) {
+        if (o.dead || o === m || o.controlImmune) continue;
+        if (dist2(o.x, o.y, m.x, m.y) > r2) continue;
+        o.stunUntil = Math.max(o.stunUntil, this.time + fx.dur);
+      }
+    }
+
+    if (def.blast) {
+      const r2 = def.blast * def.blast;
+      for (const t of this.towers) {
+        if (dist2(t.x, t.y, m.x, m.y) <= r2) t.stunUntil = this.time + def.blastStun;
+      }
+      this.emit({ t: 'boom', x: m.x, y: m.y, r: def.blast, kind: 'bomb' });
+    }
+
+    if (def.elite) {
+      // 精英宝箱：击杀者多一次选卡
+      p.pendingDrafts += 1;
+      this.emit({ t: 'chest', x: m.x, y: m.y, pid });
+    }
+
+    if (m.poisonStacks > 0 && p.mods.tower.poisonSpread) {
+      const r2 = 100 * 100;
+      for (const o of this.monsters) {
+        if (o.dead || o === m) continue;
+        if (dist2(o.x, o.y, m.x, m.y) > r2) continue;
+        o.poisonStacks = Math.max(o.poisonStacks, m.poisonStacks);
+        o.poisonDps = Math.max(o.poisonDps, m.poisonDps);
+        o.poisonUntil = Math.max(o.poisonUntil, this.time + 4);
+        o.poisonOwner = pid;
+      }
+    }
+
+    this.emit({ t: 'death', x: m.x, y: m.y, r: m.r, monsterType: m.type });
+  }
+
+  applySlow(m, factor, dur, pid = this.viewPid) {
+    if (m.dead || m.controlImmune) return;
+    // 「霜冻」羁绊 I：所有减速效果额外加成（封顶 80%）
+    const f = Math.min(0.8, factor + this.players[pid].mods.tower.slowBonus);
+    if (this.time >= m.slowUntil || f >= m.slowFactor) {
+      m.slowFactor = f;
+      m.slowUntil = this.time + dur;
+    }
+  }
+
+  applyPoison(m, dps, maxStacks, dur, pid = this.viewPid) {
+    if (m.dead) return;
+    m.poisonStacks = Math.min(maxStacks, m.poisonStacks + 1);
+    m.poisonDps = dps * this.players[pid].mods.tower.poisonDmgMul;
+    m.poisonUntil = this.time + dur;
+    m.poisonOwner = pid;
+  }
+
+  // ═══════════════════════════ 英雄 ═══════════════════════════
+
+  updateHero(p) {
+    const h = p.hero;
+    if (h.dead) {
+      h.reviveTimer -= DT;
+      if (h.reviveTimer <= 0) this.doRevive(p);
+      return;
+    }
+    const mh = p.mods.hero;
+
+    const dx = h.tx - h.x;
+    const dy = h.ty - h.y;
+    const d = Math.hypot(dx, dy);
+    const step = this.heroDef(p.id).speed * mh.speedMul * DT;
+    if (d > 1) {
+      const s = Math.min(d, step);
+      h.x += (dx / d) * s;
+      h.y += (dy / d) * s;
+      h.moving = d > step;
+      if (h.moving) h.lastMoveAt = this.time;
+    } else {
+      h.moving = false;
+    }
+
+    h.qCd = Math.max(0, h.qCd - DT);
+    h.wCd = Math.max(0, h.wCd - DT);
+    h.rCd = Math.max(0, h.rCd - DT);
+
+    // 「献祭光环」：周围敌人每秒损失一定比例的最大生命
+    if (mh.sacrifice) {
+      const r2 = SACRIFICE.radius * SACRIFICE.radius;
+      for (const m of this.monsters) {
+        if (m.dead) continue;
+        if (dist2(m.x, m.y, h.x, h.y) > r2) continue;
+        const k = MONSTERS[m.type].boss ? 0.5 : 1;
+        this.dealDamage(m, m.maxHp * SACRIFICE.pct * k * DT, 'true', 'hero', p.id);
+      }
+    }
+
+    h.cd -= DT;
+    if (h.cd <= 0) {
+      const t = this.findTarget(h.x, h.y, this.heroDef(p.id).range, true);
+      if (t) {
+        h.cd = 1 / this.heroRate(p.id);
+        this.heroAttack(p, t);
+      } else {
+        h.cd = 0;
+      }
+    }
+
+    if (mh.summon) {
+      h.summonTimer -= DT;
+      if (h.summonTimer <= 0) {
+        h.summonTimer = 20;
+        this.clones.push({
+          id: this.nextId++,
+          owner: p.id,
+          x: h.x + (this.rng.next() - 0.5) * 60,
+          y: h.y + (this.rng.next() - 0.5) * 60,
+          cd: 0,
+          until: this.time + 15,
+        });
+        this.emit({ t: 'summon', x: h.x, y: h.y, pid: p.id });
+      }
+    }
+  }
+
+  heroAttack(p, t) {
+    const h = p.hero;
+    const mh = p.mods.hero;
+    let dmg = this.heroAtk(p.id);
+    const crit = mh.critChance > 0 && this.rng.chance(mh.critChance);
+    if (crit) dmg *= mh.critMul;
+    this.emit({ t: 'tracer', x1: h.x, y1: h.y, x2: t.x, y2: t.y, kind: 'hero', crit });
+    this.dealDamage(t, dmg, this.heroDef(p.id).dmgType, 'hero', p.id);
+    // 「连射」：普攻有几率立刻再来一箭（目标死了就顺势打下一个最靠前的）
+    if (mh.extraShotChance > 0 && this.rng.chance(mh.extraShotChance)) {
+      const t2 = t.dead ? this.findTarget(h.x, h.y, this.heroDef(p.id).range, true) : t;
+      if (t2) {
+        this.emit({ t: 'tracer', x1: h.x, y1: h.y, x2: t2.x, y2: t2.y, kind: 'hero' });
+        this.dealDamage(t2, this.heroAtk(p.id), this.heroDef(p.id).dmgType, 'hero', p.id);
+      }
+    }
+    // 「重锤」：普攻有几率击晕（概率随层数叠加，各自独立判定一次）
+    if (mh.stunChance > 0 && !t.dead && !t.controlImmune && this.rng.chance(mh.stunChance)) {
+      t.stunUntil = Math.max(t.stunUntil, this.time + HERO_CARD.hammerStun.dur);
+      this.emit({ t: 'freeze', x: t.x, y: t.y, r: 12 });
+    }
+    h.attackCount += 1;
+    if (mh.chainLightning && h.attackCount % 4 === 0) {
+      this.chainLightning(p, t, dmg * 0.8, 4);
+    }
+  }
+
+  chainLightning(p, first, dmg, jumps) {
+    const hit = new Set([first.id]);
+    let cur = first;
+    const r2 = 180 * 180;
+    for (let i = 0; i < jumps; i++) {
+      let best = null;
+      let bd = r2;
+      for (const m of this.monsters) {
+        if (m.dead || hit.has(m.id)) continue;
+        const d = dist2(cur.x, cur.y, m.x, m.y);
+        if (d < bd) {
+          bd = d;
+          best = m;
+        }
+      }
+      if (!best) break;
+      hit.add(best.id);
+      this.emit({ t: 'tracer', x1: cur.x, y1: cur.y, x2: best.x, y2: best.y, kind: 'chain' });
+      this.dealDamage(best, dmg, this.heroDef(p.id).dmgType, 'hero', p.id);
+      cur = best;
+    }
+  }
+
+  updateClones() {
+    if (!this.clones.length) return;
+    for (const c of this.clones) {
+      if (this.time >= c.until) {
+        c.done = true;
+        continue;
+      }
+      c.cd -= DT;
+      if (c.cd > 0) continue;
+      const t = this.findTarget(c.x, c.y, this.heroDef(c.owner ?? 0).range, true);
+      if (!t) {
+        c.cd = 0;
+        continue;
+      }
+      const p = this.players[c.owner ?? 0];
+      c.cd = 1 / this.heroDef(c.owner ?? 0).rate;
+      this.emit({ t: 'tracer', x1: c.x, y1: c.y, x2: t.x, y2: t.y, kind: 'clone' });
+      this.dealDamage(t, this.heroAtk(p.id) * p.mods.hero.cloneAtkMul, this.heroDef(p.id).dmgType, 'hero', p.id);
+    }
+    this.clones = this.clones.filter((c) => !c.done);
+  }
+
+  heroDown(p = this.me) {
+    const h = p.hero;
+    if (h.dead) return;
+    // 「守护图腾」：每波首次致命伤害免死并回复 50% 生命
+    if (p.mods.hero.totem && !h.totemUsed) {
+      h.totemUsed = true;
+      h.hp = this.heroMaxHp(p.id) * 0.5;
+      this.emit({ t: 'totem', x: h.x, y: h.y, pid: p.id });
+      return;
+    }
+    h.dead = true;
+    h.hp = 0;
+    h.moving = false;
+    h.reviveTimer = this.heroDef(p.id).reviveTime * p.mods.hero.reviveMul;
+    p.stats.heroDowns += 1;
+    this.emit({ t: 'heroDown', x: h.x, y: h.y, pid: p.id });
+  }
+
+  doRevive(p = this.me) {
+    const h = p.hero;
+    h.dead = false;
+    h.reviveTimer = 0;
+    h.hp = this.heroMaxHp(p.id);
+    h.reviveCount += 1;
+    p.stats.revives += 1;
+    this.emit({ t: 'heroRevive', x: h.x, y: h.y, pid: p.id });
+  }
+
+  // ═══════════════════════════ 塔 ═══════════════════════════
+
+  updateTowers() {
+    const auraR2 = COMMANDER_RADIUS * COMMANDER_RADIUS;
+
+    for (const t of this.towers) {
+      if (this.time < t.stunUntil) continue;
+      // 辅助塔不攻击，只提供光环（产金在 endWave 结算）
+      if (t.type === 'support') continue;
+
+      const owner = this.players[t.owner ?? 0];
+      const mt = owner.mods.tower;
+      let rateMul = mt.atkSpeedMul;
+      if (this.time < t.quakeUntil) rateMul *= t.quakeRate;
+      // 「指挥官」：英雄卡，只加速自己的塔
+      const h = owner.hero;
+      const aura = owner.mods.hero.commanderAura;
+      if (aura > 0 && !h.dead && dist2(t.x, t.y, h.x, h.y) <= auraR2) rateMul *= 1 + aura;
+      const sup = this.supportAuraAt(t.x, t.y, t, t.owner ?? 0);
+      if (sup > 0) rateMul *= 1 + sup;
+      // 「战吼」（守卫 W）：范围内自己的塔攻速 ×rateMul
+      const roar = this.roarMul(t.x, t.y, t.owner ?? 0);
+      if (roar > 1) rateMul *= roar;
+
+      t.cd -= DT * rateMul;
+      if (t.cd > 0) continue;
+
+      const def = TOWERS[t.type];
+      const st = this.towerStats(t);
+
+      // 传送陷阱（0.17.0）：没有目标也照常空转，所以「充能」和「开火」要分开写。
+      // 它一样吃攻速类加成（辅助塔 / 战吼 / 攻速矩阵），这是它唯一的数值成长路线。
+      if (t.type === 'trap') {
+        if (this.fireTrap(t, st)) t.cd = st.recharge;
+        else t.cd = 0;
+        continue;
+      }
+
+      const target = this.findTarget(t.x, t.y, st.range, def.canHitFlying);
+      if (!target) {
+        t.cd = 0;
+        continue;
+      }
+      t.cd = 1 / def.rate;
+      t.aimX = target.x;
+      t.aimY = target.y;
+      this.towerAttack(t, st, def, target);
+    }
+  }
+
+  towerAttack(t, st, def, target) {
+    const pid = t.owner ?? 0;
+    const mt = this.players[pid].mods.tower;
+    if (t.type === 'arrow') {
+      const targets = [target];
+      if (mt.arrowDouble) {
+        const second = this.findTarget(t.x, t.y, st.range, def.canHitFlying, target);
+        if (second) targets.push(second);
+      }
+      for (const tg of targets) {
+        let dmg = st.dmg;
+        const crit = t.level >= 3 && this.rng.chance(TOWER_LV3.arrow.critChance);
+        if (crit) dmg *= TOWER_LV3.arrow.critMul;
+        this.emit({ t: 'tracer', x1: t.x, y1: t.y, x2: tg.x, y2: tg.y, kind: 'arrow', crit });
+        this.dealDamage(tg, dmg, 'phys', 'tower', pid);
+        if (mt.arrowBurn) {
+          tg.burnDps = Math.max(tg.burnDps, ARROW_BURN.dps * TOWER_LEVEL_MUL[t.level - 1] * mt.burnMul);
+          tg.burnUntil = Math.max(tg.burnUntil, this.time + ARROW_BURN.dur);
+          tg.burnOwner = pid;
+        }
+      }
+      return;
+    }
+
+    if (t.type === 'sniper') {
+      // 狙击塔（0.17.0）：单体 · 超远 · 对 Boss 双倍；3 级穿甲弹改成 true 伤害（无视一切抗性）
+      const isBoss = !!MONSTERS[target.type].boss;
+      const dmg = isBoss ? st.dmg * def.bossMul : st.dmg;
+      this.emit({
+        t: 'tracer',
+        x1: t.x,
+        y1: t.y,
+        x2: target.x,
+        y2: target.y,
+        kind: 'sniper',
+        boss: isBoss,
+      });
+      this.dealDamage(target, dmg, st.pierce ? 'true' : 'phys', 'tower', pid);
+      return;
+    }
+
+    if (t.type === 'emp') {
+      // 电磁塔（0.17.0）：电弧连锁。先把整条链找出来，再逐个结算——
+      // 否则第一个目标被电死之后，跳跃就断在「已经死掉的点」上。
+      const chained = [target];
+      for (let i = 1; i < st.chain; i++) {
+        const next = this.nearestMonster(chained[i - 1], chained, st.jumpR, def.canHitFlying);
+        if (!next) break;
+        chained.push(next);
+      }
+      let fx = t.x;
+      let fy = t.y;
+      for (const m of chained) {
+        this.emit({ t: 'tracer', x1: fx, y1: fy, x2: m.x, y2: m.y, kind: 'arc' });
+        this.dealDamage(m, st.dmg, 'magic', 'tower', pid);
+        // 瘫痪 = 停移动，与冰塔冻结完全同义（不打断近战），见 config.js 的 emp.stun
+        if (!m.dead && !m.controlImmune) {
+          m.stunUntil = Math.max(m.stunUntil, this.time + st.stun);
+          this.emit({ t: 'stun', x: m.x, y: m.y });
+        }
+        fx = m.x;
+        fy = m.y;
+      }
+      return;
+    }
+
+    if (t.type === 'cannon') {
+      this.emit({ t: 'tracer', x1: t.x, y1: t.y, x2: target.x, y2: target.y, kind: 'shell' });
+      this.emit({ t: 'boom', x: target.x, y: target.y, r: st.aoe, kind: 'shell' });
+      const r2 = st.aoe * st.aoe;
+      for (const m of this.monsters) {
+        if (m.dead || m.flying) continue;
+        if (dist2(m.x, m.y, target.x, target.y) > r2) continue;
+        this.dealDamage(m, st.dmg, 'phys', 'tower', pid);
+        if (mt.cannonSlow) this.applySlow(m, CANNON_SLOW.factor, CANNON_SLOW.dur, pid);
+      }
+      return;
+    }
+
+    if (t.type === 'ice') {
+      this.emit({ t: 'tracer', x1: t.x, y1: t.y, x2: target.x, y2: target.y, kind: 'ice' });
+      this.dealDamage(target, st.dmg, 'phys', 'tower', pid);
+      this.applySlow(target, st.slow, st.slowDur, pid);
+      // 「剧毒冰刺」：冰塔命中叠 1 层毒
+      if (mt.venomIce && !target.dead) {
+        const cap = TOWERS.poison.poisonStacks + mt.poisonMaxStacks + (t.level >= 3 ? TOWER_LV3.poison.extraStacks : 0);
+        this.applyPoison(target, VENOM_ICE.dps, cap, VENOM_ICE.dur, pid);
+      }
+      if (
+        t.level >= 3 &&
+        !target.dead &&
+        !target.controlImmune &&
+        this.rng.chance(TOWER_LV3.ice.freezeChance)
+      ) {
+        target.stunUntil = this.time + TOWER_LV3.ice.freezeDur;
+        this.emit({ t: 'freeze', x: target.x, y: target.y });
+      }
+      return;
+    }
+
+    if (t.type === 'poison') {
+      this.emit({ t: 'tracer', x1: t.x, y1: t.y, x2: target.x, y2: target.y, kind: 'poison' });
+      this.applyPoison(target, st.poisonDps, st.poisonStacks, def.poisonDur, pid);
+    }
+  }
+
+  /**
+   * 传送陷阱（0.17.0）：把范围内所有地面敌人沿路径往回推。
+   *
+   * 与其它塔的区别：它可能**一次命中一片**，而且没有目标时不该进冷却，
+   * 所以独立成一个方法而不是塞进 towerAttack（那个方法的契约是「打一个目标」）。
+   *
+   * @returns 是否真的推到了至少一个敌人（没推到就不进充能）
+   */
+  fireTrap(t, st) {
+    const pathLen = this.map.lanes[t.lane].pathLen;
+    const r2 = st.range * st.range;
+    const hits = [];
+    for (const m of this.monsters) {
+      if (m.dead || m.flying) continue;
+      if (m.dist <= 0) continue;
+      if (dist2(m.x, m.y, t.x, t.y) > r2) continue;
+      // 同一敌人 TRAP_IMMUNE 秒内只吃一次传送。没有这条时，慢速怪（尤其是 Boss）
+      // 会陷入「推进程 → 被推回去 → 15 秒后又进范围」的死循环，等于永久锁血。
+      if (this.time < m.warpImmuneUntil) continue;
+      hits.push(m);
+    }
+    if (!hits.length) return false;
+    // 只推最靠前的 maxTargets 个：一推一片等于给整波怪同时续命，
+    // 实测会把一局从 6.6 分钟拉到 15.9 分钟（见 config.js 的 TOWERS.trap 注释）。
+    hits.sort((a, b) => b.dist - a.dist);
+    for (const m of hits.slice(0, TOWERS.trap.maxTargets)) {
+      const back = pathLen * (MONSTERS[m.type].boss ? TOWERS.trap.bossPush : st.push);
+      const x0 = m.x;
+      const y0 = m.y;
+      m.dist = Math.max(0, m.dist - back);
+      const p = this.map.pointAt(m.lane, m.dist);
+      m.x = p.x;
+      m.y = p.y;
+      m.dirX = p.dirX;
+      m.dirY = p.dirY;
+      m.warpImmuneUntil = this.time + TRAP_IMMUNE;
+      this.emit({ t: 'warp', x: x0, y: y0, tx: p.x, ty: p.y });
+    }
+    return true;
+  }
+
+  // ═══════════════════════════ 弹道与区域 ═══════════════════════════
+
+  updateProjectiles() {
+    if (!this.projectiles.length) return;
+    for (const p of this.projectiles) {
+      const dx = p.tx - p.x;
+      const dy = p.ty - p.y;
+      const d = Math.hypot(dx, dy);
+      const step = p.speed * DT;
+      if (d <= step) {
+        p.x = p.tx;
+        p.y = p.ty;
+        this.resolveProjectile(p);
+        p.done = true;
+      } else {
+        p.x += (dx / d) * step;
+        p.y += (dy / d) * step;
+      }
+    }
+    this.projectiles = this.projectiles.filter((p) => !p.done);
+  }
+
+  resolveProjectile(p) {
+    const pid = p.owner ?? 0;
+    const power = this.skillPower(pid);
+    this.emit({ t: 'boom', x: p.x, y: p.y, r: p.radius, kind: 'fire' });
+    const r2 = p.radius * p.radius;
+    for (const m of this.monsters) {
+      if (m.dead) continue;
+      if (dist2(m.x, m.y, p.x, p.y) > r2) continue;
+      this.dealDamage(m, p.dmg * power, 'magic', 'hero', pid);
+    }
+    if (!p.split) return;
+    // 分裂火球：朝附近最多 3 个敌人各扔一个小火球
+    const near = this.monsters
+      .filter((m) => !m.dead && dist2(m.x, m.y, p.x, p.y) <= 180 * 180)
+      .slice(0, 3);
+    for (const m of near) {
+      this.projectiles.push({
+        id: this.nextId++,
+        kind: 'fireball',
+        owner: pid,
+        small: true,
+        x: p.x,
+        y: p.y,
+        tx: m.x,
+        ty: m.y,
+        speed: p.speed,
+        dmg: p.dmg * 0.6,
+        radius: p.radius * 0.6,
+        split: false,
+      });
+    }
+  }
+
+  updateZones() {
+    if (!this.zones.length) return;
+    for (const z of this.zones) {
+      const pid = z.owner ?? 0;
+      const power = this.skillPower(pid);
+      if (this.time >= z.until) {
+        z.done = true;
+        if (z.kind === 'meteor') {
+          this.emit({ t: 'boom', x: z.x, y: z.y, r: z.radius, kind: 'meteor' });
+          const r2 = z.radius * z.radius;
+          for (const m of this.monsters) {
+            if (m.dead) continue;
+            if (dist2(m.x, m.y, z.x, z.y) > r2) continue;
+            this.dealDamage(m, z.dmg * power, 'magic', 'hero', pid);
+          }
+        }
+        continue;
+      }
+      if (z.kind === 'firestorm' || z.kind === 'rain') {
+        // 烈焰风暴是魔法伤害，箭雨是物理伤害（吃护甲、不吃魔抗）
+        const type = z.kind === 'rain' ? 'phys' : 'magic';
+        const r2 = z.radius * z.radius;
+        for (const m of this.monsters) {
+          if (m.dead) continue;
+          if (dist2(m.x, m.y, z.x, z.y) > r2) continue;
+          this.dealDamage(m, z.dps * power * DT, type, 'hero', pid);
+          // 「霜矢」：区域里持续减速（每帧刷新，离开区域自然过期）
+          if (z.slow && !m.dead) this.applySlow(m, z.slow.factor, z.slow.dur, pid);
+        }
+      } else if (z.kind === 'crater') {
+        // 「余震」：只有减速，没有伤害
+        const r2 = z.radius * z.radius;
+        for (const m of this.monsters) {
+          if (m.dead) continue;
+          if (dist2(m.x, m.y, z.x, z.y) > r2) continue;
+          this.applySlow(m, z.slow.factor, z.slow.dur, pid);
+        }
+      }
+      // roar 没有每帧效果：它是「范围内自己的塔攻速 ×rateMul」，由 updateTowers 读
+    }
+    this.zones = this.zones.filter((z) => !z.done);
+  }
+
+  /**
+   * 某座塔额外吃的「战吼」攻速倍率（取范围内最强的一个，不叠加）。
+   * 只算**同一个玩家**的战吼——增益不跨路（和辅助塔光环同一条规则）。
+   */
+  roarMul(x, y, pid = this.viewPid) {
+    let best = 1;
+    for (const z of this.zones) {
+      if (z.kind !== 'roar' || z.owner !== pid) continue;
+      if (dist2(x, y, z.x, z.y) > z.radius * z.radius) continue;
+      best = Math.max(best, z.rateMul || 1);
+    }
+    return best;
+  }
+
+  // ═══════════════════════════ 怪物 ═══════════════════════════
+
+  updateMonsters() {
+    const meleeR2 = MELEE_RADIUS * MELEE_RADIUS;
+
+    // 「狂暴」词条：带该词条的怪物给周围敌人加速（先收集，避免循环里反复扫）
+    const hasteSrc = this.monsters.filter((m) => !m.dead && m.traits.includes('frenzy_aura'));
+    const hasteFx = TRAITS.frenzy_aura;
+    const hasteR2 = hasteFx.auraRadius * hasteFx.auraRadius;
+
+    for (const m of this.monsters) {
+      if (m.dead) continue;
+      const def = MONSTERS[m.type];
+
+      // 持续伤害（毒 / 灼烧都记在挂它的人名下）
+      if (m.poisonStacks > 0 && this.time < m.poisonUntil) {
+        this.dealDamage(m, m.poisonDps * m.poisonStacks * DT, 'poison', 'dot', m.poisonOwner ?? 0);
+        if (m.dead) continue;
+      }
+      if (this.time < m.burnUntil) {
+        this.dealDamage(m, m.burnDps * DT, 'magic', 'dot', m.burnOwner ?? 0);
+        if (m.dead) continue;
+      }
+      if (m.regen) m.hp = Math.min(m.maxHp, m.hp + m.maxHp * m.regen * DT);
+
+      // 治疗光环
+      if (def.heal) {
+        const r2 = def.healRadius * def.healRadius;
+        for (const o of this.monsters) {
+          if (o.dead) continue;
+          if (dist2(o.x, o.y, m.x, m.y) > r2) continue;
+          o.hp = Math.min(o.maxHp, o.hp + def.heal * DT);
+        }
+      }
+
+      // Boss 震地
+      if (def.quakeEvery) {
+        m.quakeTimer -= DT;
+        if (m.quakeTimer <= 0) {
+          m.quakeTimer = def.quakeEvery;
+          for (const t of this.towers) {
+            t.quakeUntil = this.time + def.quakeDur;
+            t.quakeRate = def.quakeRate;
+          }
+          this.emit({ t: 'quake', x: m.x, y: m.y });
+        }
+      }
+
+      // 贴身攻击英雄（多英雄：谁在近战范围内就打谁）
+      let heroFell = false;
+      if (m.melee > 0) {
+        for (const p of this.players) {
+          const h = p.hero;
+          if (h.dead) continue;
+          if (dist2(m.x, m.y, h.x, h.y) > meleeR2) continue;
+          h.hp -= m.melee * DT * p.mods.hero.dmgTakenMul;
+          h.lastHitAt = this.time;
+          if (h.hp <= 0) {
+            this.heroDown(p);
+            // 「守护图腾」免死时英雄没死，不能中断循环
+            if (h.dead) {
+              heroFell = true;
+              break;
+            }
+          }
+        }
+      }
+      if (heroFell) break;
+
+      // 移动
+      if (this.time >= m.stunUntil) {
+        let f = this.time < m.slowUntil ? 1 - m.slowFactor : 1;
+        if (f === 1 && hasteSrc.length) {
+          for (const s of hasteSrc) {
+            if (s === m || s.dead) continue;
+            if (dist2(s.x, s.y, m.x, m.y) <= hasteR2) {
+              f *= 1 + hasteFx.auraSpeed;
+              break;
+            }
+          }
+        }
+        m.dist += m.speed * f * DT;
+      }
+      const lane = this.map.lanes[m.lane];
+      const p = this.map.pointAt(m.lane, m.dist);
+      m.x = p.x;
+      m.y = p.y;
+      m.dirX = p.dirX;
+      m.dirY = p.dirY;
+
+      // 漏怪：共享基地血量，扣在守这一路的人头上（贡献记账）
+      if (m.dist >= lane.pathLen) {
+        m.dead = true;
+        this.baseHp -= m.leak;
+        this.waveLeaks += 1;
+        this.stats.leaks += 1;
+        // 漏怪：共享基地血量，扣在守这一路的人头上（贡献记账）。
+        // 单机多路（Plus）没有 `players[1]`，所以记在 0 号玩家头上（0.22.0）。
+        const owner = this.players[m.lane] || this.players[0];
+        if (owner) owner.stats.leaks += 1;
+        this.emit({ t: 'leak', x: m.x, y: m.y, dmg: m.leak, monsterType: m.type, lane: m.lane });
+        if (this.baseHp <= 0) {
+          this.baseHp = 0;
+          this.phase = 'defeat';
+          this.result = 'defeat';
+          this.emit({ t: 'defeat' });
+          break;
+        }
+      }
+    }
+
+    this.monsters = this.monsters.filter((m) => !m.dead);
+  }
+}

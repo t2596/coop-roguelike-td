@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>地图预览 · 联机 1–4 路 / Plus</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #2c2c2a; overflow: hidden; }
+  #cv { display: block; width: 100vw; height: 100vh; touch-action: none; }
+  .hint {
+    position: fixed; left: 12px; top: 10px; z-index: 2; color: #f4f2ec;
+    font: 600 13px/1.55 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+    opacity: .9; text-shadow: 0 1px 3px rgba(0, 0, 0, .55);
+  }
+  .hint b { color: #FAC775; }
+  .hint a { color: #9AD0F5; text-decoration: none; margin-right: 8px; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div class="hint" id="hint"></div>
+<script type="module">
+// 地图预览页（0.24.0）：开发工具，不是游戏入口。
+//
+// 为什么需要它：联机地图是**按人数算出来的**（coopMapDef），要看 3 人局的 T 形必须开一个 3 人房间，
+// 而 `shot.mjs` 只能跑单机。这里直接构造真实的 Game（不同人数 / 模式），用**同一个 Renderer**
+// 画地形、路径、塔位、出生门和城堡，一眼就能看出「门在哪、家在哪」。
+//
+// 用法：tools/map-preview.html?coop=3   （coop=1..4；不带参数 = Plus 模式）
+//       tools/map-preview.html?map=serpent  （单机选图）
+import { Game } from '../src/sim/game.js';
+import { Renderer } from '../src/render/renderer.js';
+
+const q = new URLSearchParams(location.search);
+const coop = Number(q.get('coop') || 0);
+const mapId = q.get('map');
+const mode = q.get('mode') || 'standard';
+
+const opts = coop ? { players: coop } : { mode, map: mapId || undefined };
+const game = new Game({ seed: 20261205, ...opts });
+
+const canvas = document.getElementById('cv');
+const renderer = new Renderer(canvas);
+renderer.setMap(game.map);
+renderer.resize();
+
+// 可选：?zoom=2.4 把相机放大到指定倍率（验「画布外危险指示」用）
+const zoom = Number(q.get('zoom') || 0);
+if (zoom > 1) renderer.zoomTo(zoom);
+
+// 可选：?spawn=0.7,0.85 在每路这些「路程进度」上摆几只怪（怪站在那里不动，因为不跑 tick）
+if (q.get('spawn')) {
+  const list = String(q.get('spawn')).split(',').map(Number).filter((v) => v >= 0 && v <= 1);
+  for (const lane of game.map.lanes) {
+    for (const t of list) game.spawnMonster('grunt', lane.pathLen * t, 1, lane.id);
+  }
+}
+
+const labels = coop ? [`联机 ${coop} 人`] : [mode === 'plus' ? 'Plus（单机双路）' : `单机 · ${game.map.name}`];
+labels.push(`${game.map.w}×${game.map.h}`, `${game.map.lanes.length} 路`, `${game.map.slots.length} 塔位`);
+document.getElementById('hint').innerHTML =
+  `<b>地图预览</b> · ${labels.join(' · ')}<br>` +
+  [1, 2, 3, 4].map((n) => `<a href="?coop=${n}">${n} 人</a>`).join('') +
+  `<a href="?mode=plus">Plus</a><a href="?map=standard">标准</a>` +
+  `<a href="?map=serpent">蛇径</a><a href="?map=crossroads">交叉口</a><a href="?map=gauntlet">隘口</a>`;
+
+// 画一帧：地形 + 路径 + 塔位 + 门 + 城堡（不跑 tick，所以没有怪物）
+function frame(now) {
+  renderer.draw(game, 1 / 60, now / 1000);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

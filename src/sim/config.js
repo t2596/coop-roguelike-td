@@ -1,0 +1,1190 @@
+// 全部数值集中在这里。调平衡只改这个文件。
+// 数值依据见「联机肉鸽塔防-设计文档.md」§3 §4 §5 §7 §10。
+
+export const TICK_RATE = 20;
+export const DT = 1 / TICK_RATE;
+
+// ───────────────────────── 基地与阶段 ─────────────────────────
+
+export const BASE_HP = 20;
+
+/** 各阶段持续时间（秒）。draft 在单机不计时，联机时用 20s 窗口。 */
+export const PHASE_TIME = {
+  prep: 25,
+  settle: 3,
+  draft: 20,
+};
+
+// ───────────────────────── 经济 ─────────────────────────
+
+export const ECON = {
+  startGold: 300,
+  /** 每波结算奖励 = waveBase + wave * wavePerWave */
+  waveBase: 60,
+  wavePerWave: 8,
+  /** 利息：每波结算按存款比例发放，这是资源卡的价值来源 */
+  interestRate: 0.1,
+  interestCap: 60,
+  sellRefund: 0.7,
+  skipDraftGold: 40,
+  rerollsPerRun: 2,
+  reviveCostBase: 80,
+  reviveCostStep: 40,
+  /** 12 个塔位中，基础上限 8 个，「扩建」卡每次 +2 */
+  baseSlotCap: 8,
+};
+
+// ───────────────────────── 英雄 ─────────────────────────
+//
+// 三名英雄（设计文档 §3.4）。**英雄是每名玩家自己的**，联机时每人选一个。
+//
+// 技能用 `kind` 区分结算方式（实现见 game.js 的 cast()）：
+//   fireball    投掷弹道，命中后范围伤害（烈焰术士 Q）
+//   firestorm   目标点持续区域（烈焰术士 W）
+//   multishot   瞬间对射程内最多 N 个目标各射一箭（游侠 Q）
+//   rain        目标点持续区域，物理伤害（游侠 W）
+//   quake       以自己为中心的范围伤害 + 眩晕（守卫 Q）
+//   roar        以自己为中心的增益区域，加速范围内自己的塔（守卫 W，不需要目标）
+//
+// `dmgType` 决定普攻伤害类型：魔法吃魔抗，物理吃护甲。
+// `perLevel` 是每升一级的成长；`skillLevelGrowth` 让技能伤害随等级线性成长。
+
+export const HEROES = {
+  pyro: {
+    id: 'pyro',
+    name: '烈焰术士',
+    role: '范围爆发',
+    hp: 400,
+    atk: 20,
+    /** 次/秒 */
+    rate: 1.0,
+    range: 130,
+    /** px/s */
+    speed: 120,
+    reviveTime: 30,
+    levelCap: 15,
+    perLevel: { hp: 40, atk: 3 },
+    skillLevelGrowth: 0.08,
+    dmgType: 'magic',
+    /** 界面图标的强调色（袍子仍然用玩家配色） */
+    color: '#D85A30',
+    blurb: '火球 + 烈焰风暴，清小怪最快',
+    abilities: {
+      q: {
+        id: 'q',
+        name: '火球',
+        kind: 'fireball',
+        cd: 6,
+        range: 260,
+        radius: 80,
+        dmg: 60,
+        projSpeed: 420,
+        desc: '向射程内最靠前的敌人投出火球，范围爆炸',
+      },
+      w: {
+        id: 'w',
+        name: '烈焰风暴',
+        kind: 'firestorm',
+        cd: 25,
+        range: 240,
+        radius: 110,
+        dps: 45,
+        dur: 4,
+        desc: '在目标位置留下持续灼烧区域',
+      },
+      /**
+       * 大招（0.14.0）：**只能手动点击释放**，不进自动施放（见 game.js 的 autoCast）。
+       * `ult: true` 只给界面用——按钮更大、金色描边、冷却条更粗。
+       */
+      r: {
+        id: 'r',
+        name: '陨石雨',
+        kind: 'meteorStorm',
+        ult: true,
+        cd: 100,
+        range: 320,
+        /** 一共砸几颗 */
+        count: 3,
+        /** 每颗的落点间隔（沿路径，px） */
+        spread: 70,
+        radius: 110,
+        /**
+         * 每颗的伤害 = 英雄基础攻击 × 这个倍率（不是固定值）。
+         * 为什么用倍率：大招如果给固定值，它就成了「和 build 无关的白给的伤害」，
+         * 纯经济流也能靠它补掉后期缺口，抽卡方向之间的差距会被抹平（0.14.0 实测：
+         * 固定值时纯经济流 39.7% → 80.7%，几乎追平混搭）。挂在攻击力上之后，
+         * 堆英雄的局拿得多、纯经济 / 纯塔防拿得少，大招才是「英雄的」大招。
+         */
+        dmgMul: 8,
+        /** 三颗之间错开多久落地（秒），错开才有「雨」的感觉 */
+        gap: 0.35,
+        desc: '在目标位置沿路径连砸 3 颗陨石，范围魔法伤害',
+      },
+    },
+  },
+
+  ranger: {
+    id: 'ranger',
+    name: '游侠',
+    role: '单体高 DPS',
+    hp: 380,
+    atk: 17,
+    rate: 1.8,
+    range: 150,
+    speed: 135,
+    reviveTime: 30,
+    levelCap: 15,
+    perLevel: { hp: 32, atk: 2.4 },
+    skillLevelGrowth: 0.08,
+    dmgType: 'phys',
+    color: '#639922',
+    blurb: '射程长、攻速快，适合点掉重甲与精英',
+    abilities: {
+      q: {
+        id: 'q',
+        name: '多重射击',
+        kind: 'multishot',
+        cd: 7,
+        range: 240,
+        /** 一轮打几个目标 */
+        count: 5,
+        /** 每箭 = 基础攻击 × 这个倍率 */
+        dmgMul: 1.8,
+        desc: '瞬间向射程内最多 5 个敌人各射一箭',
+      },
+      w: {
+        id: 'w',
+        name: '箭雨',
+        kind: 'rain',
+        cd: 20,
+        range: 260,
+        radius: 120,
+        dps: 45,
+        dur: 4,
+        desc: '在目标位置降下箭雨，持续物理伤害',
+      },
+      r: {
+        id: 'r',
+        name: '箭雨风暴',
+        kind: 'rain',
+        ult: true,
+        cd: 100,
+        range: 340,
+        radius: 240,
+        /** 每秒伤害 = 英雄基础攻击 × 这个倍率（理由同烈焰术士大招的 dmgMul） */
+        dpsMul: 7,
+        dur: 5,
+        desc: '在目标位置降下覆盖整个路口的大箭雨，持续物理伤害',
+      },
+    },
+  },
+
+  guardian: {
+    id: 'guardian',
+    name: '守卫',
+    role: '控制 / 坦克',
+    hp: 620,
+    atk: 36,
+    rate: 0.9,
+    range: 120,
+    speed: 100,
+    reviveTime: 26,
+    levelCap: 15,
+    perLevel: { hp: 60, atk: 2.5 },
+    skillLevelGrowth: 0.08,
+    dmgType: 'phys',
+    color: '#534AB7',
+    blurb: '血厚、能晕人、能给塔加攻速，联机里最好用',
+    abilities: {
+      q: {
+        id: 'q',
+        name: '震地',
+        kind: 'quake',
+        cd: 8,
+        range: 160,
+        radius: 105,
+        dmg: 95,
+        stun: 1.5,
+        desc: '以自己为中心震地，范围伤害并眩晕 1.5 秒',
+      },
+      w: {
+        id: 'w',
+        name: '战吼',
+        kind: 'roar',
+        cd: 20,
+        radius: 200,
+        rateMul: 1.7,
+        dur: 8,
+        desc: '8 秒内周围自己的塔攻速 +70%（不需要目标）',
+      },
+      r: {
+        id: 'r',
+        name: '天罚',
+        kind: 'quake',
+        ult: true,
+        cd: 110,
+        range: 200,
+        radius: 210,
+        /** 伤害 = 英雄基础攻击 × 这个倍率（理由同烈焰术士大招的 dmgMul） */
+        dmgMul: 8,
+        stun: 2.6,
+        desc: '以自己为中心大范围重击，巨额伤害并眩晕 2.6 秒',
+      },
+    },
+  },
+};
+
+export const HERO_ORDER = ['pyro', 'ranger', 'guardian'];
+
+/**
+ * 兼容别名：旧代码与旧断言都还在用 `HERO`（默认英雄）。
+ * **新代码请用 `game.heroDef(pid)` / `HEROES[id]`**，不要再用这个别名。
+ */
+export const HERO = HEROES.pyro;
+
+/** 指挥官光环半径 */
+export const COMMANDER_RADIUS = 200;
+
+// ───────────────────────── 塔 ─────────────────────────
+
+export const TOWERS = {
+  arrow: {
+    id: 'arrow',
+    name: '箭塔',
+    cost: 100,
+    dmg: 12,
+    rate: 1.5,
+    range: 160,
+    dmgType: 'phys',
+    canHitFlying: true,
+    desc: '单体 · 可对空',
+    color: '#378ADD',
+  },
+  cannon: {
+    id: 'cannon',
+    name: '炮塔',
+    cost: 180,
+    dmg: 40,
+    rate: 0.5,
+    range: 150,
+    aoe: 60,
+    dmgType: 'phys',
+    canHitFlying: false,
+    desc: '范围 · 不可对空',
+    color: '#D85A30',
+  },
+  ice: {
+    id: 'ice',
+    name: '冰塔',
+    cost: 140,
+    dmg: 5,
+    rate: 1.0,
+    range: 140,
+    slow: 0.4,
+    slowDur: 2,
+    dmgType: 'phys',
+    canHitFlying: true,
+    desc: '减速控制',
+    color: '#85B7EB',
+  },
+  poison: {
+    id: 'poison',
+    name: '毒塔',
+    cost: 150,
+    dmg: 0,
+    rate: 1.0,
+    range: 130,
+    poisonDps: 8,
+    poisonDur: 4,
+    poisonStacks: 3,
+    dmgType: 'poison',
+    canHitFlying: false,
+    desc: '持续伤害 · 无视护甲',
+    color: '#639922',
+  },
+  support: {
+    id: 'support',
+    name: '辅助塔',
+    cost: 160,
+    /** 不攻击，只提供光环与产金 */
+    dmg: 0,
+    rate: 0,
+    /** 光环半径 */
+    range: 170,
+    dmgType: 'phys',
+    canHitFlying: false,
+    desc: '光环 · 周围塔攻速 +30% · 每波 +35 金币',
+    color: '#EF9F27',
+  },
+
+  // ───────────────────────── 卡牌解锁的三座塔（0.17.0） ─────────────────────────
+  //
+  // 这三座塔**不在开局可建列表里**：抽到对应卡才出现在建塔菜单（见 TOWER_UNLOCK）。
+  // 为什么用「解锁」而不是直接塞进基础塔池：基础 5 塔是每局都有的地基，
+  // 再加 3 座会让每一局的塔阵长得一样；做成解锁卡之后，「这局要不要走狙击流」
+  // 变成一次真实的选卡决策，而不是永远最优的默认选项。
+  //
+  // 三座塔都刻意**不是数值更强的箭塔**，而是换一种攻击方式：
+  //   狙击塔 = 用金币与攻速换射程（塔位上限只有 8，稀缺资源是塔位而不是金币）
+  //   电磁塔 = 用伤害换控制（电弧连锁瘫痪）
+  //   传送陷阱 = 完全不输出，用「时间」换输出窗口
+
+  /**
+   * 狙击塔：超远射程 + 对 Boss 双倍。
+   * 单价贵、攻速慢、单体，所以它买的不是 DPS 而是**覆盖**：
+   * 射程 280 意味着同一条路上有 2–3 倍的路径长度落在射程内（塔位上限 8 才是紧约束）。
+   */
+  sniper: {
+    id: 'sniper',
+    name: '狙击塔',
+    cost: 220,
+    dmg: 50,
+    /** 次/秒：2 秒一发，比炮塔还慢——这是它的代价 */
+    rate: 0.5,
+    range: 280,
+    dmgType: 'phys',
+    canHitFlying: true,
+    /** 对 Boss 的伤害倍率（设计文档 §6.4：「对 Boss 伤害 ×2」） */
+    bossMul: 2,
+    desc: '超远射程 · 对 Boss ×2',
+    color: '#8D8B83',
+  },
+
+  /**
+   * 电磁塔：电弧连锁 + 瘫痪（= 眩晕，停移动）。
+   *
+   * 数值被 tools/balance.mjs 打回来两轮，都在压「控制覆盖」（`--unlock emp`，300 局 balanced，
+   * 对照基线 55.7%）：
+   *   dmg 9 / rate 0.9 / stun 0.45（≈40% 覆盖 × 4 目标 + 32 等效 DPS）→ +17.3
+   *   dmg 6 / rate 0.6 / stun 0.40                                → +17.3
+   *   dmg 5 / rate 0.5 / stun 0.30                                → -2.0（砍过头）
+   *   dmg 5 / rate 0.6 / stun 0.30                                → **+7.3**（定稿）
+   * 控制比伤害值钱得多：两次砍伤害几乎没用，砍 stun 时长 / 攻速立刻见效。
+   * 定稿后等效 DPS ≈ 12（低于箭塔 18）、控制覆盖 ≈ 18% × 4，符合「用伤害换控制」。
+   */
+  emp: {
+    id: 'emp',
+    name: '电磁塔',
+    cost: 210,
+    dmg: 5,
+    rate: 0.6,
+    range: 155,
+    dmgType: 'magic',
+    canHitFlying: true,
+    /** 一次攻击总共命中几个目标（含主目标） */
+    chain: 4,
+    /** 每次跳跃的最大距离 */
+    jumpR: 110,
+    /** 瘫痪时长（秒）。只停移动，不停近战——与冰塔的冻结完全一致 */
+    stun: 0.3,
+    desc: '电弧连锁 · 瘫痪 0.3 秒',
+    color: '#7F77DD',
+  },
+
+  /**
+   * 传送陷阱：不攻击，每 15 秒把范围内的地面敌人沿路径往回推。
+   *
+   * 设计文档 §6.4 写的是「送回路径前 30% 位置」。实现时改成**往回推路径长度的一定比例**：
+   * 「送回绝对 30% 处」对已经走过 20% 的敌人反而是前进，且只影响一个目标，
+   * 那张史诗卡会弱到没人愿意占一个塔位。按比例后推是同一句话更合理的读法。
+   *
+   * ⚠️ 数值被 balance.mjs 打回来两轮（`--unlock trap`，300 局 balanced，对照基线 55.7%）：
+   *   1. 「推 30% + 范围内全部敌人 / 15 秒」→ **+17.3**，平均时长 6.6 → 15.9 分钟。
+   *      原因：每次推送等于给每个敌人凭空加 `push / 速度` 秒存活时间，一推一片就是 2–3 倍时长。
+   *   2. 「推 15% + 最靠前 3 个 / 15 秒」→ +13.6；「12% + 最靠前 2 个 / 15 秒」→ **+10.3**（定稿）。
+   *      推送总量被 `maxTargets` 与 `push` 两个旋钮同时限制住，才不会再变成「时间挂机」。
+   *      （史诗卡比稀有卡高一档是刻意的：它不输出，只在关键时刻买时间。）
+   */
+  trap: {
+    id: 'trap',
+    name: '传送陷阱',
+    cost: 170,
+    dmg: 0,
+    rate: 0,
+    range: 120,
+    canHitFlying: false,
+    dmgType: 'phys',
+    /** 充能时间（秒） */
+    cd: 15,
+    /** 每次把敌人往回推多远（路径长度的比例） */
+    push: 0.12,
+    /** Boss 专用的比例：太重，只推 6%（见下方锁怪说明） */
+    bossPush: 0.06,
+    /** 一次最多推几个（按进度最靠前的算） */
+    maxTargets: 2,
+    desc: '每 15s 推回最靠前的 2 个敌人',
+    color: '#5DCAA5',
+  },
+};
+
+/** 开局就能建的基础塔（显示顺序 = 建塔菜单顺序） */
+export const BASE_TOWER_ORDER = ['arrow', 'cannon', 'ice', 'poison', 'support'];
+
+/** 全部塔（含卡牌解锁的）。美术画廊 / 数值表用这个，**建塔菜单不要直接用它**。 */
+export const TOWER_ORDER = [...BASE_TOWER_ORDER, 'sniper', 'emp', 'trap'];
+
+/**
+ * 卡牌解锁的塔 → 解锁它的卡 id。
+ * 解锁状态**由 `owned` 派生**（`game.unlockedTowers`），不另存一份 mods 字段：
+ * 一份数据只存一处，联机时 `owned` 本来就在快照里，不需要动协议。
+ */
+export const TOWER_UNLOCK = {
+  sniper: 'sniper_tower',
+  emp: 'emp_tower',
+  trap: 'portal_trap',
+};
+
+/** 传送陷阱：同一敌人两次被传送之间的最短间隔（秒）。与陷阱充能一致，防止永久锁怪 */
+export const TRAP_IMMUNE = 15;
+
+/**
+ * 辅助塔各等级的光环攻速加成与每波产金（1 级 / 2 级 / 3 级）。
+ * 单独一张表而不是走 TOWER_LEVEL_MUL，因为辅助塔没有伤害。
+ *
+ * 数值经过 tools/balance.mjs 扫参确定：最初给的是 15% / 25 金币，
+ * 结果 AI 建辅助塔反而比不建低 2–12 个百分点（塔位上限 8 才是紧约束，
+ * 占一个塔位却不输出等于净亏）。提到 30% / 35 金币后，辅助塔才成为正收益选项。
+ * 详见 docs/CHANGELOG.md 0.6.0 的「数值调整」。
+ */
+export const SUPPORT_LEVEL = {
+  aura: [0.3, 0.4, 0.55, 0.65],
+  gold: [35, 50, 80, 100],
+};
+
+/**
+ * 塔的最高等级（0.19.0 从 3 提到 4）。
+ *
+ * 为什么加这一级：0.18.0 的审计查出「金币没有晚期出口」——塔位 8、等级 3 之后
+ * 多出来的金币买不到任何战力，纯经济流因此常年垫底。第 4 级是**最后一级**，
+ * 造价故意定得很贵（2.6× 基础价）而且**收益递减**（2.4× → 3.4×），
+ * 所以它是「钱多到没处花时的选择」，而不是「所有人都该先升 4 级」。
+ * 3 级质变在 4 级继续生效（代码里用 `>= 3` 判断），所以升 4 级不会丢特性。
+ */
+export const MAX_TOWER_LEVEL = 4;
+
+/** 各等级伤害 / 毒伤倍率（1–4 级） */
+export const TOWER_LEVEL_MUL = [1, 1.6, 2.4, 3.4];
+/** 各等级射程倍率 */
+export const TOWER_LEVEL_RANGE = [1, 1.08, 1.16, 1.22];
+/** 升级费用 = 造价 × 系数（升 2 / 3 / 4 级） */
+export const TOWER_UPGRADE_COST = [0.8, 1.5, 2.6];
+
+/** 3 级质变 */
+export const TOWER_LV3 = {
+  arrow: { critChance: 0.2, critMul: 2, desc: '20% 几率暴击（×2）' },
+  cannon: { aoeMul: 1.3, desc: '爆炸范围 +30%' },
+  ice: { freezeChance: 0.25, freezeDur: 1, desc: '25% 几率冻结 1 秒' },
+  poison: { extraStacks: 1, desc: '毒层上限 +1' },
+  support: { rangeMul: 1.3, desc: '光环范围 +30%' },
+  // 解锁塔的 3 级质变同样是「定性变化」，不是纯数值
+  sniper: { pierce: true, desc: '穿甲弹：无视护甲与魔抗' },
+  emp: { chainExtra: 2, desc: '电弧额外跳 2 个目标' },
+  trap: { cdMul: 0.75, desc: '充能时间 -25%' },
+};
+
+/**
+ * 塔卡的「工程折扣」（0.21.0）：每抽到一张塔防强化卡，建塔与升级费用 ×0.985。
+ *
+ * 为什么需要它：0.20.0 的基线里**纯塔防流是最弱的（39.0%）**，而且它的问题和经济流正好相反——
+ * 塔卡给的全是**倍率**（伤害 +18% / 攻速 +10% / 射程 +12%），可它只赚到混搭 70% 的金币
+ * （2984 对 4284），平均塔等级只有 2.3：**倍率没有本金可乘**。
+ * 所以塔卡除了「让塔更强」，还要「让塔更便宜」——9 张塔卡约等于把造价压到 87%。
+ *
+ * 为什么是折扣而不是直接发钱（两种都实测过，见 CHANGELOG 0.21.0）：
+ *   · 发钱（`TOWER_CARD_FUNDS`）对**混搭的加成比塔防还大**（+4.7 对 +4.3）——因为混搭也拿塔卡，
+ *     而它本来就不缺钱。折扣是**乘在越拿越多的卡数上**的，所以对「塔卡拿得多的流派」才划算。
+ *   · 折扣还顺带把 4 级塔（0.19.0 的金币出口）变得够得着，两个系统自然咬合。
+ *
+ * 走 `game.applyCardTo()` 统一结算（不写进 16 张卡的 `apply`），所以选卡 / 秘卷 / 赠卡 / `--grant` 一致。
+ * ⚠️ 和「廉价建材」卡的 `mods.build.costMul` 是同一个字段，两者相乘。
+ */
+export const TOWER_CARD_COST_MUL = 0.985;
+
+/** 卡牌「烈焰箭」附加的灼烧 */
+export const ARROW_BURN = { dps: 8, dur: 3 };
+/** 卡牌「冰霜炮弹」附加的减速 */
+export const CANNON_SLOW = { factor: 0.3, dur: 1.5 };
+/** 卡牌「剧毒冰刺」：冰塔命中叠 1 层毒 */
+export const VENOM_ICE = { dps: 6, dur: 4 };
+/** 卡牌「献祭光环」：英雄周围敌人每秒损失最大生命的比例（Boss 减半） */
+export const SACRIFICE = { radius: 150, pct: 0.03 };
+/** 卡牌「残影步」：移动后攻速加成窗口 */
+export const AFTERIMAGE = { dur: 2, rateMul: 2 };
+/** 卡牌「猎手」：对精英与 Boss 的伤害加成 */
+export const HUNTER_BONUS = 0.3;
+/** 卡牌「破甲之刃」：英雄伤害无视的护甲 / 魔抗比例 */
+export const ARMOR_PEN = 0.5;
+/** 卡牌「连杀奖励」：0.20.0 从 30 提到 70（一笔 30 金在后期等于没有，实测这张卡是死牌） */
+export const KILLSTREAK = { window: 5, count: 5, gold: 50 };
+/** 卡牌「滚雪球」 */
+export const SNOWBALL = { waves: 3, minGold: 500, rate: 0.02 };
+/** 卡牌「超载」：辅助塔光环倍率 */
+export const OVERLOAD_MUL = 2;
+
+// ───────────────────────── 英雄专属卡（0.12.0） ─────────────────────────
+//
+// 英雄专属卡（卡上 `heroOnly`）的数值放在这里，`apply` 只往 `mods.hero` 写开关 / 层数，
+// 真正的结算在 game.js（cast / heroAttack / updateZones 里读）。
+// 这样「卡改了什么」与「机制怎么算」分开，改数值不用碰逻辑。
+
+export const HERO_CARD = {
+  /** 游侠「霜矢」：箭雨附带减速 */
+  rainSlow: { factor: 0.3, dur: 2 },
+  /** 守卫「余震」：震地后留下的减速区域（半径跟随震地半径） */
+  quakeCrater: { factor: 0.4, dur: 3 },
+  /** 守卫「重锤」：普攻击晕几率与时长 */
+  hammerStun: { chance: 0.25, dur: 0.6 },
+};
+
+// ───────────────────────── 协同标签 ─────────────────────────
+//
+// 标签是跨方向的（一张英雄卡可以带「烈焰」，一张塔防卡也可以），
+// 这样「凑羁绊」才会逼玩家在三个方向之间做取舍，而不是只堆一个方向。
+//
+// 计数规则：**按不同的卡牌各算 1 张**，同一张卡叠 3 层只算 1 张。
+// 否则「锐利箭矢 ×3」就能白嫖羁绊，羁绊会退化成数值卡的附赠品。
+//
+// 门槛统一 2 / 3：标准局只有 11 次选卡（10 波 + 1 次精英宝箱），
+// 设计文档 §6.3 设想的 3 / 4 在这个体量下几乎不可能凑满，所以下调。
+// 2 张是「顺手拿到的小奖励」，3 张是「有意识去凑的构筑」。
+
+export const TAGS = {
+  fire: { id: 'fire', name: '烈焰', color: '#D85A30' },
+  ice: { id: 'ice', name: '霜冻', color: '#85B7EB' },
+  poison: { id: 'poison', name: '剧毒', color: '#639922' },
+  speed: { id: 'speed', name: '疾速', color: '#378ADD' },
+  wealth: { id: 'wealth', name: '财富', color: '#854F0B' },
+  guard: { id: 'guard', name: '守护', color: '#534AB7' },
+};
+
+/** 羁绊效果的数值。apply 函数在 cards.js（那里才有 mods 的语义） */
+export const SYNERGY_FX = {
+  burnMul: 1.5,
+  burnExplode: { dmg: 50, radius: 90 },
+  slowBonus: 0.1,
+  frostNova: { radius: 90, dur: 1 },
+  poisonMul: 1.25,
+  poisonStacks: 2,
+  atkSpeed: 0.08,
+  range: 0.1,
+  interestCap: 30,
+  interestRate: 0.05,
+  heroHp: 0.2,
+  heroDmgTaken: 0.75,
+};
+
+// ───────────────────────── 怪物 ─────────────────────────
+// armor 减免物理伤害；magicResist 减免魔法与毒伤害。
+// melee 为贴身时对英雄造成的每秒伤害（飞行怪为 0）。
+
+export const MONSTERS = {
+  grunt: {
+    id: 'grunt', name: '小兵', hp: 40, speed: 60, bounty: 5, leak: 1, melee: 8, r: 9, color: '#888780',
+  },
+  runner: {
+    id: 'runner', name: '快速兵', hp: 25, speed: 110, bounty: 6, leak: 1, melee: 6, r: 8, color: '#EF9F27',
+  },
+  armored: {
+    id: 'armored', name: '重甲兵', hp: 150, speed: 40, bounty: 12, leak: 1, melee: 14, r: 12, armor: 0.6, color: '#5F5E5A',
+  },
+  resist: {
+    id: 'resist', name: '抗魔兵', hp: 100, speed: 50, bounty: 12, leak: 1, melee: 10, r: 11, magicResist: 0.6, color: '#7F77DD',
+  },
+  flyer: {
+    id: 'flyer', name: '飞行兵', hp: 60, speed: 70, bounty: 10, leak: 1, melee: 0, r: 9, flying: true, color: '#ED93B1',
+  },
+  healer: {
+    id: 'healer', name: '治疗兵', hp: 80, speed: 50, bounty: 15, leak: 1, melee: 6, r: 10, heal: 15, healRadius: 100, color: '#5DCAA5',
+  },
+  splitter: {
+    id: 'splitter', name: '分裂兵', hp: 90, speed: 55, bounty: 10, leak: 1, melee: 10, r: 11, split: 3, color: '#97C459',
+  },
+  bomber: {
+    id: 'bomber', name: '自爆兵', hp: 50, speed: 80, bounty: 12, leak: 1, melee: 0, r: 9, blast: 90, blastStun: 3, color: '#E24B4A',
+  },
+  elite: {
+    id: 'elite', name: '精英', hp: 320, speed: 45, bounty: 100, leak: 3, melee: 25, r: 15, armor: 0.3, regen: 0.01, elite: true, color: '#534AB7',
+  },
+  boss: {
+    id: 'boss', name: '巨像', hp: 1600, speed: 28, bounty: 500, leak: 10, melee: 60, r: 22, boss: true,
+    quakeEvery: 20, quakeDur: 3, quakeRate: 0.5, color: '#A32D2D',
+  },
+};
+
+/** 怪物近战判定半径 */
+export const MELEE_RADIUS = 24;
+
+// ───────────────────────── 词条 ─────────────────────────
+//
+// 词条是「挂在怪物身上的额外修正」，与怪物基础类型正交。
+// 精英怪会从 ELITE_TRAIT_POOL 里随机挂 ELITE_TRAIT_COUNT 个，
+// 让「该出什么塔」在每一局都变成真问题（见设计文档 §7.2）。
+//
+// 字段：
+//   apply(m)  生成怪物时调用，直接改怪物实例
+
+export const TRAITS = {
+  bulwark: {
+    id: 'bulwark',
+    name: '坚甲',
+    desc: '护甲 +30%',
+    apply: (m) => {
+      m.armor = Math.min(0.85, m.armor + 0.3);
+    },
+  },
+  warded: {
+    id: 'warded',
+    name: '结界',
+    desc: '魔抗 +30%',
+    apply: (m) => {
+      m.magicResist = Math.min(0.85, m.magicResist + 0.3);
+    },
+  },
+  swift: {
+    id: 'swift',
+    name: '疾行',
+    desc: '移动速度 +40%',
+    apply: (m) => {
+      m.speed *= 1.4;
+    },
+  },
+  regen: {
+    id: 'regen',
+    name: '再生',
+    desc: '每秒回复 2% 最大生命',
+    apply: (m) => {
+      m.regen = (m.regen || 0) + 0.02;
+    },
+  },
+  frenzy_aura: {
+    id: 'frenzy_aura',
+    name: '狂暴',
+    desc: '周围敌人移速 +20%',
+    apply: () => {},
+    auraSpeed: 0.2,
+    auraRadius: 110,
+  },
+  control_immune: {
+    id: 'control_immune',
+    name: '免疫控制',
+    desc: '免疫减速、冻结与眩晕',
+    apply: (m) => {
+      m.controlImmune = true;
+    },
+  },
+};
+
+/** 精英怪可挂的词条池 */
+export const ELITE_TRAIT_POOL = ['bulwark', 'warded', 'swift', 'regen', 'frenzy_aura', 'control_immune'];
+/** 每只精英挂几个词条 */
+export const ELITE_TRAIT_COUNT = 2;
+
+// ───────────────────────── 波次 ─────────────────────────
+
+/**
+ * 每波怪物生命倍率 = HP_GROWTH^(wave-1)
+ * 平衡点由 tools/balance.mjs 扫参确定，见 docs/CHANGELOG.md 的「平衡扫描」记录。
+ * 这条曲线很陡：1.36 时各策略 86%–99%，1.40 时降到 0%–49%，所以改动务必重跑模拟器。
+ */
+export const HP_GROWTH = 1.38;
+
+/**
+ * 10 波（第 1 章）：8 波普通 + 1 波精英 + 1 波 Boss。
+ * 每组：type 怪物类型，count 数量，interval 间隔秒，delay 起始延迟秒。
+ */
+export const WAVES = [
+  /* 1 */ [{ type: 'grunt', count: 8, interval: 1.0, delay: 0 }],
+  /* 2 */ [
+    { type: 'grunt', count: 10, interval: 0.9, delay: 0 },
+    { type: 'runner', count: 4, interval: 0.7, delay: 6 },
+  ],
+  /* 3 */ [
+    { type: 'grunt', count: 8, interval: 0.9, delay: 0 },
+    { type: 'armored', count: 3, interval: 2.0, delay: 4 },
+  ],
+  /* 4 */ [
+    { type: 'runner', count: 10, interval: 0.7, delay: 0 },
+    { type: 'flyer', count: 5, interval: 1.2, delay: 5 },
+  ],
+  /* 5 */ [
+    { type: 'grunt', count: 12, interval: 0.8, delay: 0 },
+    { type: 'armored', count: 4, interval: 1.8, delay: 3 },
+    { type: 'resist', count: 3, interval: 1.5, delay: 9 },
+  ],
+  /* 6 */ [
+    { type: 'flyer', count: 8, interval: 1.0, delay: 0 },
+    { type: 'healer', count: 3, interval: 2.5, delay: 3 },
+    { type: 'grunt', count: 10, interval: 0.8, delay: 6 },
+  ],
+  /* 7 */ [
+    { type: 'splitter', count: 6, interval: 1.6, delay: 0 },
+    { type: 'armored', count: 5, interval: 1.8, delay: 4 },
+    { type: 'runner', count: 6, interval: 0.6, delay: 10 },
+  ],
+  /* 8 */ [
+    { type: 'bomber', count: 6, interval: 1.4, delay: 0 },
+    { type: 'resist', count: 5, interval: 1.5, delay: 3 },
+    { type: 'flyer', count: 6, interval: 1.0, delay: 8 },
+  ],
+  /* 9 精英波 */ [
+    { type: 'armored', count: 6, interval: 1.6, delay: 0 },
+    { type: 'healer', count: 2, interval: 3.0, delay: 4 },
+    { type: 'elite', count: 1, interval: 0, delay: 6 },
+  ],
+  /* 10 Boss */ [
+    { type: 'grunt', count: 12, interval: 1.0, delay: 0 },
+    { type: 'boss', count: 1, interval: 0, delay: 8 },
+    { type: 'runner', count: 6, interval: 0.8, delay: 14 },
+  ],
+];
+
+// ───────────────────────── 稀有度 ─────────────────────────
+
+export const RARITY = {
+  common: { id: 'common', name: '普通', w: 60, color: '#5F5E5A' },
+  rare: { id: 'rare', name: '稀有', w: 28, color: '#185FA5' },
+  epic: { id: 'epic', name: '史诗', w: 10, color: '#534AB7' },
+  legend: { id: 'legend', name: '传说', w: 2, color: '#854F0B' },
+};
+
+// ───────────────────────── 模式 ─────────────────────────
+//
+// standard 是**唯一平衡基线**：tools/balance.mjs 的所有数据都来自它，
+// 无尽 / Plus 只在标准局数值上做倍率，不单独调卡（见设计文档 §13.1）。
+//
+// endless 已启用（0.16.0）：10 波之后由 `game.waveGroups()` 程序化续写，每 5 波一个 Boss，
+// 怪物生命继续吃 `HP_GROWTH`，**数值不做额外慷慨**。它是「build 极限测试」，不是爽局。
+// plus 仍然 enabled: false（Plus 地图没设计，见设计文档 §10.4）。
+//
+// 字段：
+//   map           MAP_DEFS 的 key（见 src/sim/map.js）
+//   waveCount     总波数；null = 用 WAVES.length
+//   endless       无尽模式（10 波后继续，永不胜利）
+//   draftChoices  每次选卡给几张
+//   rerolls       每局重随次数
+//   monsterHpMul  怪物总生命倍率
+//   rarityBoost   各稀有度抽卡权重倍率
+//   econ          覆盖 ECON 的字段；waveMul 是「每波结算奖励」的额外倍率
+
+export const MODES = {
+  standard: {
+    id: 'standard',
+    name: '标准局',
+    blurb: '10 波，守住就算通关',
+    enabled: true,
+    map: 'standard',
+    waveCount: null,
+    endless: false,
+    draftChoices: 3,
+    rerolls: ECON.rerollsPerRun,
+    monsterHpMul: 1,
+    rarityBoost: { common: 1, rare: 1, epic: 1, legend: 1 },
+    econ: {},
+  },
+
+  endless: {
+    id: 'endless',
+    name: '无尽',
+    blurb: '10 波之后继续，看你能撑到第几波',
+    enabled: true,
+    map: 'standard',
+    waveCount: null,
+    endless: true,
+    /** 无尽模式每几波补一个 Boss（设计文档 §10.4） */
+    bossEvery: 5,
+    draftChoices: 3,
+    rerolls: ECON.rerollsPerRun,
+    monsterHpMul: 1,
+    rarityBoost: { common: 1, rare: 1, epic: 1, legend: 1 },
+    econ: {},
+  },
+
+  plus: {
+    id: 'plus',
+    name: 'Plus',
+    blurb: '两路出怪、中间一个家 + 4 选 1',
+    enabled: true,
+    /**
+     * 地图：**模式专用**（0.22.0 第二版）。`MAP_DEFS.plus` 是「两路出怪、中间一个家」的
+     * 960×1080 地图：两个出生门、上下两路各 1995px、合流到**唯一**一座中央城堡。
+     *
+     * ⚠️ 第一版直接复用了联机的 `coopMapDef(2)`，那是「两个人各守一路」的形状——
+     * 画出来是**两个门 + 两个家**，单机一个人守两路时看起来就是错的（用户一眼就看出来了）。
+     * 现在路数由地图决定（`laneCount = map.lanes.length`），所以这里必须指向一张真正的多路图。
+     *
+     * 为什么不是设计文档 §10.4 原写的 1440×810 + 2–3 路按权重分流：
+     * 那需要新几何 + 新出怪编排 + 新平衡基线，而玩法差别很小。现在只在标准局几何的基础上
+     * 把「出口」从右边缘折回中心，玩家认识的路还是那条路，变的是**家在哪**。
+     */
+    map: 'plus',
+    /** 单机多路的入口：路数由地图决定，这里只是给界面 / 断言一个显式声明 */
+    lanes: 2,
+    waveCount: null,
+    endless: false,
+    /** 「爽」的地方：4 选 1 + 4 次重随 + 稀有度上浮 */
+    draftChoices: 4,
+    rerolls: 4,
+    monsterHpMul: 0.88,
+    rarityBoost: { common: 1, rare: 1.5, epic: 1.5, legend: 1.5 },
+    econ: { startGold: 450, waveMul: 1.3, interestCap: 120, baseSlotCap: 16 },
+  },
+};
+
+/** 已启用的模式，界面按这个顺序列 */
+export const MODE_ORDER = Object.values(MODES)
+  .filter((m) => m.enabled)
+  .map((m) => m.id);
+
+// ───────────────────────── 局外成长（阶段四，0.10.0） ─────────────────────────
+//
+// 设计依据见设计文档 §9。**这一版只做「星尘 + 两类永久解锁」**：
+//   · 星尘：每局结算按「存活波数 / 击杀 / 无伤波次 / 是否通关」发放
+//   · 起始金币 +20 × 5 级、重随次数 +1 × 3 级
+//
+// 为什么先做这两项：设计文档 §9 的五个解锁项里，
+// 「新卡进牌库」要先给卡池分「初始 / 可解锁」（会改变抽卡池 = 改变平衡基线），
+// 「新英雄」需要先有多英雄，「新地图」需要先有多地图 —— 都不适合放在这一版。
+// 起始金币与重随次数是**只加不删**的线性增益，对既有平衡的影响可控（有断言 + 有扫参）。
+//
+// ⚠️ 局外成长**只在单机生效**：联机时服务器不持有玩家存档，
+//    而共享金币池下「起始金币 +20」会变成全队 +20×N。联机只发星尘（按贡献占比），不带加成。
+//    等以后有账号 / 服务器存档再做联机加成，见 HANDOFF §8「已知问题」。
+
+export const META = {
+  /**
+   * 星尘结算公式（每局）：
+   *   base + perWave × 到达波次 + perKill × 击杀 + perNoLeakWave × 无伤波次
+   *   + (通关 ? winBonus : 0) + (无尽 && 波次 > 10 ? endlessPerWave × (波次 − 10) : 0)
+   * 一次正常通关约 140 点，打到第 6 波失败约 45 点。
+   *
+   * 为什么给无尽模式单独一条「超出 10 波」的奖励（0.16.0）：无尽没有 winBonus，
+   * 而它又必然比标准局打得久。不补的话「撑到 15 波」拿到的星尘反而比「标准局通关」少，
+   * 等于告诉玩家「别玩无尽」。这条奖励让「越深越多」成立，同时不鼓励速死重开。
+   */
+  stardust: {
+    base: 10,
+    perWave: 3,
+    perKill: 0.15,
+    perNoLeakWave: 2,
+    winBonus: 60,
+    /** 无尽模式：超过第 10 波的每一波额外给这么多（约第 18 波追平标准局通关） */
+    endlessPerWave: 5,
+  },
+
+  /**
+   * 可解锁项。`prices` 是逐级价格，等级 = 已买次数（0 起）。
+   * `apply` 在 Game 构造时通过 metaBonuses() 折成扁平加成，不改每局的 mods。
+   */
+  unlocks: {
+    startGold: {
+      id: 'startGold',
+      name: '起始金币',
+      desc: '每局开局多 20 金币',
+      prices: [100, 150, 200, 250, 300],
+      step: 20,
+      /** 界面上怎么显示当前总值 */
+      fmt: (lv) => `+${lv * 20} 金币`,
+    },
+    rerolls: {
+      id: 'rerolls',
+      name: '重随次数',
+      desc: '每局多 1 次选卡重随',
+      prices: [300, 450, 600],
+      step: 1,
+      fmt: (lv) => `+${lv} 次`,
+    },
+  },
+};
+
+/** 解锁项的显示顺序（界面用） */
+export const META_ORDER = Object.keys(META.unlocks);
+
+/** 存档格式版本：以后加字段 / 改公式时用它做迁移 */
+export const PROFILE_VERSION = 1;
+
+// ───────────────────────── 联机（阶段三） ─────────────────────────
+//
+// 联机不是「第四个模式」，而是标准局规则 + N 名玩家（人数 = 路数）。
+// 规则依据见设计文档 §8：
+//   · 金币共享一个池子；塔与塔位独立（只能建自己那路）；卡牌各自一套 build
+//   · 英雄卡 → 个人；塔卡 → 只强化自己那路的塔；资源卡 → 全队池子
+//   · 共享池随人数放大：起始金币 / 每波结算 / 利息上限 ×N；基地血量 ×N
+//     （每路都拿单机那份资源与容错，所以单机平衡数据可以直接复用）
+//   · 资源卡数值**不缩放**：池子已经 ×N，同样的绝对值相对效果自然就是 1/N，
+//     再 ÷N 会变成 1/N²（0.7.0 实测：2 人局人均收入少 21%，4 人局少 30%）
+//   · 每路都出完整一波（怪物总量 = N × 单机），怪物生命再按 COOP.hpMul 微调
+//
+// ⚠️ 改这里的任何数值都必须重跑 tools/balance.mjs --coop <N>。
+
+export const COOP = {
+  /** 最大玩家数 = 最大路数（设计文档 §8.1） */
+  maxPlayers: 4,
+
+  /**
+   * 联机怪物生命的人数倍率（设计文档 §13.2 待定项 1，0.7.0 定稿，0.23.0 重扫）。
+   *
+   * 每路都出完整一波，所以「总生命」已经随人数 ×N；这里再上调是为了补偿
+   * 多人局天然更简单（N 人各抽各的卡、英雄可以跨路支援、可以赠卡）。
+   * 1 人必须恒为 1，否则单机平衡基线会被破坏。
+   *
+   * **0.23.0 全部重扫**：联机地图从「平铺 N 份标准局」改成「多门 → 中央一座城」，
+   * 四路在中央合流，塔位能同时打到隔壁那路，整张图明显变简单——
+   * 旧值（1.04 / 1.07 / 1.11）在新几何上跑出 **99 / 90 / 93%**，全部得抬。
+   *
+   * 定值依据：tools/balance.mjs --coop N --runs 250（balanced 策略）
+   *   1 人 ×1.00 → 64%（标准局，未变）    2 人 ×1.30 → 68.0%
+   *   3 人 ×1.15 → 68.8%                  4 人 ×1.18 → 70.0%
+   * ⚠️ 2 人局要抬到 1.30 是因为它直接复用了 Plus 的合流图（两路 1995px + 合流位），
+   *    而 3/4 人的四象限图每路 1910px、四个人各守一角，所以倍率反而更低。
+   *
+   * ⚠️ 曲线极陡：2 人局 ×1.25 是 80.5%，×1.35 就掉到 51.0%。
+   *    改动必须重跑全部人数，且一次只动 0.02–0.03。
+   */
+  hpMul: { 1: 1, 2: 1.3, 3: 1.74, 4: 1.18 },
+
+  /** 掉线超过 offlineGrace 秒后，该路怪物生命 ×offlineHpMul（设计文档 §8.4） */
+  offlineGrace: 60,
+  offlineHpMul: 0.5,
+
+  /** 联机选卡窗口（秒）。单机选卡不计时，联机超时自动选第一张（设计文档 §8.3 ③） */
+  draftTime: 20,
+
+  /**
+   * 星尘按贡献分配的权重（设计文档 §13.2 待定项 3）。
+   * score = damage×w.damage + kills×w.kills + goldSpent×w.goldSpent + leaks×w.leaks
+   * 结算时按 score 占比分配星尘。leaks 为负：自己那路漏怪要扣分。
+   */
+  contrib: { damage: 0.001, kills: 2, goldSpent: 0.01, leaks: -5 },
+};
+
+/** 每名玩家的英雄配色（渲染层用）。索引 = 玩家 id。 */
+export const PLAYER_COLORS = ['#D85A30', '#378ADD', '#639922', '#854F0B'];
+
+// ───────────────────────── 商店（阶段四） ─────────────────────────
+//
+// 设计文档 §6.4 原写「黑市：解锁商店」。实现时**改成了「商店常驻 + 黑市升级货架」**，
+// 两个理由：
+//   1. 黑市是稀有卡。10 波只有 11 次选卡，抽不到它就等于整局没有商店——
+//      一个这么大的系统只有不到一半的对局能见到，不值得做。
+//   2. 「打折卡」是普通卡。如果商店要黑市才开，打折卡单独出现时就是一张死牌。
+//
+// 现在的规则：
+//   · 每个**备战阶段**刷新一次货架，基础 3 格；只有备战阶段能买
+//   · 「黑市」→ 4 格，并让进阶商品（残页 / 护符）进入商品池
+//   · 「打折卡」→ 自己买的价格 ×0.75（只影响自己，不影响队友）
+//   · 货架是**全队共享**的（金币都是共享池，没必要每人一套货架）；
+//     每格本波限购 1 件，带 runLimit 的商品还按**买家**计每局次数
+//
+// 经济定位：商店是金币的**第三个出口**（另两个是建塔 / 攒利息吃复利）。
+// 定价原则是「一件商品 ≈ 同等金币的塔」，所以买与不买是等价选择，不会变成无脑最优。
+// ⚠️ 改商品价格或效果必须重跑 tools/balance.mjs（AI 会逛商店），
+//    与 HP_GROWTH / COOP.hpMul 属于同一类「看数字不看感觉」的数值。
+
+export const SHOP = {
+  /** 基础货架格数 */
+  baseSlots: 3,
+  /** 「黑市」之后的货架格数 */
+  premiumSlots: 4,
+  /** 「打折卡」的价格乘数 */
+  discountMul: 0.75,
+
+  // ── 可重复购买的商品会通胀（0.19.0）：金币的第四个出口 ──
+  //
+  // 为什么需要它：0.18.0 的审计发现「纯经济流」永远是六个策略里最弱的（27.3%，对照混搭 55.7）。
+  // 根因不是经济卡太弱，而是**金币没有晚期出口**——塔位 8、等级 3 堆满之后，
+  // 多出来的金币买不到任何战力，而经济卡的全部价值就是「更多金币」。
+  //
+  // 三条规则一起做才有用（少一条都不成立）：
+  //   · `alwaysItems: ['scroll_any']`：**常备**一张「重铸秘卷」（随机 1 张任意方向的卡），
+  //     它不参与随机上架，永远在货架最后一行。没有这一条，出口就是「看运气」——
+  //     实测 econ 一局只买得到 1–2 件，因为想要的东西不常上架。
+  //   · `rampPerBuy`：同一件商品每买一次，下一次贵 50%（260 → 390 → 585 → 878 …）。
+  //     固定价会让「有钱就买 20 张」变成唯一解；递增把「再买一张值不值」变成真实决策。
+  //   · 三种方向秘卷 + 两种符文改成不限次数（`runLimit: 0`）：
+  //     秘卷给**随机**的卡（可能开出塔卡 / 英雄卡 = 经济流最缺的乘区），
+  //     符文给**确定**的乘区（全塔伤害 / 攻速 +8%），不可被运气坑。
+  rampPerBuy: 0.5,
+  /** 常备货（不参与随机上架，固定出现在货架最后）：金币的最终出口 */
+  alwaysItems: ['scroll_any'],
+};
+
+/**
+ * 商品池。
+ *
+ * 字段：
+ *   id        唯一标识（存档 / 快照 / 每局限购都按它记）
+ *   name      显示名
+ *   kind      商品类型：scroll 随机卡 | gear 永久装备 | slot 塔位 | reroll 重随 | relic 进阶
+ *   dir       仅 scroll 用：这个卷轴给哪个方向的卡
+ *   rarities  仅 relic 用：只从这些稀有度里抽
+ *   effect    结算方式，见 game.js 的 applyShopItem()
+ *   price     基准价（打折卡再乘 discountMul）
+ *   premium   是否需要「黑市」
+ *   runLimit  每局每个玩家最多买几次（0 = 不限）
+ *   w         出现在货架上的权重
+ *   icon/color 界面图标（src/render/art.js 的精灵 key）
+ */
+export const SHOP_ITEMS = {
+  scroll_hero: {
+    id: 'scroll_hero',
+    name: '英雄秘卷',
+    kind: 'scroll',
+    dir: 'hero',
+    effect: 'card',
+    price: 240,
+    premium: false,
+    runLimit: 0,
+    w: 10,
+    icon: 'i_scroll',
+    color: '#D85A30',
+    desc: '随机获得 1 张英雄强化，立即生效',
+  },
+  scroll_tower: {
+    id: 'scroll_tower',
+    name: '塔防秘卷',
+    kind: 'scroll',
+    dir: 'tower',
+    effect: 'card',
+    price: 240,
+    premium: false,
+    runLimit: 0,
+    w: 10,
+    icon: 'i_scroll',
+    color: '#378ADD',
+    desc: '随机获得 1 张塔防强化，立即生效',
+  },
+  scroll_econ: {
+    id: 'scroll_econ',
+    name: '财富秘卷',
+    kind: 'scroll',
+    dir: 'econ',
+    effect: 'card',
+    price: 200,
+    premium: false,
+    runLimit: 0,
+    w: 10,
+    icon: 'i_scroll',
+    color: '#854F0B',
+    desc: '随机获得 1 张资源强化，立即生效',
+  },
+  /**
+   * 重铸秘卷（0.19.0）：**常备商品**，永远在货架最后一行，不参与随机上架。
+   *
+   * 它是「金币的最终出口」：任意方向随机 1 张卡，价格随购买次数递增（`SHOP.rampPerBuy`）。
+   * 为什么方向随机（而不是让玩家挑）：挑方向等于给经济流一个自选乘区，
+   * 那会让「攒钱 → 挑塔卡」变成无脑最优；随机则保留肉鸽的运气成分，
+   * 但至少保证「有钱永远有东西可买」。
+   */
+  scroll_any: {
+    id: 'scroll_any',
+    name: '重铸秘卷',
+    kind: 'scroll',
+    dir: null,
+    effect: 'card',
+    price: 260,
+    premium: false,
+    runLimit: 0,
+    w: 0,
+    icon: 'i_scroll',
+    color: '#534AB7',
+    desc: '随机获得 1 张任意方向的强化；常备商品，越买越贵',
+  },
+  gear_power: {
+    id: 'gear_power',
+    name: '锋刃符文',
+    kind: 'gear',
+    effect: 'gear',
+    field: 'dmgMul',
+    mul: 1.08,
+    price: 180,
+    premium: false,
+    /**
+     * 0.19.0：每局限购 1 → **不限次数**（价格随购买次数递增，见 SHOP.rampKinds）。
+     * 原因同秘卷：金币需要一个「能反复买、每次都有用」的出口，
+     * 而「所有塔伤害 +8%」正好是经济流最缺的**乘区**（它买不到塔卡，但买得到这个）。
+     */
+    runLimit: 0,
+    w: 8,
+    icon: 'i_gear',
+    color: '#A32D2D',
+    desc: '所有塔伤害 +8%（永久，不占塔位；可重复购买，越买越贵）',
+  },
+  gear_speed: {
+    id: 'gear_speed',
+    name: '疾风齿轮',
+    kind: 'gear',
+    effect: 'gear',
+    field: 'atkSpeedMul',
+    mul: 1.08,
+    price: 170,
+    premium: false,
+    /** 同「锋刃符文」：不限次数 + 价格递增（0.19.0） */
+    runLimit: 0,
+    w: 8,
+    icon: 'i_gear',
+    color: '#EF9F27',
+    desc: '所有塔攻速 +8%（永久，不占塔位；可重复购买，越买越贵）',
+  },
+  slot_deed: {
+    id: 'slot_deed',
+    name: '扩建图纸',
+    kind: 'slot',
+    effect: 'slot',
+    add: 1,
+    price: 200,
+    premium: false,
+    runLimit: 2,
+    w: 6,
+    icon: 'i_deed',
+    color: '#5F5E5A',
+    // 塔位是紧约束（辅助塔那一轮的教训），所以这张图后期很值；卡面只写效果，不写理由
+    desc: '塔位上限 +1',
+  },
+  reroll_pass: {
+    id: 'reroll_pass',
+    name: '重随卷轴',
+    kind: 'reroll',
+    effect: 'reroll',
+    add: 1,
+    price: 110,
+    premium: false,
+    runLimit: 2,
+    w: 6,
+    icon: 'i_reroll',
+    color: '#534AB7',
+    desc: '选卡重随次数 +1',
+  },
+  relic_echo: {
+    id: 'relic_echo',
+    name: '回响残页',
+    kind: 'relic',
+    effect: 'card',
+    rarities: ['epic', 'legend'],
+    price: 380,
+    premium: true,
+    runLimit: 1,
+    w: 5,
+    icon: 'i_relic',
+    color: '#534AB7',
+    desc: '随机获得 1 张史诗或传说强化，立即生效',
+  },
+  relic_heart: {
+    id: 'relic_heart',
+    name: '龙心护符',
+    kind: 'relic',
+    effect: 'hero',
+    hpMul: 1.15,
+    atkMul: 1.1,
+    price: 200,
+    premium: true,
+    runLimit: 1,
+    w: 5,
+    icon: 'i_relic',
+    color: '#E24B4A',
+    desc: '英雄生命 +15%、攻击 +10%（永久）',
+  },
+};
+
+/** 商品池的固定顺序（抽货架时遍历用；不要依赖 Object.keys 的顺序语义以外的行为） */
+export const SHOP_ORDER = Object.keys(SHOP_ITEMS);
+
