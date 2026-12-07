@@ -35,13 +35,14 @@ node server/server.mjs
 改完代码必须跑这四道关（见 §3.0）：
 
 ```bash
-node tools/selftest.mjs             # sim 逻辑断言（556 项）
+node tools/selftest.mjs             # sim 逻辑断言（665 项）
 node tools/balance.mjs --runs 300   # 单机无头 AI 对局，看通关率是否失衡
 node tools/nettest.mjs              # 联机协议 / 防作弊（自己起服务器，70 项）
-node tools/e2e.mjs                  # 真实浏览器冒烟（自己起服务器 + Chrome，155 项）
+node tools/e2e.mjs                  # 真实浏览器冒烟（自己起服务器 + Chrome，205 项）
 node tools/balance.mjs --coop 4     # 联机平衡（1–4 人各跑一次）
 node tools/balance.mjs --runs 300 --shop off   # 关掉 AI 购物再跑一遍，用来判断商店定价是否公平
 node tools/balance.mjs --runs 300 --map serpent   # 换一张地图（改地图几何 / 改 hpMul 后必跑）
+node tools/balance.mjs --boss brood --only balanced --runs 150   # 单独量某只 Boss 的强度
 ```
 
 改美术 / 特效时用这两个（**美术必须看着验收**，e2e 只验行为不看长相）：
@@ -63,10 +64,10 @@ node tools/shot.mjs --url index.html --bot 30000 --fps 3000       # 顺便测帧
 
 | 关卡 | 命令 | 拦什么 |
 |---|---|---|
-| 逻辑断言 | `node tools/selftest.mjs`（587 项） | 静默逻辑错误（不报错但机制失效，如某个三元表达式返回 0） |
-| 单机平衡 | `node tools/balance.mjs --runs 300 --stats [--hero <id>] [--grant/--unlock <ids>] [--map <id>] [--only <策略>]` | 数值改崩（全策略 0% 或 100%）；`--shop off` 对比商店、`--grant` 验收单组卡有没有效果、`--map` 逐张验地图 |
+| 逻辑断言 | `node tools/selftest.mjs`（665 项） | 静默逻辑错误（不报错但机制失效，如某个三元表达式返回 0） |
+| 单机平衡 | `node tools/balance.mjs --runs 300 --stats [--hero <id>] [--grant/--unlock <ids>] [--map <id>] [--only <策略>] [--boss <id>]` | 数值改崩（全策略 0% 或 100%）；`--shop off` 对比商店、`--grant` 验收单组卡有没有效果、`--map` 逐张验地图、`--boss` 单只 Boss 的强度 |
 | **联机协议** | `node tools/nettest.mjs`（70 项） | 指令白名单、pid 伪造、跨路建塔、快照同步、商店库存、选英雄、断线重连 |
-| 浏览器接线 | `node tools/e2e.mjs`（157 项） | 渲染 / 坐标换算 / 事件绑定 / 联机接线 / 商店 / 局外成长 / 英雄与地图选择 |
+| 浏览器接线 | `node tools/e2e.mjs`（205 项） | 渲染 / 坐标换算 / 事件绑定 / 联机接线 / 商店 / 局外成长 / 英雄与地图选择 |
 
 **`selftest.mjs` 是最重要的一道。** 本项目已经吃过一次教训：`heroAtk()` 里一个三元表达式返回了 `0` 而不是 `1`，英雄普攻伤害恒为 0、「狂热」卡永远不生效，但游戏不报错、不崩溃，只是数据悄悄不对。这种 bug 靠肉眼和试玩都很难发现，靠断言一行就能拦住。**新增机制时顺手补断言。**
 
@@ -224,6 +225,11 @@ docs/CHANGELOG.md       改动记录（append-only）
 | 传送陷阱 trap | 不攻击，`t.cd` 到 0 时把范围内**最靠前 `maxTargets` 个**地面敌人沿路径往回推 `push × 路径长度`。推送距离按 `t.lane` 的路径长度算；同一敌人 `TRAP_IMMUNE`（15s）内只吃一次，否则慢速怪会被永久锁在陷阱前。Boss 只推 `bossPush`（6%） |
 | 瘫痪 stun | 电磁塔的 `stun` 只停移动（`m.stunUntil`），**不打断近战**——与冰塔 3 级冻结完全同义。`controlImmune` 词条的怪免疫 |
 | 词条 trait | `config.js` 的 `TRAITS`。精英从 `ELITE_TRAIT_POOL` 随机挂 `ELITE_TRAIT_COUNT = 2` 个；`game.waveTraits(n)` 按波确定性生成并缓存，**预告与实际出怪一致** |
+| Boss（三只，0.29.0） | `config.js` 的 `MONSTERS.boss / brood / void`，`BOSS_ORDER = ['boss','brood','void']`。**判断「是不是 Boss」一律读 `MONSTERS[x.type].boss`，不要写 `type === 'boss'`**（狙击 ×2 / 献祭减半 / 陷阱 `bossPush` 都已这么写） |
+| Boss 出场 | `game.bossType`：`reset()` 里用 `seed ^ 0x9e3779b9` 派生的独立随机流选一只（**不消耗主 rng**，所以不扰动抽卡）。`game.bossForWave(n)`：标准局恒为 `bossType`；无尽每 `bossEvery` 波按 `BOSS_ORDER` 循环。`waveGroups(n)` 通过 `withBoss()` 把 `WAVES` 里的占位 `'boss'` 换成真 id —— **副本 / 服务器同 seed 必须算出同一只**，否则预告和实际出怪会不一致 |
+| 虫母召唤 brood | `MONSTERS.brood.summonEvery / summonCount / summonType`。计时在 `updateMonsters` 里，幼虫**先收集再生成**（不能在遍历 `monsters` 时 push）。幼虫走常规 `spawnMonster`，所以吃 `HP_GROWTH` / 地图 / 联机倍率。数量 × 单只血量就是它的全部强度 —— 改这两个值必须重跑 `--boss brood` |
+| 虚空瞬移 void | `MONSTERS.void.blinkEvery / blinkPct`：每 10s `dist += pathLen × 0.15`（封顶 99%）。只改 `dist`，坐标在帧末统一重算。`slowImmune: true` 由 `applySlow()` 统一拦截 —— **所有减速都必须走 `applySlow`**，否则免疫会漏 |
+| 强制 Boss | `new Game({ boss: 'brood' })`（`opts.boss`，只给 `balance.mjs --boss` 用）；非法值忽略 |
 | 玩家 player | `game.players[]`，每人一套 mods / 卡牌 / 英雄 / 统计 / 路。`game.viewPid` 是当前视角，`hero` / `mods` / `owned` / `draft` 等访问器都转发到 `players[viewPid]` |
 | 作用域视图 view | `game.viewOf(pid)`：卡牌 `apply` 收到的是它而不是 Game。`mods.hero/tower/build/draft` 个人，`mods.econ` + `gold` + `stats` 全队，`rerolls` 个人 |
 | 路归属 lane | 只能在自己那路建塔 / 移动塔（`build` / `moveTower` 校验）。英雄不受限，可以跨路支援 |
@@ -357,7 +363,7 @@ git push origin main
 队伍面板默认折成一行「队伍 2/2 + 每人一个血条点」（点开看详情），而且整块 `pointer-events: none` ——
 展开也不会抢走「点塔位」。浮件整体大小另有三档（紧凑 / 标准 / 大，右下「界面」切换，手机默认紧凑）。
 
-**单机**：10 波 + 精英 + Boss、**8 种塔**（5 座基础塔 + 3 座抽卡解锁，均可升 **4 级**）、3 个英雄（开局选，普攻 + Q + W + R 大招）、**58 张卡**三选一（含 8 张英雄专属卡）、**4 张地图开局选**、6 条羁绊（标签跨方向，门槛 2 / 3）、牌库锁定、精英随机 2 词条 + 提前一波预告、利息、稀有度、重随 / 跳过、塔位上限、**备战阶段商店**、1×/2×/3× 变速、暂停、重开。
+**单机**：10 波 + 精英 + **三只 Boss（按 seed 抽一只）**、**8 种塔**（5 座基础塔 + 3 座抽卡解锁，均可升 **4 级**）、3 个英雄（开局选，普攻 + Q + W + R 大招）、**58 张卡**三选一（含 8 张英雄专属卡）、**4 张地图开局选**、6 条羁绊（标签跨方向，门槛 2 / 3）、牌库锁定、精英随机 2 词条 + 提前一波预告、利息、稀有度、重随 / 跳过、塔位上限、**备战阶段商店**、1×/2×/3× 变速、暂停、重开。
 
 **联机**（1–4 人 = 1–4 路）：创建 / 加入房间（4 位房间号）、房间列表、观战、准备就绪、只能建自己那路的塔、共享金币池与基地血量、选卡同步（20s 窗口，超时自动选第一张）、赠卡、队友面板、终局贡献占比、断线凭 token 重连、掉线补偿、离开房间。
 
@@ -444,22 +450,28 @@ git push origin main
 状态条默认折起「塔位 / 联机」，队伍面板默认折成一行血条点，**且整块 `pointer-events: none`** ——
 手机上「左上角挡住塔位」的问题从「缩小」和「不拦点击」两头一起解决。**平衡数字同样不受影响**。
 
+**三只 Boss（0.29.0）**：设计文档 §7.3 的三只全部实现 —— 巨像（震地）/ **虫母**（每 15s 召唤 2 只幼虫）/
+**虚空行者**（免疫减速 + 每 10s 瞬移 15% 路径）。标准局第 10 波按 seed 抽一只（换种子 = 换 Boss），
+无尽每 5 波按 `BOSS_ORDER` 轮换。**虫母的召唤数量是这轮唯一的数值坑**：设计文档写的 6 只实测只有 17.3%，
+降到 2 只 + hp 9 才回到 63.0%（详见 CHANGELOG 0.29.0 的调参表）。
+
 下一步：**难度收紧**（见 §8 的 balanced 爬升警告：> 70% 就必须动手），或者内容创新（新机制而不是新数值）。
 
-**验证状态**（2026-12-07，CHANGELOG 0.28.0）：
-- `selftest.mjs` **646 项**全过（643 → +3：3 人局 1920×1440 / 三路等长 3100·3140 / 每路 14 塔位）
-- `balance.mjs --runs 300 --stats`（标准局，pyro）：混搭 **63.7%** / 英雄 51.7% / 羁绊 49.3% /
-  塔防 48.7% / 随机 48.3% / 经济 **42.0%**
+**验证状态**（2026-12-07，CHANGELOG 0.29.0）：
+- `selftest.mjs` **665 项**全过（646 → +19：新增「三只 Boss」一节 —— seed 选 Boss / 无尽轮换 /
+  召唤数量与位置 / 瞬移距离 / 减速免疫 / 巨像震地没坏）
+- `balance.mjs --runs 300 --stats`（标准局，pyro，三只 Boss 混抽）：混搭 **62.3%** / 英雄 51.3% /
+  塔防 49.0 / 随机 47.3 / 羁绊 49.0 / 经济 **41.3%**
+- `balance.mjs --boss <id> --only balanced`：巨像 **66.0%**（200 局）/ 虫母 **63.0%**（150 局）/
+  虚空行者 **66.0%**（200 局）
 - 三座解锁塔（`--unlock`，0.17.0 量的，对照当时的 55.7%）：狙击 +7.6 / 电磁 +7.3 / 陷阱 +10.3
-- `balance.mjs --mode plus --runs 300`（0.22.0 新）：混搭 **68.0%** / 塔防 74.3 / 羁绊 52.7 /
-  随机 40.3 / 英雄 40.0 / 经济 18.7（8.4 分钟 / 320 击杀）
-- `balance.mjs --map`（300 局 balanced）：蛇径 78.0% / 隘口 71.0% / 交叉口 48.3%（标准局 63.7%）
-- `balance.mjs --coop 1..4 --runs 300`：**63.7 / 67.3 / 68.7 / 70.0%**（0.25.0 把 3 人局放大到 1920×1440 后重扫 `hpMul[3]` = 1.74）
-- `balance.mjs --mode endless --only balanced --runs 100`：**12.1 波**（中位 13 / 最好 15）
-- `nettest.mjs` **70 项**全过（协议没动）
-- `e2e.mjs` **205 项**全过（0.28.0 从 189 → 205：手机默认紧凑档 / 状态条折叠与展开 / 三档循环与 localStorage /
-  手机联机的队伍面板收起·不吃点击·不压状态条；0.27.0 那批：技能坞贴底居中 / 英雄走开后原地不动 /
-  终局两条出路 / 回主菜单后换图换英雄再开一局）
+- `balance.mjs --mode plus --only balanced --runs 300`：**68.0%**（与 0.22.0 基线一致）
+- `balance.mjs --map`（300 局 balanced）：蛇径 78.0% / 隘口 71.0% / 交叉口 48.3%（这几张图还没按三 Boss 重扫）
+- `balance.mjs --coop 2 --runs 300`：**68.7%**（0.25.0 基线 67.3%，+1.4 在噪声内）
+- `balance.mjs --mode endless --only balanced --runs 100`：**12.1 波**（与 0.16.0 基线一致）
+- `nettest.mjs` **70 项**全过（协议没动：Boss 类型走 `monsters[].type` 这个已有字段）
+- `e2e.mjs` **205 项**全过（0.28.0 从 189 → 205；0.29.0 没加 e2e —— Boss 只在第 10 波出现，
+  跑一局太久，改由 selftest + `map-preview.html?mon=` 肉眼核对）
 
 **基线漂移已在 0.18.0 审完（结论：测量工具的问题，不是游戏回归）**。
 一句话：**通关率是「游戏 + `balance.mjs` 的 AI + 种子」三者共同的性质，而 AI 从来没有版本号。**
@@ -616,6 +628,15 @@ balanced 回到 **63.0%**，与 0.13.0 的 63.7 在噪声范围内 —— 提升
   是 63.7 / 64.3 / 74.3 / 66.3%（都在 45–75 带内，3 人偏上限）。
 - 羁绊按「不同卡牌」计数，界面已标注，但新手可能仍会误以为叠层也算。
 - 辅助塔光环范围固定画成虚线圈，辅助塔多了会互相遮挡；可以改成只在选中时画。
+
+**Boss（0.29.0 之后）**
+- **标准局一局只见一只 Boss**（按 seed 抽）。想集齐三只要多开几局，或者去无尽打深。
+  可以在开始界面加一句「本局 Boss：虫母」的预告 —— 现在只有第 9 波之后才在「下一波预告」里看到。
+- **虫母的幼虫是凭空冒出来的**（只有一圈绿波纹），没有「从卵囊爬出来」的出场演出。
+- **虚空行者的瞬移是瞬间位移**（起点塌缩 + 终点炸开），中间没有残影轨迹。
+- **三只只按 balanced 策略量过有效难度**：虚空行者大概率专门克控制流（冰塔 / 羁绊冻），
+  值得单独跑 `--only tower` / `--only synergy`；多人时每路各一只 Boss 也没专项量过。
+- `--map` 的四张图胜率（蛇径 78 / 隘口 71 / 交叉口 48.3）是**单 Boss 时代**量的，没按三只混抽重扫。
 
 **界面（0.27.0 之后）**
 - **紧凑档只是 16% 的缩小**，真正救命的是「折叠 + 不吃点击」。下一步可以考虑

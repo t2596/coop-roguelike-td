@@ -238,7 +238,7 @@ export class Sfx {
         case 'gold': this.play('coin', pan); break;
         // 商店购物：收银声（panel 音，不按坐标声像）
         case 'buy': this.play('coin', 0); break;
-        case 'death': this.play(e.monsterType === 'boss' ? 'bossDie' : 'death', pan); break;
+        case 'death': this.play(e.boss || e.monsterType === 'boss' ? 'bossDie' : 'death', pan); break;
         case 'leak': this.play('leak', pan); break;
         case 'build': this.play('build', pan); break;
         case 'upgrade': this.play('upgrade', pan); break;
@@ -250,6 +250,8 @@ export class Sfx {
         case 'heroDown': this.play('heroDown', pan); break;
         case 'heroRevive': this.play('revive', pan); break;
         case 'summon': this.play('summon', pan); break;
+        // 虚空行者瞬移（0.29.0）：一声由高到低的「抽空」+ 一点上扬，听起来像位置被抹掉又贴回来
+        case 'blink': this.play('blink', pan); break;
         case 'chest': this.play('chest', pan); break;
         case 'cast': this.play('cast', pan); break;
         case 'meteorCast': this.play('cast', pan); break;
@@ -466,6 +468,10 @@ const SOUNDS = {
   summon: (s, p, k) => {
     s.tone({ f: 300, f2: 600, dur: 0.2, vol: 0.07 * k, pan: p });
     s.noise({ type: 'bandpass', f: 900, f2: 1800, dur: 0.2, vol: 0.04 * k, q: 2, pan: p });
+  },
+  blink: (s, p, k) => {
+    s.noise({ type: 'bandpass', f: 2600, f2: 320, dur: 0.26, vol: 0.08 * k, q: 3, pan: p });
+    s.tone({ type: 'sine', f: 170, f2: 640, dur: 0.2, vol: 0.05 * k, pan: p });
   },
   chest: (s, p, k) => {
     [659.25, 783.99, 987.77, 1318.5].forEach((f, i) =>

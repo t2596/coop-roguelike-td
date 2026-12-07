@@ -605,11 +605,40 @@ export const MONSTERS = {
   elite: {
     id: 'elite', name: '精英', hp: 320, speed: 45, bounty: 100, leak: 3, melee: 25, r: 15, armor: 0.3, regen: 0.01, elite: true, color: '#534AB7',
   },
+  /**
+   * 虫母召唤出来的幼虫（0.29.0）。
+   * 单独一个类型而不是复用 grunt：它要比小兵小、快、几乎不值钱 ——
+   * 否则「召唤」会变成一台刷钱机（6 只 × 每 15 秒 × boss 存活 60 秒）。
+   */
+  spawn: {
+    id: 'spawn', name: '幼虫', hp: 9, speed: 34, bounty: 2, leak: 1, melee: 4, r: 6.5, color: '#86A84A',
+  },
   boss: {
     id: 'boss', name: '巨像', hp: 1600, speed: 28, bounty: 500, leak: 10, melee: 60, r: 22, boss: true,
     quakeEvery: 20, quakeDur: 3, quakeRate: 0.5, color: '#A32D2D',
   },
+  /**
+   * 虫母（0.29.0）：每 15s 召唤 2 只幼虫。
+   * ⚠️ 设计文档写的是「6 个小兵」，实测 6 只把通关率打到 17%（幼虫也吃 HP_GROWTH，
+   * 第 10 波一只就是 500 血，6 只一轮 = 白送一只 Boss 的血量，还会各漏 1 点基地血）。
+   * 2 只 + 低血（9）才落回 63.0%，和巨像 66.0% 同一档 —— 数字化见 CHANGELOG 0.29.0。
+   */
+  brood: {
+    id: 'brood', name: '虫母', hp: 1400, speed: 26, bounty: 520, leak: 10, melee: 45, r: 22, boss: true,
+    summonEvery: 15, summonCount: 2, summonType: 'spawn', color: '#547A38',
+  },
+  /** 虚空行者（0.29.0）：免疫减速 + 每 10s 向前瞬移 15% 路径。塔的「慢慢磨」对它无效 */
+  void: {
+    id: 'void', name: '虚空行者', hp: 1400, speed: 32, bounty: 520, leak: 10, melee: 45, r: 20, boss: true,
+    blinkEvery: 10, blinkPct: 0.15, slowImmune: true, color: '#57479E',
+  },
 };
+
+/**
+ * Boss 轮换顺序（0.29.0）。标准局第 10 波按 `seed` 取一个（换种子 = 换 Boss），
+ * 无尽模式第 15 / 20 / 25 … 波按这个顺序循环，所以打得够深就能见到全部三只。
+ */
+export const BOSS_ORDER = ['boss', 'brood', 'void'];
 
 /** 怪物近战判定半径 */
 export const MELEE_RADIUS = 24;

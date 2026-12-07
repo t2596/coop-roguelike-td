@@ -305,6 +305,21 @@ export const SPRITES = {
     ],
   },
 
+  /** 幼虫（虫母的召唤物，0.29.0）：绿色小虫，三段身体 + 两颗小牙 */
+  m_spawn: {
+    box: [-10, -9, 20, 17],
+    layers: [
+      { d: ell(0, 6.5, 6, 1.7), fill: SHADOW },
+      { d: ell(-4.4, 1.4, 4.4, 3.2), fill: '@dark' },
+      { d: ell(-0.2, 0.4, 4.8, 3.7), fill: '@main', stroke: '@darker', sw: 1 },
+      { d: ell(3.8, -0.6, 3.6, 3.1), fill: '@light', stroke: '@darker', sw: 1 },
+      { d: circ(5.2, -1.8, 1.1), fill: '#2C2C2A' },
+      { d: 'M6.4,0.6L8.6,-0.2M6.2,1.8L8.4,2.4', stroke: '@darker', sw: 0.9 },
+      { d: rrect(-6.4, 2.4, 1.8, 2.8, 0.9), fill: '@darker', anim: 'walk', amp: 0.5, pivot: [-5.5, 2.4], spd: 14 },
+      { d: rrect(1.6, 3.2, 1.8, 2.8, 0.9), fill: '@darker', anim: 'walk', amp: -0.5, pivot: [2.5, 3.2], spd: 14 },
+    ],
+  },
+
   /** Boss 巨像：熔岩石人 */
   m_boss: {
     box: [-32, -36, 64, 60],
@@ -328,8 +343,87 @@ export const SPRITES = {
     ],
   },
 
-  // ═════════════ 英雄 ═════════════
+  /**
+   * Boss 虫母（0.29.0）：八条腿的巨蛛，腹部拖着发光的卵囊。
+   * 剪影要和巨像拉开：巨像是「高、直立、红」，虫母是「矮、宽、趴着、绿」——
+   * 缩到手机上只有 20px 时，靠轮廓就能分出来是哪只 Boss。
+   */
+  m_brood: {
+    box: [-36, -30, 72, 56],
+    layers: [
+      { d: ell(0, 21, 27, 6), fill: SHADOW },
+      /* 后腿（左四） */
+      { d: 'M-10,1L-25,-7L-31,10', stroke: '@darker', sw: 2.8, anim: 'walk', amp: 0.1, pivot: [-10, 1], spd: 3.2 },
+      { d: 'M-12,6L-29,4L-35,19', stroke: '@darker', sw: 2.6, anim: 'walk', amp: -0.08, pivot: [-12, 6], spd: 3.2 },
+      { d: 'M-8,8L-21,14L-23,24', stroke: '@dark', sw: 2.4, anim: 'walk', amp: 0.12, pivot: [-8, 8], spd: 3.2 },
+      { d: 'M-4,10L-13,20L-11,26', stroke: '@dark', sw: 2.2, anim: 'walk', amp: -0.1, pivot: [-4, 10], spd: 3.2 },
+      /* 腹部 */
+      { d: ell(-13, 2, 17, 13), fill: '@main', stroke: '@darker', sw: 1.8 },
+      { d: ell(-13, 3, 11, 8), fill: '@dark' },
+      /* 卵囊：一亮一暗地搏动，是「它会下崽」的视觉预告 */
+      { d: ell(-16, 5, 6.6, 5), fill: '#C0DD97', anim: 'pulse', amp: 0.1, pivot: [-16, 5], spd: 2.6 },
+      { d: circ(-20, -1, 2.2), fill: '#EAF3DE', anim: 'pulse', amp: 0.16, pivot: [-20, -1], spd: 3 },
+      { d: circ(-11, -2, 1.8), fill: '#EAF3DE', anim: 'pulse', amp: 0.16, pivot: [-11, -2], spd: 3.4 },
+      { d: circ(-13, 8, 1.6), fill: '#EAF3DE', anim: 'pulse', amp: 0.16, pivot: [-13, 8], spd: 2.8 },
+      /* 前腿（右四） */
+      { d: 'M8,0L23,-9L31,7', stroke: '@darker', sw: 2.8, anim: 'walk', amp: -0.1, pivot: [8, 0], spd: 3.2 },
+      { d: 'M9,5L27,3L34,17', stroke: '@darker', sw: 2.6, anim: 'walk', amp: 0.08, pivot: [9, 5], spd: 3.2 },
+      { d: 'M7,8L21,14L23,24', stroke: '@dark', sw: 2.4, anim: 'walk', amp: -0.12, pivot: [7, 8], spd: 3.2 },
+      { d: 'M3,10L13,20L11,26', stroke: '@dark', sw: 2.2, anim: 'walk', amp: 0.1, pivot: [3, 10], spd: 3.2 },
+      /* 胸甲 + 头 */
+      { d: ell(4, 0, 11, 9), fill: '@main', stroke: '@darker', sw: 1.6 },
+      { d: 'M-2,-6L6,-9L10,-2L3,2Z', fill: '@light' },
+      { d: ell(15, -3, 7.5, 6.4), fill: '@dark', stroke: '@darker', sw: 1.4 },
+      { d: circ(16.4, -5.2, 2.6), fill: '#FFD24A' },
+      { d: circ(19.6, -2.2, 2), fill: '#FFD24A' },
+      { d: circ(16.9, -5.4, 1), fill: '#2C2C2A' },
+      { d: circ(19.9, -2.4, 0.85), fill: '#2C2C2A' },
+      /* 口器：一直在一张一合 */
+      { d: 'M21,3Q25,7 22,10', stroke: '@darker', sw: 1.8, anim: 'sway', amp: 0.16, pivot: [21, 3], spd: 5 },
+      { d: 'M19,4Q22,9 18,11', stroke: '@darker', sw: 1.6, anim: 'sway', amp: -0.16, pivot: [19, 4], spd: 5 },
+      /* 背刺 */
+      { d: poly([[-9, -10], [-11, -19], [-4, -12]]), fill: '#8FB05A', stroke: '@darker', sw: 1 },
+      { d: poly([[-3, -12], [-1, -21], [4, -13]]), fill: '#8FB05A', stroke: '@darker', sw: 1 },
+    ],
+  },
 
+  /**
+   * Boss 虚空行者（0.29.0）：漂浮的兜帽形体，胸口一个「空洞」，周身绕着碎片。
+   * 没有腿、整体悬空 —— 剪影上「上宽下碎」，和站着的巨像、趴着的虫母都不一样。
+   */
+  m_void: {
+    box: [-30, -42, 60, 66],
+    layers: [
+      { d: ell(0, 25, 15, 4), fill: 'rgba(20,16,40,0.32)' },
+      /* 背后的虚空环：一直在转，表示「它不属于这条路」 */
+      { d: circ(0, -4, 21), fill: 'rgba(87,71,158,0.10)', stroke: 'rgba(175,169,236,0.45)', sw: 1.2, anim: 'spin', spd: 1.1 },
+      { d: star(0, -4, 19, 14, 6, 0), stroke: 'rgba(175,169,236,0.32)', sw: 0.9, anim: 'spin', spd: -0.85 },
+      /* 斗篷：下摆是碎的，飘在离地一点的位置 */
+      { d: 'M-11,-8Q-16,6 -14,20L-9,16L-5,23L0,17L5,23L10,16L14,20Q15,4 11,-8Z', fill: '@main', stroke: '@darker', sw: 1.5, anim: 'sway', amp: 0.05, pivot: [0, -8], spd: 2.2 },
+      /* 兜帽：亮一圈描边，否则整团紫在草地上糊成一坨 */
+      { d: 'M-12,-9Q-13,-30 0,-33Q13,-30 12,-9L6,-5L0,-7L-6,-5Z', fill: '@main', stroke: '@light', sw: 1.3 },
+      { d: 'M-7,-10Q-7,-26 0,-27Q7,-26 7,-10Q0,-6 -7,-10Z', fill: '#0B0818' },
+      { d: circ(-2.8, -15.6, 2), fill: '#CECBF6' },
+      { d: circ(2.8, -15.6, 2), fill: '#CECBF6' },
+      { d: circ(-2.8, -15.6, 0.8), fill: '#FFFFFF' },
+      { d: circ(2.8, -15.6, 0.8), fill: '#FFFFFF' },
+      /* 胸口的空洞：黑心里一颗慢慢转的星 */
+      { d: ell(0, 1, 8.4, 9.6), fill: '#0B0818' },
+      { d: ell(0, 1, 8.4, 9.6), stroke: 'rgba(175,169,236,0.65)', sw: 1.2, anim: 'pulse', amp: 0.05, pivot: [0, 1], spd: 3 },
+      { d: star(0, 1, 5, 2.4, 4, 0), fill: '#CECBF6', anim: 'spin', spd: 2.2 },
+      /* 手臂 */
+      { d: 'M-11,-6Q-18,-1 -17,7', stroke: '@dark', sw: 2.6, anim: 'sway', amp: 0.1, pivot: [-11, -6], spd: 3 },
+      { d: 'M11,-6Q18,-1 17,7', stroke: '@dark', sw: 2.6, anim: 'sway', amp: -0.1, pivot: [11, -6], spd: 3 },
+      { d: circ(-17.5, 8, 1.5), fill: '#CECBF6', anim: 'pulse', amp: 0.2, pivot: [-17.5, 8], spd: 4 },
+      { d: circ(17.5, 8, 1.5), fill: '#CECBF6', anim: 'pulse', amp: 0.2, pivot: [17.5, 8], spd: 4 },
+      /* 漂浮的碎片：证明它在「浮」着 */
+      { d: poly([[-22, -16], [-18, -23], [-15, -15]]), fill: '#AFA9EC', stroke: '@darker', sw: 0.8, anim: 'bob', amp: 2.4, spd: 2 },
+      { d: poly([[15, -22], [19, -27], [21, -19]]), fill: '#CECBF6', stroke: '@darker', sw: 0.8, anim: 'bob', amp: 2.8, spd: 2.4 },
+      { d: poly([[-24, 6], [-20, 3], [-18, 9]]), fill: '#8B7BD8', stroke: '@darker', sw: 0.8, anim: 'bob', amp: 2, spd: 3 },
+    ],
+  },
+
+  // ═════════════ 英雄 ═════════════
   /** 烈焰术士：配色 main 由渲染层按玩家颜色覆盖 */
   hero: {
     box: [-18, -30, 38, 50],
@@ -1137,7 +1231,7 @@ export function svgMarkup(def, o = {}) {
 
 /** 精灵分组，画廊与界面按这个顺序展示 */
 export const SPRITE_GROUPS = [
-  { name: '怪物', keys: ['m_grunt', 'm_runner', 'm_armored', 'm_resist', 'm_flyer', 'm_healer', 'm_splitter', 'm_bomber', 'm_elite', 'm_boss'] },
+  { name: '怪物', keys: ['m_grunt', 'm_runner', 'm_armored', 'm_resist', 'm_flyer', 'm_healer', 'm_splitter', 'm_bomber', 'm_elite', 'm_spawn', 'm_boss', 'm_brood', 'm_void'] },
   { name: '英雄 / 基地', keys: ['hero', 'hero_ranger', 'hero_guardian', 'hero_dead', 'clone', 'keep', 'gate'] },
   { name: '塔（1–3 级）', keys: ['t_arrow_base', 't_arrow_top', 't_cannon_base', 't_cannon_top', 't_ice_base', 't_ice_top', 't_poison_base', 't_poison_top', 't_support_base', 't_support_top', 't_sniper_base', 't_sniper_top', 't_emp_base', 't_emp_top', 't_trap_base', 't_trap_top'] },
   { name: '地图装饰', keys: ['d_tree', 'd_pine', 'd_rock', 'd_bush', 'd_grass', 'd_flower', 'd_shroom', 'd_crystal', 'd_stump'] },

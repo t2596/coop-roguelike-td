@@ -455,8 +455,24 @@ export class Renderer {
           this.starBurst(e.x, e.y, 7, '#C0DD97');
           break;
         case 'summon':
-          this.ring(e.x, e.y, 8, 46, '#F0997B', 2.5, 0.5);
-          this.smoke(e.x, e.y, 6, 'rgba(240,153,123,0.45)', 30, 6, 0.5);
+          // 虫母召唤（0.29.0）：一圈更大的毒绿波纹 + 地面翻起的土，和英雄的「召唤」区分开
+          if (e.boss) {
+            this.ring(e.x, e.y, 12, 96, '#97C459', 3, 0.7);
+            this.ring(e.x, e.y, 8, 60, '#C0DD97', 2, 0.5, 0.1);
+            this.smoke(e.x, e.y + 8, 12, 'rgba(120,160,70,0.45)', 60, 9, 0.7);
+            this.shake = Math.max(this.shake, 4);
+          } else {
+            this.ring(e.x, e.y, 8, 46, '#F0997B', 2.5, 0.5);
+            this.smoke(e.x, e.y, 6, 'rgba(240,153,123,0.45)', 30, 6, 0.5);
+          }
+          break;
+        case 'blink':
+          // 虚空行者瞬移（0.29.0）：起点「塌缩」+ 终点「炸开」，中间留一条残影
+          this.ring(e.x, e.y, 30, 3, '#7F77DD', 3, 0.34);
+          this.sparks(e.x, e.y, 5, '#CECBF6', 70, 1.6, 0.3);
+          this.add({ kind: 'warp', x1: e.x, y1: e.y, x2: e.tx, y2: e.ty, dur: 0.3 });
+          this.flash(e.tx, e.ty, 34, '#B9A8FF', 0.22);
+          this.ring(e.tx, e.ty, 3, 32, '#AFA9EC', 2.5, 0.45, 0.04);
           break;
         case 'chest':
           this.text(e.x, e.y - 22, '额外选卡 +1', '#534AB7', 1.4, 14);

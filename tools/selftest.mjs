@@ -9,7 +9,7 @@ import { CARDS, CARD_BY_ID, SYNERGIES, SYNERGY_BY_TAG } from '../src/sim/cards.j
 import {
   HERO, TOWERS, TOWER_ORDER, BASE_TOWER_ORDER, TOWER_UNLOCK, MONSTERS, ECON, WAVES, RARITY, HP_GROWTH, MODES, MODE_ORDER,
   TAGS, TRAITS, ELITE_TRAIT_POOL, ELITE_TRAIT_COUNT, SUPPORT_LEVEL, TOWER_LV3, MAX_TOWER_LEVEL,
-  TOWER_CARD_COST_MUL,
+  TOWER_CARD_COST_MUL, DT, BOSS_ORDER,
   ARROW_BURN, KILLSTREAK, SNOWBALL, SACRIFICE, AFTERIMAGE, OVERLOAD_MUL, COOP, BASE_HP,
   SHOP, SHOP_ITEMS, SHOP_ORDER, META, HEROES, HERO_ORDER,
 } from '../src/sim/config.js';
@@ -1836,7 +1836,8 @@ section('无尽模式（0.16.0）');
   const std = new Game({ seed: 1 });
   const count = (n) => g.waveGroups(n).reduce((a, x) => a + x.count, 0);
 
-  const bossCount = (n) => g.waveGroups(n).filter((x) => x.type === 'boss').reduce((a, x) => a + x.count, 0);
+  // 0.29.0：Boss 有三只，所以「哪一波有几个 Boss」要按 `def.boss` 认，不能按 id === 'boss' 认
+  const bossCount = (n) => g.waveGroups(n).filter((x) => MONSTERS[x.type].boss).reduce((a, x) => a + x.count, 0);
 
   ok('无尽模式可以构造', g.mode.id === 'endless');
   ok('无尽模式没有波数上限（waveMax = 0）', g.waveMax === 0, String(g.waveMax));
@@ -1899,6 +1900,98 @@ section('无尽模式（0.16.0）');
   ok('撑到第 18 波的无尽局星尘 ≥ 标准局通关',
     stardustFor({ mode: 'endless', wave: 18, kills: 280, noLeakWaves: 6 }) >= stardustFor({ result: 'victory', wave: 10, kills: 160, noLeakWaves: 8 }),
     `${stardustFor({ mode: 'endless', wave: 18, kills: 280, noLeakWaves: 6 })} vs ${stardustFor({ result: 'victory', wave: 10, kills: 160, noLeakWaves: 8 })}`);
+}
+
+// ───────────────────────── 三只 Boss（0.29.0） ─────────────────────────
+section('三只 Boss（0.29.0）');
+{
+  ok('Boss 轮换表是三只', BOSS_ORDER.length === 3, BOSS_ORDER.join(','));
+  ok('三只都标了 boss: true', BOSS_ORDER.every((id) => MONSTERS[id] && MONSTERS[id].boss));
+  ok('三只都有各自的机制字段', !!MONSTERS.boss.quakeEvery && !!MONSTERS.brood.summonEvery && !!MONSTERS.void.blinkEvery);
+
+  // —— 选哪只：seed 决定，且必须可复现（副本 / 服务器用同一 seed 要算出同一只）——
+  const a1 = new Game({ seed: 12345 });
+  const a2 = new Game({ seed: 12345 });
+  ok('同一 seed 永远抽到同一只', a1.bossType === a2.bossType, `${a1.bossType} / ${a2.bossType}`);
+  ok('标准局第 10 波出的就是它', a1.waveGroups(10).filter((g) => MONSTERS[g.type].boss).map((g) => g.type).join() === a1.bossType);
+  ok('第 10 波仍然只有 1 只 Boss', a1.waveGroups(10).filter((g) => MONSTERS[g.type].boss).length === 1);
+  {
+    const seen = new Set();
+    for (let s = 1; s <= 60; s++) seen.add(new Game({ seed: s * 7919 }).bossType);
+    ok('换 seed 能抽到全部三只', seen.size === BOSS_ORDER.length, [...seen].join(','));
+  }
+  ok('opts.boss 能强制指定（balance.mjs 用）', (() => {
+    const g = new Game({ seed: 1, boss: 'void' });
+    return g.bossType === 'void' && g.waveGroups(10).some((x) => x.type === 'void');
+  })());
+  ok('非法 opts.boss 被忽略', new Game({ seed: 1, boss: 'nope' }).bossType === new Game({ seed: 1 }).bossType);
+
+  // —— 无尽：打得够深，三只都会遇到 ——
+  {
+    const e = new Game({ seed: 1, mode: 'endless' });
+    const waveBoss = (n) => e.waveGroups(n).find((g) => MONSTERS[g.type].boss)?.type;
+    const seq = [15, 20, 25].map(waveBoss);
+    ok('无尽第 15 / 20 / 25 波轮换三只', new Set(seq).size === 3, seq.join(','));
+    ok('无尽第 10 波仍用 seed 抽的那只', waveBoss(10) === e.bossType, `${waveBoss(10)} vs ${e.bossType}`);
+  }
+
+  // —— 虫母：每 15 秒召唤 6 只幼虫 ——
+  {
+    const g = new Game({ seed: 1, boss: 'brood' });
+    g.wave = 10;
+    g.phase = 'combat';
+    const b = g.spawnMonster('brood', 300);
+    b.hp = b.maxHp = 1e9;
+    g.time = 0;
+    for (let i = 0; i < Math.round(16 / DT); i++) {
+      g.time += DT;
+      g.updateMonsters();
+    }
+    const spawns = g.monsters.filter((m) => m.type === 'spawn');
+    ok('虫母 15 秒后召唤出 6 只幼虫', spawns.length === MONSTERS.brood.summonCount, String(spawns.length));
+    ok('幼虫在同一条路上、并聚在虫母附近', spawns.every((m) => m.lane === b.lane && m.dist < b.dist + 40));
+    ok('幼虫不是 Boss（狙击塔的 ×2 不作用于它）', !MONSTERS.spawn.boss);
+    ok('幼虫赏金够低，不能当刷钱机', MONSTERS.spawn.bounty <= 3, String(MONSTERS.spawn.bounty));
+  }
+
+  // —— 虚空行者：免疫减速 + 每 10 秒向前瞬移 15% 路径 ——
+  {
+    const g = new Game({ seed: 1, boss: 'void' });
+    g.wave = 10;
+    const v = g.spawnMonster('void', 100);
+    v.hp = v.maxHp = 1e9;
+    const len = g.map.lanes[0].pathLen;
+    const d0 = v.dist;
+    g.time = 0;
+    for (let i = 0; i < Math.round(10 / DT); i++) {
+      g.time += DT;
+      g.updateMonsters();
+    }
+    const expected = MONSTERS.void.speed * 10 + len * MONSTERS.void.blinkPct;
+    near('虚空行者 10 秒里前进 = 走路 + 15% 瞬移', v.dist - d0, expected, 2);
+    g.applySlow(v, 0.5, 10);
+    ok('虚空行者免疫减速', v.slowUntil === 0 && v.slowFactor === 0, `${v.slowUntil}/${v.slowFactor}`);
+    // 对照：普通怪照样被减速
+    const grunt = g.spawnMonster('grunt', 100);
+    g.applySlow(grunt, 0.5, 10);
+    ok('普通怪仍然会被减速', grunt.slowUntil > g.time && grunt.slowFactor === 0.5);
+  }
+
+  // —— 巨像的震地没被改坏 ——
+  {
+    const g = new Game({ seed: 1, boss: 'boss' });
+    g.wave = 10;
+    g.phase = 'combat';
+    g.build(1, 'arrow');
+    const b = g.spawnMonster('boss', 600);
+    b.hp = b.maxHp = 1e9;
+    g.time = 0;
+    for (let i = 0; i < Math.round(21 / DT); i++) {
+      g.time += DT;
+      g.updateMonsters();
+    }
+    ok('巨像 20 秒震地一次（塔被压制）', g.towers.some((t) => t.quakeUntil > g.time - 1), JSON.stringify(g.towers.map((t) => t.quakeUntil - g.time)));
+  }
 }
 
 // ───────────────────────── 确定性 ─────────────────────────

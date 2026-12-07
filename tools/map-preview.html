@@ -48,11 +48,25 @@ const zoom = Number(q.get('zoom') || 0);
 if (zoom > 1) renderer.zoomTo(zoom);
 
 // 可选：?spawn=0.7,0.85 在每路这些「路程进度」上摆几只怪（怪站在那里不动，因为不跑 tick）
+// 可选：?mon=brood 换掉摆的怪物类型（0.29.0 加，用来核对三只 Boss 在真实路径上的样子）
+// 可选：?tick=8&wave=10 让模拟真的推进 8 秒（会跑 summon / blink 这些机制），配合 mon 看机制表现
+const monType = q.get('mon') || 'grunt';
 if (q.get('spawn')) {
   const list = String(q.get('spawn')).split(',').map(Number).filter((v) => v >= 0 && v <= 1);
   for (const lane of game.map.lanes) {
-    for (const t of list) game.spawnMonster('grunt', lane.pathLen * t, 1, lane.id);
+    for (const t of list) game.spawnMonster(monType, lane.pathLen * t, 1, lane.id);
   }
+}
+
+// 推进模拟：Boss 的召唤 / 瞬移都是按时间触发的，不跑 tick 就看不到
+const tickSec = Number(q.get('tick') || 0);
+if (tickSec > 0) {
+  game.wave = Math.max(1, Number(q.get('wave') || 1));
+  game.startCombat();
+  for (let i = 0; i < Math.round(tickSec * 20); i++) game.tick();
+  // 事件只是给渲染层的表现提示，预览页一次性消费掉，避免越积越多
+  renderer.consume(game.events, game);
+  game.events.length = 0;
 }
 
 const labels = coop ? [`联机 ${coop} 人`] : [mode === 'plus' ? 'Plus（单机双路）' : `单机 · ${game.map.name}`];

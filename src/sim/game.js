@@ -49,6 +49,7 @@ import {
   SYNERGY_FX,
   HERO_CARD,
   MONSTERS,
+  BOSS_ORDER,
   MELEE_RADIUS,
   TRAITS,
   ELITE_TRAIT_POOL,
@@ -67,6 +68,14 @@ import { makeRng } from './rng.js';
 
 const ok = () => ({ ok: true });
 const fail = (reason) => ({ ok: false, reason });
+
+/**
+ * 把编排表里的「占位 Boss」（`type: 'boss'`）换成这一波真正的 Boss（0.29.0）。
+ * `WAVES` 是共享常量、不能就地改，所以每次派生时复制一份。
+ */
+function withBoss(groups, type) {
+  return groups.map((g) => (g.type === 'boss' ? { ...g, type } : g));
+}
 
 /**
  * 解析模式：默认 standard；未启用的模式直接抛错，
@@ -368,15 +377,19 @@ function makeView(game, p) {
 export class Game {
   /**
    * @param {{seed?: number, mode?: string, players?: number|string[],
-   *          heroes?: string[], hero?: string, meta?: object, map?: string}} opts
+   *          heroes?: string[], hero?: string, meta?: object, map?: string, boss?: string}} opts
    *   players 玩家数（1–4，人数 = 路数）或玩家名数组。默认 1（单机）。
    *   hero / heroes 每名玩家选的英雄（HEROES 的 key）。非法 / 缺省时退回 pyro。
    *   map 单机地图（MAP_DEFS 的 key，0.13.0）。缺省用 mode.map；联机时忽略。
    *   meta 局外成长的扁平加成（`src/meta/profile.js` 的 metaBonuses() 返回值）。
    *        **不传就是原样**，所以 balance.mjs / 服务器 / 老测试都不受影响。
+   *   boss 强制某一只 Boss（`BOSS_ORDER` 的 key，0.29.0）。只给 balance.mjs 的 `--boss` 用；
+   *        不传就按 seed 取，**所以服务器 / 单机 / 副本按同一个 seed 永远抽到同一只**。
    */
   constructor(opts = {}) {
     this.seed = (opts.seed ?? 1) >>> 0;
+    /** @type {string|null} 强制的 Boss（null = 按 seed 取） */
+    this.forcedBoss = BOSS_ORDER.includes(opts.boss) ? opts.boss : null;
     this.mode = resolveMode(opts.mode);
     /**
      * 局外成长加成。只有单机开局会传（联机时服务器不持有玩家存档）。
@@ -462,6 +475,14 @@ export class Game {
 
   reset() {
     this.rng = makeRng(this.seed);
+    /**
+     * 这一局的 Boss（0.29.0）。用 seed 派生的**独立**随机流选，不消耗主 rng ——
+     * 否则「本局是哪只 Boss」会扰动整局随机序列（和精英词条同一个理由）。
+     * 副本 / 服务器拿同一个 seed 会算出同一只，所以预告和实际出怪永远一致。
+     */
+    this.bossType =
+      this.forcedBoss ||
+      BOSS_ORDER[Math.floor(makeRng((this.seed ^ 0x9e3779b9) >>> 0).next() * BOSS_ORDER.length) % BOSS_ORDER.length];
     /** 全队共享的经济 mods */
     this.econMods = makeEconMods(this.econ);
 
@@ -1546,7 +1567,7 @@ export class Game {
    * 所以这里只负责「别让第 11 波忽然变得比第 10 波简单」。
    */
   waveGroups(n) {
-    if (n <= WAVES.length) return WAVES[n - 1] || [];
+    if (n <= WAVES.length) return withBoss(WAVES[n - 1] || [], this.bossForWave(n));
     if (!this.mode.endless) return [];
     const extra = n - WAVES.length; //  11 → 1, 12 → 2 …
     const template = WAVES[(n - 1) % WAVES.length];
@@ -1562,7 +1583,20 @@ export class Game {
       // 模板没有 Boss 的 5 的倍数波（第 15 / 25 波…）：补一批，越往后越多
       out.push({ type: 'boss', count: Math.max(1, Math.floor(n / 10)), interval: 4, delay: 8 });
     }
-    return out;
+    return withBoss(out, this.bossForWave(n));
+  }
+
+  /**
+   * 第 n 波该出哪一只 Boss（0.29.0）。
+   *
+   * 标准局整局固定 `bossType`（seed 决定 → 「再来一局」换种子就换一只）；
+   * 无尽模式每 `bossEvery` 波按 `BOSS_ORDER` 循环，所以打得够深三只都会遇到。
+   * 注意：这里的返回值必须**只依赖 seed / 波次 / 模式**，副本才能和服务器算出同一只。
+   */
+  bossForWave(n) {
+    if (n <= WAVES.length) return this.bossType;
+    const every = this.mode.bossEvery || 5;
+    return BOSS_ORDER[Math.floor(n / every) % BOSS_ORDER.length];
   }
 
   /**
@@ -1836,6 +1870,12 @@ export class Game {
       /** 灼烧是谁挂的 */
       burnOwner: 0,
       quakeTimer: def.quakeEvery || 0,
+      /** 虫母的召唤计时（0.29.0） */
+      summonTimer: def.summonEvery || 0,
+      /** 虚空行者的瞬移计时（0.29.0） */
+      blinkTimer: def.blinkEvery || 0,
+      /** 免疫减速（虚空行者）：applySlow 里直接返回 */
+      slowImmune: !!def.slowImmune,
       regen: def.regen || 0,
       split: def.split || 0,
       controlImmune: false,
@@ -2034,11 +2074,13 @@ export class Game {
       }
     }
 
-    this.emit({ t: 'death', x: m.x, y: m.y, r: m.r, monsterType: m.type });
+    this.emit({ t: 'death', x: m.x, y: m.y, r: m.r, monsterType: m.type, boss: !!def.boss });
   }
 
   applySlow(m, factor, dur, pid = this.viewPid) {
     if (m.dead || m.controlImmune) return;
+    // 虚空行者免疫减速（0.29.0）：「用冰塔把它磨死」这条解法对它无效
+    if (m.slowImmune) return;
     // 「霜冻」羁绊 I：所有减速效果额外加成（封顶 80%）
     const f = Math.min(0.8, factor + this.players[pid].mods.tower.slowBonus);
     if (this.time >= m.slowUntil || f >= m.slowFactor) {
@@ -2537,6 +2579,13 @@ export class Game {
   updateMonsters() {
     const meleeR2 = MELEE_RADIUS * MELEE_RADIUS;
 
+    /**
+     * 本帧召唤出来的幼虫（0.29.0）。
+     * **不能边遍历 monsters 边 push**：那会让新怪在这一帧里也被更新一次
+     * （走一小步、被索敌、甚至当帧漏掉），行为会变得难以解释。收集完再统一生成。
+     */
+    const pendingSummons = [];
+
     // 「狂暴」词条：带该词条的怪物给周围敌人加速（先收集，避免循环里反复扫）
     const hasteSrc = this.monsters.filter((m) => !m.dead && m.traits.includes('frenzy_aura'));
     const hasteFx = TRAITS.frenzy_aura;
@@ -2577,6 +2626,39 @@ export class Game {
             t.quakeRate = def.quakeRate;
           }
           this.emit({ t: 'quake', x: m.x, y: m.y });
+        }
+      }
+
+      // 虫母：定期召唤幼虫（0.29.0）。召唤位置在它身后，所以它们得把整条路再走一遍 ——
+      // 压力来自「清不完」，不是「直接糊基地一脸」。
+      if (def.summonEvery) {
+        m.summonTimer -= DT;
+        if (m.summonTimer <= 0) {
+          m.summonTimer = def.summonEvery;
+          for (let i = 0; i < def.summonCount; i++) {
+            pendingSummons.push({
+              type: def.summonType,
+              // 落在虫母身后一串：幼虫比它快（34 vs 26），会慢慢追上来变成先锋，
+              // 但刚出生时不会凭空糊在基地脸上
+              dist: Math.max(0, m.dist - 20 - i * 10),
+              lane: m.lane,
+            });
+          }
+          this.emit({ t: 'summon', x: m.x, y: m.y, boss: true });
+        }
+      }
+
+      // 虚空行者：定期向前瞬移一段（0.29.0）。
+      // 只改 dist，位置在这一帧末尾统一按 dist 重算 —— 免得出现「画在旧位置、判定在新位置」。
+      if (def.blinkEvery) {
+        m.blinkTimer -= DT;
+        if (m.blinkTimer <= 0) {
+          m.blinkTimer = def.blinkEvery;
+          const len = this.map.lanes[m.lane].pathLen;
+          const from = { x: m.x, y: m.y };
+          m.dist = Math.min(len * 0.99, m.dist + len * def.blinkPct);
+          const to = this.map.pointAt(m.lane, m.dist);
+          this.emit({ t: 'blink', x: from.x, y: from.y, tx: to.x, ty: to.y });
         }
       }
 
@@ -2644,5 +2726,9 @@ export class Game {
     }
 
     this.monsters = this.monsters.filter((m) => !m.dead);
+
+    // 虫母的幼虫（0.29.0）：等遍历结束才塞进 monsters。
+    // 走 spawnMonster 的常规路径 → 一样吃 HP_GROWTH / 地图倍率 / 联机倍率，数值不会被绕过。
+    for (const s of pendingSummons) this.spawnMonster(s.type, s.dist, 1, s.lane);
   }
 }

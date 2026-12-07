@@ -346,6 +346,15 @@ const ENDLESS = MODE_ID === 'endless';
 const MAP_ID = arg('map', 'standard');
 
 /**
+ * 强制这一局打哪只 Boss（0.29.0）。默认 null = 按 seed 抽（平衡基线用的就是这条）。
+ * 例：--boss brood --only balanced --runs 150     # 单看虫母有多难
+ *     --boss void  --only tower    --runs 150
+ * 三只的「有效难度」差多少，只能这样一只一只量，不能看混在一起的通关率。
+ */
+const BOSS_ID = arg('boss', null);
+if (BOSS_ID && !['boss', 'brood', 'void'].includes(BOSS_ID)) throw new Error(`--boss 只能是 boss / brood / void，收到 ${BOSS_ID}`);
+
+/**
  * 从 JSON 文件读一张地图定义，注册成 `custom` 再跑（0.13.0 调地图几何时用）。
  * 例：--mapdef %TEMP%\map.json  →  等价于 --map custom
  * 只在开发时用：正式地图都写在 src/sim/map.js 的 MAP_DEFS 里。
@@ -370,7 +379,7 @@ if (MAP_HP !== null) {
 const MAP_RUN = MAPDEF_FILE ? 'custom' : MAP_ID;
 
 function runOne(seed, strategy) {
-  const game = new Game({ seed, hero: HERO_ID, map: MAP_RUN, mode: MODE_ID });
+  const game = new Game({ seed, hero: HERO_ID, map: MAP_RUN, mode: MODE_ID, boss: BOSS_ID });
   // --unlock：只解锁，不发卡、不给金币（测塔本身的强度）
   for (const tower of UNLOCK) {
     const cardId = TOWER_UNLOCK[tower];
@@ -517,7 +526,7 @@ function aiHeroFor(game, pid) {
 
 function runCoop(seed, strategy, n) {
   const names = Array.from({ length: n }, (_, i) => `P${i + 1}`);
-  const game = new Game({ seed, players: names, heroes: names.map(() => HERO_ID) });
+  const game = new Game({ seed, players: names, heroes: names.map(() => HERO_ID), boss: BOSS_ID });
   let guard = 0;
   while (game.phase !== 'victory' && game.phase !== 'defeat' && guard++ < 400000) {
     if (game.phase === 'prep') {
@@ -693,7 +702,7 @@ for (const strategy of STRATEGIES) {
   });
 }
 
-console.log(`\n模拟完成：${RUNS} 局 × ${STRATEGIES.length} 策略（英雄 ${HERO_ID}，地图 ${MAP_RUN}，模式 ${MODE_ID}），耗时 ${((Date.now() - t0) / 1000).toFixed(1)}s\n`);
+console.log(`\n模拟完成：${RUNS} 局 × ${STRATEGIES.length} 策略（英雄 ${HERO_ID}，地图 ${MAP_RUN}，模式 ${MODE_ID}${BOSS_ID ? `，Boss ${BOSS_ID}` : ""}），耗时 ${((Date.now() - t0) / 1000).toFixed(1)}s\n`);
 if (ENDLESS) {
   console.log('策略        撑到波次(均/中/最好)  平均剩余基地  平均时长   平均击杀');
   for (const s of summary) {
