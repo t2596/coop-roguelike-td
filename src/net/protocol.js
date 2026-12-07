@@ -17,7 +17,13 @@
 // v3（0.11.0）：init 新增 heroes（每名玩家的英雄），大厅 seats 新增 hero。
 // 快照与指令都变了，所以必须升版本——旧客户端连新服务器会被干净地拒绝，
 // 而不是拿着「少一个字段」的副本继续跑（那种不一致最难查）。
-export const PROTOCOL_VERSION = 4;
+/**
+ * 协议版本。
+ * v5（0.30.0）：monsters[] 多了 `bornAt` / `summonTimer` / `blinkTimer` ——
+ *   前两个给「出场缩放」「召唤前的卵囊发光」用，后一个给「瞬移前的塌缩预告」用。
+ *   都是纯表现/预告字段，服务端仍是唯一权威，客户端只读。
+ */
+export const PROTOCOL_VERSION = 5;
 
 /** 服务器逻辑帧率（tick/s），与 sim 的 DT 对应 */
 export const TICK_RATE = 20;
@@ -83,6 +89,10 @@ function packMonster(m) {
     slowUntil: m.slowUntil,
     slowFactor: m.slowFactor,
     stunUntil: m.stunUntil,
+    /** 0.30.0：出生时刻（入场缩放）/ 召唤计时 / 瞬移计时（Boss 的「要放招了」预告） */
+    bornAt: m.bornAt ?? 0,
+    summonTimer: m.summonTimer ?? 0,
+    blinkTimer: m.blinkTimer ?? 0,
     poisonStacks: m.poisonStacks,
     poisonUntil: m.poisonUntil,
     burnUntil: m.burnUntil,

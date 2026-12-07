@@ -78,8 +78,10 @@ document.getElementById('hint').innerHTML =
   `<a href="?map=serpent">蛇径</a><a href="?map=crossroads">交叉口</a><a href="?map=gauntlet">隘口</a>`;
 
 // 画一帧：地形 + 路径 + 塔位 + 门 + 城堡（不跑 tick，所以没有怪物）
+// ?freeze=1 把渲染的 dt 固定成 0：粒子特效停在第一帧，方便截图核对（0.30.0）
+const FROZEN = q.get('freeze') === '1';
 function frame(now) {
-  renderer.draw(game, 1 / 60, now / 1000);
+  renderer.draw(game, FROZEN ? 0 : 1 / 60, now / 1000);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

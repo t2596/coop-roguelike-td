@@ -35,7 +35,7 @@ node server/server.mjs
 改完代码必须跑这四道关（见 §3.0）：
 
 ```bash
-node tools/selftest.mjs             # sim 逻辑断言（665 项）
+node tools/selftest.mjs             # sim 逻辑断言（671 项）
 node tools/balance.mjs --runs 300   # 单机无头 AI 对局，看通关率是否失衡
 node tools/nettest.mjs              # 联机协议 / 防作弊（自己起服务器，70 项）
 node tools/e2e.mjs                  # 真实浏览器冒烟（自己起服务器 + Chrome，205 项）
@@ -64,7 +64,7 @@ node tools/shot.mjs --url index.html --bot 30000 --fps 3000       # 顺便测帧
 
 | 关卡 | 命令 | 拦什么 |
 |---|---|---|
-| 逻辑断言 | `node tools/selftest.mjs`（665 项） | 静默逻辑错误（不报错但机制失效，如某个三元表达式返回 0） |
+| 逻辑断言 | `node tools/selftest.mjs`（671 项） | 静默逻辑错误（不报错但机制失效，如某个三元表达式返回 0） |
 | 单机平衡 | `node tools/balance.mjs --runs 300 --stats [--hero <id>] [--grant/--unlock <ids>] [--map <id>] [--only <策略>] [--boss <id>]` | 数值改崩（全策略 0% 或 100%）；`--shop off` 对比商店、`--grant` 验收单组卡有没有效果、`--map` 逐张验地图、`--boss` 单只 Boss 的强度 |
 | **联机协议** | `node tools/nettest.mjs`（70 项） | 指令白名单、pid 伪造、跨路建塔、快照同步、商店库存、选英雄、断线重连 |
 | 浏览器接线 | `node tools/e2e.mjs`（205 项） | 渲染 / 坐标换算 / 事件绑定 / 联机接线 / 商店 / 局外成长 / 英雄与地图选择 |
@@ -230,6 +230,10 @@ docs/CHANGELOG.md       改动记录（append-only）
 | 虫母召唤 brood | `MONSTERS.brood.summonEvery / summonCount / summonType`。计时在 `updateMonsters` 里，幼虫**先收集再生成**（不能在遍历 `monsters` 时 push）。幼虫走常规 `spawnMonster`，所以吃 `HP_GROWTH` / 地图 / 联机倍率。数量 × 单只血量就是它的全部强度 —— 改这两个值必须重跑 `--boss brood` |
 | 虚空瞬移 void | `MONSTERS.void.blinkEvery / blinkPct`：每 10s `dist += pathLen × 0.15`（封顶 99%）。只改 `dist`，坐标在帧末统一重算。`slowImmune: true` 由 `applySlow()` 统一拦截 —— **所有减速都必须走 `applySlow`**，否则免疫会漏 |
 | 强制 Boss | `new Game({ boss: 'brood' })`（`opts.boss`，只给 `balance.mjs --boss` 用）；非法值忽略 |
+| Boss 演出 bornAt | `spawnMonster` 记 `bornAt = this.time`，渲染层做 0.35s 入场缩放（`0.45 → 1`）。**读不到时要 `Number.isFinite` 兜底**，否则 `scale` 会变 NaN（画不出来且不报错）。字段随快照走，所以联机也一致 |
+| Boss 预告 telegraph | `summonTimer < 2.5s` → 虫母卵囊发绿光；`blinkTimer < 1.5s` → 虚空行者紫环收拢。**画在精灵之后**：画在之前会被身体整块盖住（0.30.0 第一版就这么错的）。两个计时器都在快照里，所以别人的路也看得到 |
+| 瞬移残影 trail | `blink` 事件带 `trail`（沿路径采样 3 点，**不是直线**）。渲染层在每点留一个半透明 `m_void`（`kind: 'sprite'` 粒子）。|
+| ⚠️ sprite 粒子 | `add({kind:'sprite', x, y, dur, fade})` **不传 `vx/vy` 是合法的**，但 `drawFx` 里必须 `f.vy = (f.vy ?? 0) + …`：`f.vy += …` 会把 undefined 算成 NaN，再把 `f.y` 也带成 NaN —— **不报错、也看不见**（0.30.0 踩过一次）|
 | 玩家 player | `game.players[]`，每人一套 mods / 卡牌 / 英雄 / 统计 / 路。`game.viewPid` 是当前视角，`hero` / `mods` / `owned` / `draft` 等访问器都转发到 `players[viewPid]` |
 | 作用域视图 view | `game.viewOf(pid)`：卡牌 `apply` 收到的是它而不是 Game。`mods.hero/tower/build/draft` 个人，`mods.econ` + `gold` + `stats` 全队，`rerolls` 个人 |
 | 路归属 lane | 只能在自己那路建塔 / 移动塔（`build` / `moveTower` 校验）。英雄不受限，可以跨路支援 |
@@ -407,7 +411,8 @@ git push origin main
 - **面板折叠**：点任意卡片标题收起 / 展开；窄屏还能把整块面板压成一行标签。
 - **技能自动施放**（默认开，只放 Q / W）：`game.autoCastStep()` 在 sim 里跑，所以联机一致、可被测试。
 - **三英雄大招**（陨石雨 / 箭雨风暴 / 天罚）：只能手动放，一局 2–3 次。
-- **协议 v4**：`setAutoCast` 进白名单，快照带 `autoCast`。
+- **协议 v5**（0.30.0）：`monsters[]` 加了 `bornAt` / `summonTimer` / `blinkTimer`（纯表现与预告字段）。
+  v4 是 0.14.0 的 `setAutoCast` + `autoCast`。
 
 **横屏提示 + 地图缩放（0.15.0）**：
 - **横屏提示**：窄屏 + 竖屏时画布左上角出现「横屏操作更顺手 ✕」，关一次就记住（`td.rotateTip`）。
@@ -458,20 +463,24 @@ git push origin main
 下一步：**难度收紧**（见 §8 的 balanced 爬升警告：> 70% 就必须动手），或者内容创新（新机制而不是新数值）。
 
 **验证状态**（2026-12-07，CHANGELOG 0.29.0）：
-- `selftest.mjs` **665 项**全过（646 → +19：新增「三只 Boss」一节 —— seed 选 Boss / 无尽轮换 /
+- `selftest.mjs` **671 项**全过（665 → +6：出生时刻 / 破壳事件 / 残影采样点 / 协议字段；0.29.0 的 +19 是「三只 Boss」一节 —— seed 选 Boss / 无尽轮换 /
   召唤数量与位置 / 瞬移距离 / 减速免疫 / 巨像震地没坏）
 - `balance.mjs --runs 300 --stats`（标准局，pyro，三只 Boss 混抽）：混搭 **62.3%** / 英雄 51.3% /
   塔防 49.0 / 随机 47.3 / 羁绊 49.0 / 经济 **41.3%**
 - `balance.mjs --boss <id> --only balanced`：巨像 **66.0%**（200 局）/ 虫母 **63.0%**（150 局）/
   虚空行者 **66.0%**（200 局）
+- **三只 × 六策略**（0.30.0 补测，150 局）：最吃亏的是「塔防流打虚空行者 45.3%」，
+  对照巨像 47.3% —— 差 2 个点，判定为噪声；**「免疫减速专克控制流」在 AI 上没成立**，没加补偿
 - 三座解锁塔（`--unlock`，0.17.0 量的，对照当时的 55.7%）：狙击 +7.6 / 电磁 +7.3 / 陷阱 +10.3
 - `balance.mjs --mode plus --only balanced --runs 300`：**68.0%**（与 0.22.0 基线一致）
-- `balance.mjs --map`（300 局 balanced）：蛇径 78.0% / 隘口 71.0% / 交叉口 48.3%（这几张图还没按三 Boss 重扫）
-- `balance.mjs --coop 2 --runs 300`：**68.7%**（0.25.0 基线 67.3%，+1.4 在噪声内）
+- `balance.mjs --map`（0.30.0 按三 Boss 重扫，300 局 balanced）：标准 62.3 / 蛇径 76.0 / 交叉口 46.7 / 隘口 69.3
+  （单 Boss 时代是 63.7 / 78.0 / 48.3 / 71.0，每张 -1.4 ~ -2.0，同一量级 → 没动任何 `hpMul`）
+- `balance.mjs --coop N --boss <id>`（0.30.0，150 局）：2 人 70.0 / 74.0 / 68.7、4 人 70.0 / 68.7 / 68.0
+  （虫母 2 人局 74.0 贴上限，但 4 人局 68.7，判为噪声 → 没动 `COOP.hpMul`）
 - `balance.mjs --mode endless --only balanced --runs 100`：**12.1 波**（与 0.16.0 基线一致）
-- `nettest.mjs` **70 项**全过（协议没动：Boss 类型走 `monsters[].type` 这个已有字段）
-- `e2e.mjs` **205 项**全过（0.28.0 从 189 → 205；0.29.0 没加 e2e —— Boss 只在第 10 波出现，
-  跑一局太久，改由 selftest + `map-preview.html?mon=` 肉眼核对）
+- `nettest.mjs` **70 项**全过（协议升到 **v5**：`bornAt` / `summonTimer` / `blinkTimer`）
+- `e2e.mjs` **205 项**全过（0.28.0 从 189 → 205；0.29.0 / 0.30.0 没加 e2e —— Boss 只在第 10 波出现，
+  跑一局太久，改由 selftest + `map-preview.html?mon=&tick=&freeze=1` 肉眼核对）
 
 **基线漂移已在 0.18.0 审完（结论：测量工具的问题，不是游戏回归）**。
 一句话：**通关率是「游戏 + `balance.mjs` 的 AI + 种子」三者共同的性质，而 AI 从来没有版本号。**
@@ -629,14 +638,15 @@ balanced 回到 **63.0%**，与 0.13.0 的 63.7 在噪声范围内 —— 提升
 - 羁绊按「不同卡牌」计数，界面已标注，但新手可能仍会误以为叠层也算。
 - 辅助塔光环范围固定画成虚线圈，辅助塔多了会互相遮挡；可以改成只在选中时画。
 
-**Boss（0.29.0 之后）**
-- **标准局一局只见一只 Boss**（按 seed 抽）。想集齐三只要多开几局，或者去无尽打深。
-  可以在开始界面加一句「本局 Boss：虫母」的预告 —— 现在只有第 9 波之后才在「下一波预告」里看到。
-- **虫母的幼虫是凭空冒出来的**（只有一圈绿波纹），没有「从卵囊爬出来」的出场演出。
-- **虚空行者的瞬移是瞬间位移**（起点塌缩 + 终点炸开），中间没有残影轨迹。
-- **三只只按 balanced 策略量过有效难度**：虚空行者大概率专门克控制流（冰塔 / 羁绊冻），
-  值得单独跑 `--only tower` / `--only synergy`；多人时每路各一只 Boss 也没专项量过。
-- `--map` 的四张图胜率（蛇径 78 / 隘口 71 / 交叉口 48.3）是**单 Boss 时代**量的，没按三只混抽重扫。
+**Boss（0.30.0 之后）**
+- **标准局一局只见一只 Boss**（按 seed 抽）—— **这是有意的，不是待办**：一局一个 Boss 是标准局的节奏，
+  三只靠「换种子 / 打无尽」去遇见。用户 0.30.0 明确说这条不用改。
+- 幼虫的「爬出来」只有入场缩放 + 破壳碎光，没有方向性的出生位移（要的话属于表现层小工程）。
+- 瞬移残影是 3 个固定采样点：路径拐角很急时能看出是「跳着采的」。
+- 入场缩放对所有怪物生效（包括出生门刷出来的小兵）；目前看着没问题，嫌多余可以只给 `summonType` 开。
+- 三只的「有效难度」仍然只按 AI 量（0.30.0 补了六策略矩阵，塔防打虚空只差 2 点）；
+  真人用冰塔流打虚空会不会难受，模拟器答不了。
+- 多人时每路各一只 Boss 的机制叠加只量了总通关率，没量「最差那一路」的体验。
 
 **界面（0.27.0 之后）**
 - **紧凑档只是 16% 的缩小**，真正救命的是「折叠 + 不吃点击」。下一步可以考虑

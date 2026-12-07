@@ -1857,6 +1857,8 @@ export class Game {
       leak: def.leak,
       melee: def.melee || 0,
       r: def.r,
+      /** 出生时刻（0.30.0）：渲染层用它做「冒出来」的入场缩放，也随快照发给客户端 */
+      bornAt: this.time,
       slowUntil: 0,
       slowFactor: 0,
       stunUntil: 0,
@@ -2656,9 +2658,17 @@ export class Game {
           m.blinkTimer = def.blinkEvery;
           const len = this.map.lanes[m.lane].pathLen;
           const from = { x: m.x, y: m.y };
+          const d0 = m.dist;
           m.dist = Math.min(len * 0.99, m.dist + len * def.blinkPct);
           const to = this.map.pointAt(m.lane, m.dist);
-          this.emit({ t: 'blink', x: from.x, y: from.y, tx: to.x, ty: to.y });
+          // 残影采样点（0.30.0）：沿**路径**插值，不是直线 —— 地图是蛇形的，
+          // 直线插值会让残影从草地中间穿过去，看着像瞬移到了地图外。
+          const trail = [];
+          for (let i = 1; i <= 3; i++) {
+            const q = this.map.pointAt(m.lane, d0 + (m.dist - d0) * (i / 4));
+            trail.push({ x: q.x, y: q.y });
+          }
+          this.emit({ t: 'blink', x: from.x, y: from.y, tx: to.x, ty: to.y, trail });
         }
       }
 
@@ -2729,6 +2739,10 @@ export class Game {
 
     // 虫母的幼虫（0.29.0）：等遍历结束才塞进 monsters。
     // 走 spawnMonster 的常规路径 → 一样吃 HP_GROWTH / 地图倍率 / 联机倍率，数值不会被绕过。
-    for (const s of pendingSummons) this.spawnMonster(s.type, s.dist, 1, s.lane);
+    // 每只补一个 `hatch` 事件（0.30.0）：蛋壳破开的碎光，让「凭空出现」变成「刚孵出来」。
+    for (const s of pendingSummons) {
+      const m = this.spawnMonster(s.type, s.dist, 1, s.lane);
+      this.emit({ t: 'hatch', x: m.x, y: m.y });
+    }
   }
 }

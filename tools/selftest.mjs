@@ -395,7 +395,7 @@ section('大招与自动施放（0.14.0）');
   }
 
   // —— 协议 v4：开关要能被客户端发出来、也要能同步回来 ——
-  ok('协议版本 4', PROTOCOL_VERSION === 4, String(PROTOCOL_VERSION));
+  ok('协议版本 5', PROTOCOL_VERSION === 5, String(PROTOCOL_VERSION));
   ok('setAutoCast 在指令白名单里', COMMANDS.setAutoCast === 1);
   {
     const d = new Game({ seed: 1 });
@@ -1991,6 +1991,55 @@ section('三只 Boss（0.29.0）');
       g.updateMonsters();
     }
     ok('巨像 20 秒震地一次（塔被压制）', g.towers.some((t) => t.quakeUntil > g.time - 1), JSON.stringify(g.towers.map((t) => t.quakeUntil - g.time)));
+  }
+
+  // —— 出场演出（0.30.0）：bornAt 记录出生时刻、幼虫破壳、瞬移残影沿路径采样 ——
+  {
+    const g = new Game({ seed: 1, boss: 'brood' });
+    g.wave = 10;
+    const m0 = g.spawnMonster('grunt', 0);
+    ok('怪物记下出生时刻 bornAt（渲染层做入场缩放）', m0.bornAt === g.time, `${m0.bornAt} vs ${g.time}`);
+
+    g.phase = 'combat';
+    const b = g.spawnMonster('brood', 300);
+    b.hp = b.maxHp = 1e9;
+    g.time = 0;
+    g.events.length = 0;
+    for (let i = 0; i < Math.round(16 / DT); i++) {
+      g.time += DT;
+      g.updateMonsters();
+    }
+    const hatches = g.events.filter((e) => e.t === 'hatch');
+    ok('每只幼虫都有一个破壳事件', hatches.length === MONSTERS.brood.summonCount, String(hatches.length));
+    ok('破壳事件带坐标', hatches.every((e) => Number.isFinite(e.x) && Number.isFinite(e.y)));
+  }
+  {
+    const g = new Game({ seed: 1, boss: 'void' });
+    g.wave = 10;
+    const v = g.spawnMonster('void', 100);
+    v.hp = v.maxHp = 1e9;
+    g.time = 0;
+    g.events.length = 0;
+    for (let i = 0; i < Math.round(10 / DT); i++) {
+      g.time += DT;
+      g.updateMonsters();
+    }
+    const ev = g.events.find((e) => e.t === 'blink');
+    ok('瞬移事件带 3 个残影采样点', !!ev && Array.isArray(ev.trail) && ev.trail.length === 3, ev ? String(ev.trail && ev.trail.length) : '没有事件');
+    ok(
+      '残影点都在地图内（沿路径采样，不是直线穿草地）',
+      !!ev && ev.trail.every((q) => q.x >= 0 && q.x <= g.map.w && q.y >= 0 && q.y <= g.map.h),
+    );
+  }
+
+  // —— 协议 v5：Boss 的预告 / 出场字段要过网络 ——
+  {
+    const g = new Game({ seed: 1, boss: 'void' });
+    g.wave = 10;
+    const v = g.spawnMonster('void', 200);
+    const snap = buildSnapshot(g, []);
+    const packed = snap.monsters.find((x) => x.id === v.id);
+    ok('快照带上 bornAt / summonTimer / blinkTimer', !!packed && packed.bornAt === v.bornAt && packed.blinkTimer === v.blinkTimer && packed.summonTimer === 0);
   }
 }
 

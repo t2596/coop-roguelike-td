@@ -467,12 +467,32 @@ export class Renderer {
           }
           break;
         case 'blink':
-          // 虚空行者瞬移（0.29.0）：起点「塌缩」+ 终点「炸开」，中间留一条残影
+          // 虚空行者瞬移（0.29.0 / 0.30.0）：起点「塌缩」+ 沿路的残影 + 终点「炸开」
           this.ring(e.x, e.y, 30, 3, '#7F77DD', 3, 0.34);
           this.sparks(e.x, e.y, 5, '#CECBF6', 70, 1.6, 0.3);
           this.add({ kind: 'warp', x1: e.x, y1: e.y, x2: e.tx, y2: e.ty, dur: 0.3 });
+          if (e.trail) {
+            // 残影只在原地停 0.4 秒然后淡掉：读作「它刚刚从这儿穿过去」
+            e.trail.forEach((q, i) => {
+              this.add({
+                kind: 'sprite',
+                name: 'm_void',
+                x: q.x,
+                y: q.y,
+                dur: 0.4 + i * 0.05,
+                fade: true,
+                scale: 0.95 - i * 0.12,
+                palette: { main: '#8B7BD8' },
+              });
+            });
+          }
           this.flash(e.tx, e.ty, 34, '#B9A8FF', 0.22);
           this.ring(e.tx, e.ty, 3, 32, '#AFA9EC', 2.5, 0.45, 0.04);
+          break;
+        case 'hatch':
+          // 幼虫破壳（0.30.0）：一小圈绿光 + 几点碎屑，配合怪物自己的 0.35 秒入场缩放
+          this.ring(e.x, e.y + 3, 2, 16, '#C0DD97', 1.6, 0.32);
+          this.sparks(e.x, e.y + 2, 3, '#EAF3DE', 46, 1.3, 0.26);
           break;
         case 'chest':
           this.text(e.x, e.y - 22, '额外选卡 +1', '#534AB7', 1.4, 14);
@@ -1270,12 +1290,50 @@ export class Renderer {
         ctx.fill();
       }
 
+      /**
+       * 出场 0.35 秒从小长到大（0.30.0）。
+       * 虫母召唤的幼虫原来「凭空出现」，现在能看出是「刚被生出来」；
+       * 小兵从出生门出来时也顺带有了一个冒头的动作。
+       * `bornAt` 是 sim 时间（会随快照过来），读不到就当老怪处理，别让 scale 变成 NaN。
+       */
+      const born = Number.isFinite(m.bornAt) ? m.bornAt : -99;
+      const age = Math.max(0, game.time - born);
+      const grow = age < 0.35 ? 0.45 + 0.55 * (age / 0.35) : 1;
+
       const sprite = SPRITES[`m_${m.type}`];
       drawSprite(ctx, sprite, p.x, p.y + yOff, {
         flip,
         phase: stunned ? 0 : now + m.id * 0.37,
+        scale: grow,
         palette: { main: def.color },
       });
+
+      /**
+       * Boss 的「要放招了」预告（0.30.0）：
+       *   · 虫母：召唤前 2.5 秒，腹部卵囊发绿光、越闪越快
+       *   · 虚空行者：瞬移前 1.5 秒，一圈紫环往里收（塌缩感）
+       * 计时器跟着快照走，所以联机时看别人的路也一样能预警。
+       * **必须画在精灵之后**：画在之前会被不透明的身体整块盖住（第一版就是这么错的）。
+       */
+      if (def.summonEvery && m.summonTimer < 2.5) {
+        const k = 1 - m.summonTimer / 2.5;
+        const pulse = 0.35 + 0.45 * Math.abs(Math.sin(now * (6 + k * 8)));
+        ctx.beginPath();
+        ctx.ellipse(p.x - 13 * (flip ? -1 : 1), p.y + 2 + yOff, 12 + k * 5, 9 + k * 4, 0, 0, TAU);
+        ctx.fillStyle = `rgba(151,196,89,${(pulse * (0.35 + k * 0.5)).toFixed(3)})`;
+        ctx.fill();
+        ctx.strokeStyle = `rgba(234,243,222,${(pulse * 0.8).toFixed(3)})`;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
+      if (def.blinkEvery && m.blinkTimer < 1.5) {
+        const k = 1 - m.blinkTimer / 1.5;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y + yOff - 4, (1 - k) * 34 + 10, 0, TAU);
+        ctx.strokeStyle = `rgba(175,169,236,${(0.25 + k * 0.5).toFixed(3)})`;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
 
       const cy = p.y + yOff;
       // 冰冻：罩一层冰壳
@@ -1720,9 +1778,13 @@ export class Renderer {
           break;
         }
         case 'sprite': {
-          f.vy += (f.grav ?? 0) * dt;
+          // ⚠️ 必须用 `?? 0` 兜住 vx / vy（0.30.0 踩到）：
+          // `f.vy += ...` 在 undefined 上做加法会得到 NaN，接着 `f.y += NaN * dt` 把坐标也变成 NaN，
+          // 于是 drawSprite 画在 (NaN, NaN) —— **不报错、也看不见**。
+          // 以前的调用方（撒花 / 星爆）都顺手给了 vx/vy，所以这个坑一直没露出来。
+          f.vy = (f.vy ?? 0) + (f.grav ?? 0) * dt;
           f.x += (f.vx ?? 0) * dt;
-          f.y += (f.vy ?? 0) * dt;
+          f.y += f.vy * dt;
           f.rot = (f.rot ?? 0) + (f.vr ?? 0) * dt;
           drawSprite(ctx, SPRITES[f.name], f.x, f.y, {
             rot: f.rot,
