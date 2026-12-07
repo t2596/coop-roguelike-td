@@ -689,6 +689,10 @@ README 用的 7 张图压到 JPEG 放在 `docs/images/`（共 0.87MB）。`.gita
 2. **`github.com` 偶尔连不上**（`curl https://github.com` 超时、`git push` 报
    *Failed to connect to github.com port 443*），但 `api.github.com` 与 `*.github.io` 通常还通。
    遇到就**直接重试一两次**——实测第二次就成功，不需要改任何配置。
+   2026-12-07 又遇到：这次 `HTTPS_PROXY` 是空的（没被注入），直连照样超时；
+   但本机代理 `127.0.0.1:7890` 是活的，于是用
+   `git -c http.proxy=http://127.0.0.1:7890 -c https.proxy=http://127.0.0.1:7890 push origin main`
+   一次就过。**`-c` 只影响这一次命令，不改仓库配置**，所以可以放心用。
 
 **改完代码怎么发**：
 
