@@ -577,6 +577,60 @@ async function main() {
       await sleep(250);
       check('点「复位」回到全图（1.0×）', (await cdp.text('#zoom-label')).startsWith('1.0'), await cdp.text('#zoom-label'));
 
+      // ── 0.28.0：界面太小 / 太大。手机默认紧凑档，左上角折成一条 ──
+      check('手机默认紧凑档', (await cdp.eval(`document.getElementById('app').dataset.ui`)) === 'compact');
+      check(
+        '紧凑档默认把「塔位 / 联机」折起来',
+        (await cdp.eval(`document.getElementById('hud').classList.contains('fold')`)) === true &&
+          (await cdp.eval(`getComputedStyle(document.querySelector('#hud .stat.more')).display === 'none'`)) === true,
+      );
+      const hudH0 = await cdp.eval(`document.getElementById('hud').getBoundingClientRect().height`);
+      await cdp.clickEl('#btn-hud-fold');
+      await sleep(250);
+      check(
+        '点箭头展开状态条（塔位 / 联机 出现）',
+        (await cdp.eval(`!document.getElementById('hud').classList.contains('fold')`)) === true &&
+          (await cdp.eval(`getComputedStyle(document.querySelector('#hud .stat.more')).display !== 'none'`)) === true,
+      );
+      // 展开后波次预告 / 队伍面板要跟着往下挪（它们靠 --hud-h 定位，不能压住状态条）
+      check(
+        '展开后波次预告不压住状态条',
+        (await cdp.eval(
+          `(() => { const h = document.getElementById('hud').getBoundingClientRect();
+                    const w = document.getElementById('sec-wave').getBoundingClientRect();
+                    return w.top >= h.bottom - 1; })()`,
+        )) === true,
+      );
+      await cdp.clickEl('#btn-hud-fold');
+      await sleep(250);
+      check(
+        '再点一次收起（高度回到折起时）',
+        (await cdp.eval(`document.getElementById('hud').classList.contains('fold')`)) === true &&
+          Math.abs((await cdp.eval(`document.getElementById('hud').getBoundingClientRect().height`)) - hudH0) <= 1,
+      );
+
+      // 三档循环 + 记住选择
+      const uiFont = () => cdp.eval(`parseFloat(getComputedStyle(document.querySelector('#hud .stat-value')).fontSize)`);
+      const fsCompact = await uiFont();
+      await cdp.clickEl('#btn-sys');
+      await sleep(250);
+      await cdp.clickEl('#btn-ui');
+      await sleep(300);
+      check('点「界面」切到标准档', (await cdp.eval(`document.getElementById('app').dataset.ui`)) === 'normal');
+      const fsNormal = await uiFont();
+      check('标准档的字号明显更大', fsNormal > fsCompact + 0.5, `${fsCompact} → ${fsNormal}`);
+      await cdp.clickEl('#btn-ui');
+      await sleep(300);
+      check('再点一次切到大档', (await cdp.eval(`document.getElementById('app').dataset.ui`)) === 'large');
+      await cdp.clickEl('#btn-ui');
+      await sleep(300);
+      check('第三次点回紧凑档', (await cdp.eval(`document.getElementById('app').dataset.ui`)) === 'compact');
+      check('界面大小记进 localStorage', (await cdp.eval(`localStorage.getItem('td.uiScale')`)) === 'compact');
+      // 后面的断言按「没有本地偏好」跑，所以把这条清掉（刷新后按视口重新默认）
+      await cdp.eval(`localStorage.removeItem('td.uiScale')`);
+      await cdp.clickEl('#btn-sys');
+      await sleep(200);
+
       // 抽屉：点标签展开，再点收起；两个抽屉互斥
       await cdp.clickEl('[data-act="drawer"][data-arg="shop"]');
       await sleep(200);
@@ -1174,6 +1228,52 @@ async function main() {
     const snap0 = mate.lastSnap();
     check('共享金币池 = 300 × 2', snap0 && snap0.gold === ECON.startGold * 2, `gold=${snap0 && snap0.gold}`);
     await cdp.shot('07-online-prep');
+
+    // ── 0.28.0：手机上联机时左上角最容易挡住塔位，专门缩到手机视口验一遍 ──
+    // （不存界面偏好 → 窗口一缩，默认档会自动从「标准」切到「紧凑」）
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await sleep(600);
+    check(
+      '手机联机：界面自动切到紧凑档',
+      (await cdp.eval(`document.getElementById('app').dataset.ui`)) === 'compact',
+      await cdp.eval(`document.getElementById('app').dataset.ui`),
+    );
+    check(
+      '手机联机：队伍面板默认收起',
+      (await cdp.eval(`document.getElementById('sec-team').classList.contains('fold')`)) === true,
+    );
+    check(
+      '手机联机：队伍面板不压住状态条',
+      (await cdp.eval(
+        `(() => { const h = document.getElementById('hud').getBoundingClientRect();
+                  const t = document.getElementById('sec-team').getBoundingClientRect();
+                  return t.top >= h.bottom - 1; })()`,
+      )) === true,
+    );
+    check(
+      '手机联机：队伍面板不吃点击（不会挡住那一块的塔位）',
+      (await cdp.eval(`getComputedStyle(document.getElementById('sec-team')).pointerEvents === 'none'`)) === true,
+    );
+    check(
+      '手机联机：状态条折起「联机」行（点箭头才出来）',
+      (await cdp.eval(
+        `document.getElementById('hud').classList.contains('fold') && getComputedStyle(document.getElementById('st-net')).display === 'none'`,
+      )) === true,
+    );
+    await cdp.shot('07b-online-phone'); // 收起态（默认）
+    await cdp.clickEl('#sec-team .team-head');
+    await sleep(250);
+    check(
+      '点队伍条展开队友详情',
+      (await cdp.eval(
+        `!document.getElementById('sec-team').classList.contains('fold') && document.querySelectorAll('#sec-team .mate').length === 2`,
+      )) === true,
+    );
+    await cdp.shot('07c-online-phone-open');
+    await cdp.clickEl('#sec-team .team-head');
+    await sleep(200);
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await sleep(600);
 
     console.log('\n[10] 浏览器建自己那路的塔 → 服务器权威状态');
     // 0 号座位 = 第 1 路 = 标准局坐标

@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="src/ui/style.css">
 </head>
 <body>
-<div id="app">
+<div id="app" data-ui="normal">
   <!-- 0.26.0：整个视口就是地图。界面不再是「顶栏 + 画布 + 右栏」三段式，
        而是浮在地图上的若干小件 —— 每个功能待在它该在的位置：
          左上  状态（金币 / 波次 / 基地 / 塔位 / 阶段）
@@ -20,14 +20,15 @@
          右下  系统按钮（倍速 / 暂停 / 重开 / 音效 / 音乐；窄屏收成「⋯」） -->
   <canvas id="cv"></canvas>
 
-  <!-- 左上：状态条 -->
+  <!-- 左上：状态条。窄屏 / 紧凑档默认把「塔位 / 联机」折起来，点右边的小箭头展开（0.28.0） -->
   <div id="hud" class="hud">
     <div class="stat"><span class="stat-label">金币</span><span class="stat-value" id="st-gold">0</span></div>
     <div class="stat"><span class="stat-label">波次</span><span class="stat-value" id="st-wave">1 / 10</span></div>
     <div class="stat"><span class="stat-label">基地</span><span class="stat-value" id="st-base">20</span></div>
-    <div class="stat"><span class="stat-label">塔位</span><span class="stat-value" id="st-slots">0 / 8</span></div>
+    <div class="stat more"><span class="stat-label">塔位</span><span class="stat-value" id="st-slots">0 / 8</span></div>
     <div class="phase" id="st-phase">备战</div>
-    <div class="stat" id="st-net"><span class="stat-label">联机</span><span class="stat-value" id="st-net-text">—</span></div>
+    <div class="stat more" id="st-net"><span class="stat-label">联机</span><span class="stat-value" id="st-net-text">—</span></div>
+    <button id="btn-hud-fold" class="hud-fold" data-act="hud-fold" aria-label="展开 / 收起状态条" aria-expanded="true">⌃</button>
   </div>
 
   <!-- 左上（状态条下面）：联机队友 -->
@@ -75,6 +76,7 @@
       <button id="btn-pause" class="btn">暂停</button>
       <button id="btn-restart" class="btn">重开</button>
       <button id="btn-leave" class="btn hidden">离开房间</button>
+      <button id="btn-ui" class="btn">界面 中</button>
       <button id="btn-sfx" class="btn">音效 开</button>
       <button id="btn-music" class="btn">音乐 关</button>
     </div>
@@ -102,6 +104,7 @@
         <li>点击空塔位，<b>旁边会弹出建塔菜单</b>；点击已建的塔，旁边弹出升级 / 出售</li>
         <li>点击地面让英雄移动过去，英雄会自动攻击</li>
         <li><b>技能固定在屏幕底部</b>：Q / W 默认自动施放（可关），R 大招只能手动点</li>
+        <li><b>界面挡地图？</b>右下「⋯ → 界面」切换大小（小 / 中 / 大），左上角的小箭头收起状态条</li>
         <li><b>空格</b> 提前开战　<b>滚轮 / 双指</b> 缩放地图</li>
         <li>选好<b>英雄</b>、<b>模式</b>和<b>地图</b>再开始：标准局 10 波，无尽一直打到崩</li>
         <li>每波结束后三选一抽卡，卡牌带<b>标签</b>凑羁绊</li>

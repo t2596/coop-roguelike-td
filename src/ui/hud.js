@@ -42,6 +42,9 @@ const PHASE_LABEL = {
   defeat: '失败',
 };
 
+/** 界面尺寸档位（0.28.0）：`#app[data-ui]` 的值 → 系统按钮上的字 */
+export const UI_NAME = { compact: '小', normal: '中', large: '大' };
+
 const TRAIT_NOTE = {
   armor: '护甲',
   magicResist: '魔抗',
@@ -157,6 +160,16 @@ export class Hud {
     this.skillNodes = null;
     /** 倒地时技能坞换成复活按钮，这里存它的倒计时节点（同样每帧只改文本） */
     this.reviveNode = null;
+    /**
+     * 界面尺寸（0.28.0）：'compact' | 'normal' | 'large'。
+     * 由 main.js 从存档读出后调用 `setUi()`；本层只负责把 class / 默认折叠态对上。
+     */
+    this.uiSize = 'normal';
+    /**
+     * 折叠态（0.28.0）：null = 跟随界面尺寸（紧凑档默认折起），true / false = 玩家手动选了。
+     * 只记在内存里 —— 「这次我想收起来」不是存档数据。
+     */
+    this.foldUser = { hud: null, team: null };
     /** 锚点尺寸缓存：内容变了才重新量（每帧量会逼浏览器反复重排） */
     this.size = { hero: null, ctx: null };
     this.needMeasure = { hero: true, ctx: true };
@@ -174,6 +187,8 @@ export class Hud {
     // 0.27.0：终局浮层多一条出路 —— 回主菜单才能换英雄 / 地图 / 模式
     $('btn-to-menu').addEventListener('click', () => a.toMenu());
     $('btn-end-leave').addEventListener('click', () => a.leaveRoom());
+    // 界面尺寸（0.28.0）：紧凑 → 标准 → 大 循环，存进 localstorage
+    $('btn-ui').addEventListener('click', () => a.cycleUi());
     $('btn-speed').addEventListener('click', () => a.toggleSpeed());
     $('btn-pause').addEventListener('click', () => a.togglePause());
     $('btn-leave').addEventListener('click', () => a.leaveRoom());
@@ -216,6 +231,9 @@ export class Hud {
       else if (act === 'auto-cast') a.toggleAuto();
       else if (act === 'drawer') this.toggleDrawer(arg);
       else if (act === 'ready') a.ready();
+      // 0.28.0：左上状态条 / 队伍面板的折叠
+      else if (act === 'hud-fold') this.toggleFold('hud');
+      else if (act === 'team-fold') this.toggleFold('team');
     });
 
     // 窄屏的「⋯」系统菜单（0.27.0）：底部中间让给技能坞，系统按钮收成一枚。
@@ -290,6 +308,56 @@ export class Hud {
     this.el.drawerOwned.classList.toggle('open', this.open.owned);
   }
 
+  // ───────────────────────── 界面尺寸与折叠（0.28.0） ─────────────────────────
+
+  /**
+   * 设置界面尺寸：'compact' | 'normal' | 'large'。
+   *
+   * 为什么做成可选的：手机上这些浮件会盖住塔位（联机时左上角还要多一行「联机」），
+   * 而「多大算合适」因人而异 —— 有人要信息全，有人只要看得见地图。
+   * 真正生效的是 `#app` 上的 `data-ui`，CSS 里三档只改一个系数 `--ui`。
+   */
+  setUi(size) {
+    this.uiSize = size === 'large' || size === 'compact' ? size : 'normal';
+    const app = $('app');
+    if (app) app.dataset.ui = this.uiSize;
+    const btn = $('btn-ui');
+    if (btn) btn.textContent = `界面 ${UI_NAME[this.uiSize]}`;
+    // 尺寸变了 → 缓存全作废（下一帧重新量）
+    this.size = { hero: null, ctx: null };
+    this.needMeasure = { hero: true, ctx: true };
+    this.applyFold();
+  }
+
+  /** 折叠左上状态条 / 队伍面板。玩家手动选择过就按玩家的，否则跟着界面尺寸走。 */
+  applyFold() {
+    const compact = this.uiSize === 'compact';
+    const hudFold = this.foldUser.hud ?? compact;
+    const teamFold = this.foldUser.team ?? compact;
+    this.el.hud.classList.toggle('fold', hudFold);
+    this.el.team.classList.toggle('fold', teamFold);
+    const btn = $('btn-hud-fold');
+    if (btn) btn.setAttribute('aria-expanded', String(!hudFold));
+    const head = this.el.team.querySelector('.team-head');
+    if (head) head.setAttribute('aria-expanded', String(!teamFold));
+    // 状态条高度变了 —— 波次预告 / 队伍面板 / 缩放指示都靠 --hud-h 定位，立刻重量一次
+    // （这是用户触发的单次布局读取，不是每帧的）
+    this.remeasureHud();
+  }
+
+  remeasureHud() {
+    const hh = this.el.hud.offsetHeight;
+    if (!hh) return;
+    this.hudH = hh;
+    document.documentElement.style.setProperty('--hud-h', `${hh}px`);
+  }
+
+  toggleFold(which) {
+    const el = which === 'hud' ? this.el.hud : this.el.team;
+    this.foldUser[which] = !el.classList.contains('fold');
+    this.applyFold();
+  }
+
   /**
    * 每帧由 main.js 调用：把锚点容器摆到地图上某个点的屏幕位置。
    *
@@ -309,7 +377,7 @@ export class Hud {
     const vh = window.innerHeight;
 
     // 状态条会换行（窄屏、联机时多一行「联机」），高度不固定。
-    // 窄屏上的缩放指示要落在它下面，所以把高度写进 CSS 变量 --hud-h。
+    // 波次预告 / 队伍面板 / 缩放指示都靠 --hud-h 定位，所以把高度写进 CSS 变量。
     // 每 30 帧量一次：每帧读 offsetHeight 会逼浏览器重排（和 0.26.0 的尺寸缓存同一个理由）。
     this.hudTick = (this.hudTick || 0) + 1;
     if (this.hudTick % 30 === 1) {
@@ -446,9 +514,26 @@ export class Hud {
             </div>`;
         })
         .join('');
+      // 收起时（0.28.0）：一行「队伍 2/2」+ 每人一个血条点，点开才看详情。
+      // 队伍面板是纯展示，整块 `pointer-events: none`，展开也不会挡住塔位 —— 只有这条能点。
+      const dots = g.players
+        .map((p) => {
+          const h = p.hero;
+          const color = PLAYER_COLORS[p.id % PLAYER_COLORS.length];
+          const ratio = Math.max(0, Math.min(1, h.hp / g.heroMaxHp(p.id)));
+          const title = `${p.name} ${Math.round(ratio * 100)}%${h.dead ? '（倒地）' : ''}`;
+          return `<i title="${title}"><u style="height:${(ratio * 100).toFixed(0)}%;background:${h.dead ? '#e24b4a' : color}"></u></i>`;
+        })
+        .join('');
+      const folded = this.el.team.classList.contains('fold');
       // 「准备就绪」按钮跟着波次走（右上角），这里只管队友状态
       this.el.team.innerHTML = `
-        <h3>队伍 <em>${g.players.filter((p) => p.online).length} / ${g.playerCount} 在线 · 金币共享</em></h3>
+        <button class="team-head" data-act="team-fold" aria-expanded="${folded ? 'false' : 'true'}">
+          <span>队伍</span><em>${g.players.filter((p) => p.online).length} / ${g.playerCount} 在线</em>
+          <span class="team-dots">${dots}</span>
+          <span class="th-chev">⌄</span>
+        </button>
+        <p class="team-note">金币共享 · 只能建自己那路的塔</p>
         <div class="mate-list">${rows}</div>
       `;
     });
@@ -901,11 +986,15 @@ export class Hud {
         })
         .join('');
       const label = upcoming ? '下一波预告' : '本波敌人';
-      // 开战按钮属于「这一波」，所以就放在这块预告里，而不是另找地方
+      // 开战按钮属于「这一波」，所以就放在这块预告里，而不是另找地方。
+      // 文案拆成两段（0.28.0）：紧凑档上面板只有 ~150px 宽，整句会折在「（空格）」中间。
       const canReady = g.phase === 'prep' && !me.ready && !this.spectator;
+      const readyText = me.ready
+        ? '已就绪，等待队友…'
+        : `<span class="wf-main">开始这一波</span><span class="wf-meta">空格 · ${Math.ceil(g.phaseTimer)}s</span>`;
       const readyBtn = g.phase === 'prep' && !this.spectator
         ? `<button class="btn primary block wave-foot" data-act="ready" ${canReady ? '' : 'disabled'}>
-             ${me.ready ? '已就绪，等待队友…' : `开始这一波（空格）· ${Math.ceil(g.phaseTimer)}s`}
+             ${readyText}
            </button>`
         : '';
       this.el.waveInfo.innerHTML = `

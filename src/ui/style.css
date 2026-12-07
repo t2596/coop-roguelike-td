@@ -16,7 +16,19 @@
   --glass: rgba(255, 255, 255, 0.92);
   --glass-strong: rgba(255, 255, 255, 0.97);
   --shadow: 0 6px 22px rgba(0, 0, 0, 0.16);
+  /**
+   * 界面缩放（0.28.0）：浮在地图上的所有小件都乘这个系数。
+   *
+   * 为什么要有它：手机上这些浮件会盖住塔位（联机时左上角还要多一行「联机」+ 队伍面板），
+   * 而「多大算合适」因人而异 —— 所以做成三档可选，窄屏默认「紧凑」。
+   * 注意：**只缩不拦**。触屏最小点击尺寸（40px）不跟着缩，否则紧凑档会点不中。
+   */
+  --ui: 1;
 }
+
+/* 三档界面尺寸：紧凑 / 标准 / 大（`#app` 上的 data-ui 由 main.js 设置并存 localstorage） */
+#app[data-ui="compact"] { --ui: 0.84; }
+#app[data-ui="large"] { --ui: 1.16; }
 
 * { box-sizing: border-box; }
 
@@ -71,29 +83,57 @@ html, body {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px 14px;
+  gap: calc(4px * var(--ui)) calc(14px * var(--ui));
   max-width: calc(100vw - 20px);
-  padding: 6px 14px;
+  padding: calc(6px * var(--ui)) calc(6px * var(--ui)) calc(6px * var(--ui)) calc(14px * var(--ui));
   border-radius: 999px;
-  /* 状态条没有按钮：整条都不拦点击，否则它会挡住下面一小块地图 */
+  /* 状态条没有按钮（除了右下角那个折叠箭头）：整条都不拦点击，否则它会挡住下面一小块地图 */
   pointer-events: none;
 }
 
-.stat { display: flex; align-items: baseline; gap: 5px; }
-.stat-label { color: var(--text-hint); font-size: 11px; }
-.stat-value { font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.stat { display: flex; align-items: baseline; gap: calc(5px * var(--ui)); }
+.stat-label { color: var(--text-hint); font-size: calc(11px * var(--ui)); }
+.stat-value { font-size: calc(15px * var(--ui)); font-weight: 500; font-variant-numeric: tabular-nums; }
 
 .phase {
-  padding: 2px 10px;
+  padding: calc(2px * var(--ui)) calc(10px * var(--ui));
   border-radius: 999px;
   background: var(--accent-soft);
   color: #0c447c;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui));
   font-weight: 500;
 }
 .phase.combat { background: #fcebeb; color: #791f1f; }
 .phase.settle { background: #eaf3de; color: #27500a; }
 .phase.draft { background: #eeedfe; color: #3c3489; }
+
+/* 折起的行：窄屏 / 紧凑档默认把「塔位 / 联机」收进箭头里（0.28.0） */
+.hud.fold .stat.more { display: none; }
+
+/* 折叠箭头：状态条里唯一可点的东西，所以它自己 `pointer-events: auto` */
+.hud-fold {
+  pointer-events: auto;
+  flex: none;
+  width: calc(22px * var(--ui));
+  height: calc(22px * var(--ui));
+  padding: 0;
+  margin-left: calc(-4px * var(--ui));
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-hint);
+  font: inherit;
+  font-size: calc(11px * var(--ui));
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.15s, background 0.12s;
+}
+.hud.fold .hud-fold { transform: rotate(180deg); }
+.hud-fold:hover { background: var(--surface-2); color: var(--text); }
 
 /* ───────── 浮在地图上的小面板 ───────── */
 
@@ -101,19 +141,19 @@ html, body {
   position: absolute;
   z-index: 6;
   border-radius: 12px;
-  padding: 8px 10px;
+  padding: calc(8px * var(--ui)) calc(10px * var(--ui));
 }
 .float h3,
 .drawer-body h3,
 .ctx-pop h3 {
-  margin: 0 0 6px;
-  font-size: 12px;
+  margin: 0 0 calc(6px * var(--ui));
+  font-size: calc(12px * var(--ui));
   font-weight: 500;
   color: var(--text-soft);
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  gap: 8px;
+  gap: calc(8px * var(--ui));
 }
 .float h3 em,
 .drawer-body h3 em,
@@ -121,31 +161,54 @@ html, body {
   font-style: normal;
   font-weight: 400;
   color: var(--text-hint);
-  font-size: 11px;
+  font-size: calc(11px * var(--ui));
 }
 
-/* 队友：状态条正下方 */
-.team { left: 10px; top: 52px; width: 232px; }
+/* 队友：状态条正下方。top 用界面层量出来的 --hud-h —— 状态条会换行，写死 52px 会压住第二行 */
+.team {
+  left: 10px;
+  top: calc(var(--hud-h, 40px) + 14px);
+  width: calc(232px * var(--ui));
+  /* 纯展示面板：**整块不拦点击**，否则它盖住的塔位就点不了了（0.28.0）。
+     只有顶部那条折叠按钮可点。 */
+  pointer-events: none;
+}
 
 /* 波次预告：右上角。它是「这一波 / 下一波要面对什么」，所以待在视线自然落点 */
 .wave {
   right: 10px;
   top: 10px;
   z-index: 8;
-  width: 252px;
+  width: calc(252px * var(--ui));
   max-width: calc(100vw - 20px);
 }
 .wave h3 { cursor: pointer; user-select: none; }
 .wave h3::after {
   content: '▾';
-  font-size: 10px;
+  font-size: calc(10px * var(--ui));
   color: var(--text-hint);
   transition: transform 0.15s;
 }
 .wave.collapsed h3 { margin-bottom: 0; }
 .wave.collapsed h3::after { transform: rotate(-90deg); }
 .wave.collapsed > *:not(h3) { display: none; }
-.wave .wave-foot { margin-top: 6px; }
+.wave .wave-foot { margin-top: calc(6px * var(--ui)); }
+/* 开战按钮拆成「主文案 + 快捷键/倒计时」两段：窄面板时在中间折行，不折在括号里 */
+.wave-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 1px calc(6px * var(--ui));
+}
+.wave-foot .wf-main { white-space: nowrap; }
+.wave-foot .wf-meta {
+  font-size: 0.86em;
+  font-weight: 400;
+  opacity: 0.88;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 
 /* ───────── 抽屉：商店（右缘）/ 强化（左缘） ───────── */
 
@@ -167,8 +230,8 @@ html, body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
-  padding: 12px 6px;
+  gap: calc(6px * var(--ui));
+  padding: calc(12px * var(--ui)) calc(6px * var(--ui));
   border: 1px solid var(--border);
   background: var(--glass-strong);
   color: var(--text-soft);
@@ -183,14 +246,14 @@ html, body {
 .drawer.left .drawer-tab { border-left: none; border-radius: 0 10px 10px 0; }
 .drawer-tab b {
   writing-mode: vertical-rl;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui));
   font-weight: 500;
   letter-spacing: 2px;
 }
 .drawer-tab i {
   font-style: normal;
-  font-size: 11px;
-  min-width: 18px;
+  font-size: calc(11px * var(--ui));
+  min-width: calc(18px * var(--ui));
   padding: 1px 4px;
   border-radius: 999px;
   background: var(--surface-2);
@@ -207,11 +270,11 @@ html, body {
 .drawer-body {
   pointer-events: auto;
   display: none;
-  width: 264px;
+  width: calc(264px * var(--ui));
   max-width: calc(100vw - 60px);
   max-height: min(62vh, 460px);
   overflow-y: auto;
-  padding: 10px 12px;
+  padding: calc(10px * var(--ui)) calc(12px * var(--ui));
 }
 .drawer.open .drawer-body { display: block; }
 .drawer.right .drawer-body { border-radius: 12px 0 0 12px; border-right: none; }
@@ -228,31 +291,29 @@ html, body {
   will-change: transform;
 }
 .anchor > * { pointer-events: auto; }
+/* 英雄芯片没有任何可点元素，压住地图也不该吃掉点击（0.27.0） */
+.anchor > .hero-chip { pointer-events: none; }
 
-/* 英雄芯片：头像 + 名字 + 等级；倒地时变成复活按钮 */
+/* 英雄芯片：头像 + 名字 + 等级；倒地时显示倒计时 */
 .hero-chip {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 9px 3px 4px;
+  gap: calc(6px * var(--ui));
+  padding: calc(3px * var(--ui)) calc(9px * var(--ui)) calc(3px * var(--ui)) calc(4px * var(--ui));
   border-radius: 999px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui));
   white-space: nowrap;
 }
 
 .hero-chip .ico {
-  width: 26px;
-  height: 26px;
+  width: calc(26px * var(--ui));
+  height: calc(26px * var(--ui));
   border-radius: 50%;
   background: #cfe2b0;
   overflow: hidden;
 }
 .hero-chip b { font-weight: 500; }
-.hero-chip em { font-style: normal; color: var(--text-hint); font-size: 11px; }
-
-/* 英雄这组东西浮在地图上，所以只有**按钮本身**拦点击：
-   芯片的文字让给地图（点地面移动英雄、点塔位建塔都还能点）。 */
-.hero-chip { pointer-events: none; }
+.hero-chip em { font-style: normal; color: var(--text-hint); font-size: calc(11px * var(--ui)); }
 
 /* ───────── 底部技能坞（0.27.0：固定居中，不跟英雄跑） ─────────
    0.26.0 让它跟着英雄走，实机试下来是错的：它压在战场正中间、跟着英雄移动，
@@ -266,8 +327,8 @@ html, body {
   transform: translateX(-50%);
   display: flex;
   align-items: flex-end;
-  gap: 6px;
-  padding: 6px 8px;
+  gap: calc(6px * var(--ui));
+  padding: calc(6px * var(--ui)) calc(8px * var(--ui));
   border-radius: 18px;
   pointer-events: none;
 }
@@ -277,9 +338,9 @@ html, body {
 /* 倒地时坞里只有一个「复活」按钮 + 倒计时（按钮尺寸走 .btn.big） */
 .skill-dock .revive-wait {
   align-self: center;
-  padding-right: 6px;
+  padding-right: calc(6px * var(--ui));
   color: var(--text-hint);
-  font-size: 11px;
+  font-size: calc(11px * var(--ui));
   white-space: nowrap;
 }
 /* 有任何浮层打开时把底部这组东西藏掉（浮层是关键决策，别让按钮抢注意力） */
@@ -289,8 +350,9 @@ html, body {
 
 .skill-btn {
   position: relative;
-  width: 48px;
-  height: 48px;
+  /* 44px 是触摸可点的下限：紧凑档缩到 40 就不好按了，所以用 max() 兜住 */
+  width: max(44px, calc(48px * var(--ui)));
+  height: max(44px, calc(48px * var(--ui)));
   /* 浏览器给 <button> 的默认内边距是 1px 6px：不清掉的话「烈焰风暴」在 48px 的圆里
      放不下一行（内容区只剩 34px），会折成「烈焰风 / 暴」 */
   padding: 0;
@@ -310,8 +372,8 @@ html, body {
   transition: border-color 0.12s, box-shadow 0.12s, transform 0.08s;
 }
 .skill-btn:active:not(:disabled) { transform: scale(0.95); }
-.skill-btn .k { font-size: 13px; font-weight: 600; line-height: 1; }
-.skill-btn .n { font-size: 9px; color: var(--text-hint); line-height: 1.2; margin-top: 2px; }
+.skill-btn .k { font-size: calc(13px * var(--ui)); font-weight: 600; line-height: 1; }
+.skill-btn .n { font-size: calc(9px * var(--ui)); color: var(--text-hint); line-height: 1.2; margin-top: 2px; }
 /* 冷却条：从底部往上填，比数字更好读 */
 .skill-btn .cdbar {
   position: absolute;
@@ -327,7 +389,7 @@ html, body {
   inset: 0;
   display: none;
   place-items: center;
-  font-size: 14px;
+  font-size: calc(14px * var(--ui));
   font-weight: 600;
   color: var(--text-soft);
   background: rgba(255, 255, 255, 0.55);
@@ -338,8 +400,8 @@ html, body {
 .skill-btn.ready { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(55, 138, 221, 0.18); }
 /* 大招：更大、金色，视觉上要和 Q / W 明确区分开 */
 .skill-btn.ult {
-  width: 58px;
-  height: 58px;
+  width: max(50px, calc(58px * var(--ui)));
+  height: max(50px, calc(58px * var(--ui)));
   border-width: 2px;
   border-color: #d9a441;
   background: linear-gradient(180deg, #fff8ea, #ffeccb);
@@ -352,35 +414,35 @@ html, body {
 /* 「自动」开关：窄长条，状态一眼能看出来 */
 .auto-toggle {
   align-self: center;
-  min-width: 50px;
-  min-height: 38px;
-  padding: 3px 7px;
+  min-width: max(50px, calc(50px * var(--ui)));
+  min-height: max(38px, calc(38px * var(--ui)));
+  padding: calc(3px * var(--ui)) calc(7px * var(--ui));
   border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text-hint);
   font: inherit;
-  font-size: 10px;
+  font-size: calc(10px * var(--ui));
   line-height: 1.3;
   white-space: nowrap;
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
-.auto-toggle b { display: block; font-size: 12px; font-weight: 500; color: var(--text-soft); white-space: nowrap; }
+.auto-toggle b { display: block; font-size: calc(12px * var(--ui)); font-weight: 500; color: var(--text-soft); white-space: nowrap; }
 .auto-toggle.on { border-color: var(--accent); background: var(--accent-soft); color: #0c447c; }
 .auto-toggle.on b { color: #0c447c; }
 
 /* ───────── 就地弹窗：建塔菜单 / 塔信息 ───────── */
 
 .ctx-pop {
-  width: 216px;
+  width: calc(216px * var(--ui));
   max-width: calc(100vw - 24px);
   /* 矮屏（横屏手机）上弹窗比屏幕还高：夹住高度并允许内部滚动 */
   max-height: calc(100vh - 16px);
   overflow-y: auto;
   border-radius: 12px;
-  padding: 9px 10px 10px;
+  padding: calc(9px * var(--ui)) calc(10px * var(--ui)) calc(10px * var(--ui));
   background: var(--glass-strong);
 }
 .ctx-pop .ctx-head {
@@ -423,8 +485,8 @@ html, body {
 /* 只在窄屏出现：默认藏起来，媒体查询里才放出来 */
 .sys-toggle { display: none; }
 .hud-right .btn {
-  padding: 4px 10px;
-  font-size: 12px;
+  padding: calc(4px * var(--ui)) calc(10px * var(--ui));
+  font-size: calc(12px * var(--ui));
   background: var(--glass-strong);
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.12);
 }
@@ -718,15 +780,16 @@ html, body {
 
 .toast {
   position: absolute;
-  top: 54px;
+  top: calc(var(--hud-h, 40px) + 20px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 15;
   background: var(--glass-strong);
   border: 1px solid var(--border);
   border-radius: 999px;
-  padding: 6px 16px;
+  padding: calc(6px * var(--ui)) calc(16px * var(--ui));
   box-shadow: var(--shadow);
+  font-size: calc(13px * var(--ui));
   font-variant-numeric: tabular-nums;
   pointer-events: none;
   white-space: nowrap;
@@ -850,8 +913,8 @@ html, body {
 /* ───────── 状态小标签 ───────── */
 
 .st {
-  font-size: 11px;
-  padding: 1px 7px;
+  font-size: calc(11px * var(--ui));
+  padding: 1px calc(7px * var(--ui));
   border-radius: 999px;
   background: var(--surface-2);
   color: var(--text-soft);
@@ -861,30 +924,98 @@ html, body {
 .st.ok { background: #eaf3de; border-color: #c0dd97; color: #27500a; }
 .st.off { background: #fcebeb; border-color: #f7c1c1; color: #791f1f; }
 
-/* ───────── 队伍面板（联机） ───────── */
+/* ───────── 队伍面板（联机） ─────────
+   0.28.0：窄屏 / 紧凑档默认折成一条，只剩「队伍 2/2」+ 每人一个血条点；
+   点那条展开看详情。**整块 pointer-events: none**，展开时也不会挡住塔位。 */
 
-.mate-list { display: flex; flex-direction: column; gap: 6px; }
+.team-head {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: calc(6px * var(--ui));
+  width: 100%;
+  min-height: 30px; /* 触屏要能点中，所以这条**不跟着 --ui 缩** */
+  margin: 0;
+  padding: calc(3px * var(--ui)) calc(4px * var(--ui));
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-soft);
+  font: inherit;
+  font-size: calc(12px * var(--ui));
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.team:not(.fold) .team-head { margin-bottom: calc(4px * var(--ui)); }
+.team-head em {
+  font-style: normal;
+  font-weight: 400;
+  color: var(--text-hint);
+  font-size: calc(11px * var(--ui));
+}
+.team-head .th-chev {
+  margin-left: auto;
+  color: var(--text-hint);
+  font-size: calc(10px * var(--ui));
+  transition: transform 0.15s;
+}
+.team.fold .th-chev { transform: rotate(-90deg); }
+/* 收起时只留这一条：标题行 + 每人的血条点 */
+.team-dots {
+  display: flex;
+  align-items: center;
+  gap: calc(4px * var(--ui));
+}
+.team-dots i {
+  position: relative;
+  width: calc(10px * var(--ui));
+  height: calc(10px * var(--ui));
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.10);
+  overflow: hidden;
+}
+.team-dots i > u {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: var(--good);
+}
+.team:not(.fold) .team-dots { display: none; }
+.team.fold .mate-list { display: none; }
+/* 展开时才有的一句规则提示（收起时它只会占地方） */
+.team-note {
+  margin: 0 0 calc(6px * var(--ui));
+  color: var(--text-hint);
+  font-size: calc(11px * var(--ui));
+}
+.team.fold .team-note { display: none; }
+
+.mate-list { display: flex; flex-direction: column; gap: calc(6px * var(--ui)); }
 .mate {
   display: grid;
   grid-template-columns: 10px 1fr auto;
   grid-template-areas: 'dot nm st' 'lv lv lv' 'hp hp hp';
-  column-gap: 8px;
+  column-gap: calc(8px * var(--ui));
   row-gap: 1px;
   align-items: center;
   background: var(--surface-2);
   border: 1px solid transparent;
   border-radius: 8px;
-  padding: 5px 8px 6px;
+  padding: calc(5px * var(--ui)) calc(8px * var(--ui)) calc(6px * var(--ui));
 }
 .mate.me { border-color: var(--accent); background: var(--surface); }
 .mate > i { grid-area: dot; }
 .mate .nm { grid-area: nm; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mate .lv { grid-area: lv; font-size: 11px; color: var(--text-hint); }
-.mate .hpbar { grid-area: hp; margin: 3px 0 0; height: 4px; }
+.mate .lv { grid-area: lv; font-size: calc(11px * var(--ui)); color: var(--text-hint); }
+.mate .hpbar { grid-area: hp; margin: 3px 0 0; height: calc(4px * var(--ui)); }
 .mate .st { grid-area: st; }
 
 .hpbar {
-  height: 6px;
+  height: calc(6px * var(--ui));
   border-radius: 3px;
   background: var(--surface-2);
   overflow: hidden;
@@ -1121,20 +1252,20 @@ html, body {
   z-index: 6;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 6px 4px 10px;
+  gap: calc(8px * var(--ui));
+  padding: calc(4px * var(--ui)) calc(6px * var(--ui)) calc(4px * var(--ui)) calc(10px * var(--ui));
   border-radius: 999px;
   background: var(--glass-strong);
   border: 1px solid var(--border);
   box-shadow: var(--shadow);
-  font-size: 12px;
+  font-size: calc(12px * var(--ui));
   font-variant-numeric: tabular-nums;
 }
 .zoom-badge b { font-weight: 500; color: var(--text-soft); }
 .zoom-reset {
   font: inherit;
-  font-size: 12px;
-  padding: 4px 10px;
+  font-size: calc(12px * var(--ui));
+  padding: calc(4px * var(--ui)) calc(10px * var(--ui));
   min-height: 30px;
   border-radius: 999px;
   border: 1px solid var(--border);
@@ -1225,10 +1356,11 @@ html, body {
   .lock-btn { min-height: 34px; padding: 6px 10px; }
   .chip { padding: 4px 9px; font-size: 12px; }
   .pick { min-height: 0; }
-  .skill-btn { width: 52px; height: 52px; }
-  .skill-btn.ult { width: 62px; height: 62px; }
-  .auto-toggle { min-height: 44px; }
-  .drawer-tab { padding: 16px 8px; }
+  /* 触屏的按钮本来要放大（拇指），但要跟着界面缩放走 —— 紧凑档 52→44 仍然够点 */
+  .skill-btn { width: max(44px, calc(52px * var(--ui))); height: max(44px, calc(52px * var(--ui))); }
+  .skill-btn.ult { width: max(52px, calc(62px * var(--ui))); height: max(52px, calc(62px * var(--ui))); }
+  .auto-toggle { min-height: max(44px, calc(44px * var(--ui))); }
+  .drawer-tab { padding: calc(16px * var(--ui)) calc(8px * var(--ui)); }
 }
 
 @media (max-width: 1000px) and (orientation: portrait) {
@@ -1236,11 +1368,15 @@ html, body {
 }
 
 @media (max-width: 1000px) {
-  .hud { gap: 2px 10px; padding: 5px 10px; border-radius: 14px; }
-  .stat-value { font-size: 14px; }
-  .team { top: 60px; width: 210px; }
-  .wave { width: 216px; }
-  .drawer-body { width: 232px; }
+  .hud {
+    gap: calc(2px * var(--ui)) calc(10px * var(--ui));
+    padding: calc(5px * var(--ui)) calc(5px * var(--ui)) calc(5px * var(--ui)) calc(10px * var(--ui));
+    border-radius: 14px;
+  }
+  .stat-value { font-size: calc(14px * var(--ui)); }
+  .team { width: calc(210px * var(--ui)); }
+  .wave { width: calc(216px * var(--ui)); }
+  .drawer-body { width: calc(232px * var(--ui)); }
   .sheet { padding: 20px 18px; max-height: 86vh; overflow-y: auto; }
   .sheet.wide { max-width: 100%; }
   .start-sheet { max-width: 100%; }
@@ -1250,10 +1386,9 @@ html, body {
 
 @media (max-width: 720px) {
   html, body { font-size: 13px; }
-  .hud-right .btn { font-size: 12px; padding: 4px 8px; }
+  .hud-right .btn { font-size: calc(12px * var(--ui)); padding: calc(4px * var(--ui)) calc(8px * var(--ui)); }
   /* 状态条与波次预告在窄屏上会抢同一行：波次预告挪到状态条下面 */
-  .wave { top: 56px; width: 200px; }
-  .team { top: 56px; }
+  .wave { top: calc(var(--hud-h, 40px) + 14px); width: calc(200px * var(--ui)); }
   .skill-btn .n { display: none; }
   .hero-chip em { display: none; }
   /* 窄屏上英雄芯片整块不显示：它只是「这是谁」，而名字在英雄脚下本来就不缺 ——
@@ -1276,18 +1411,20 @@ html, body {
     padding: 10px 0 4px;
     background: linear-gradient(180deg, rgba(255, 255, 255, 0), var(--surface) 40%);
   }
-  .toast { font-size: 12px; top: 164px; }
+  /* 提示条落在波次预告下面：窄屏上顶部中间整块都被状态条 + 预告占了，
+     压在它们身上会挡住「开始这一波」和缩放指示（0.28.0 修的） */
+  .toast { font-size: calc(12px * var(--ui)); top: calc(var(--hud-h, 40px) + 122px); }
   /* 竖屏提示别压住右下那排按钮 */
   .rotate-tip { bottom: 96px; }
 }
 
 @media (max-width: 520px) {
   .hud { left: 6px; top: 6px; max-width: calc(100vw - 12px); }
-  .wave { right: 6px; top: 52px; width: 186px; }
-  .team { left: 6px; top: 52px; width: 178px; }
+  .wave { right: 6px; top: calc(var(--hud-h, 40px) + 12px); width: calc(186px * var(--ui)); }
+  .team { left: 6px; width: calc(178px * var(--ui)); }
   .hud-right { right: 6px; bottom: 6px; }
   .zoom-badge { left: 6px; top: calc(var(--hud-h, 40px) + 12px); }
-  .drawer-body { width: 208px; }
+  .drawer-body { width: calc(208px * var(--ui)); }
   .sheet { padding: 16px 14px; border-radius: 12px; }
   .sheet h1 { font-size: 19px; }
   .start-actions .btn.big { flex: 1 1 100%; }

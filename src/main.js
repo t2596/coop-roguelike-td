@@ -27,7 +27,7 @@ import {
 } from './meta/profile.js';
 import { CARD_BY_ID } from './sim/cards.js';
 import { Renderer } from './render/renderer.js';
-import { Hud } from './ui/hud.js';
+import { Hud, UI_NAME } from './ui/hud.js';
 import { Sfx } from './audio/sfx.js';
 import { NetClient, defaultWsUrl } from './net/client.js';
 import { applySnapshot } from './net/protocol.js';
@@ -77,6 +77,29 @@ let mapPick = MAP_ORDER.includes(profile.map) ? profile.map : 'standard';
 
 /** 单机选中的模式（0.16.0）：standard / endless。联机固定 standard。 */
 let modePick = MODE_ORDER.includes(profile.mode) ? profile.mode : 'standard';
+
+/**
+ * 界面尺寸（0.28.0）：compact / normal / large，存 localStorage。
+ *
+ * 默认值按设备定 —— 窄屏 / 触屏用「紧凑」：手机上左上角的浮件会盖住塔位，
+ * 而宽屏有地方，没必要缩。玩家可以在右下角「界面」按钮里循环切换。
+ * 这是**设备偏好**，和游戏进度无关，所以单独一个 key，不塞进 td.profile。
+ */
+const UI_KEY = 'td.uiScale';
+const UI_SIZES = ['compact', 'normal', 'large'];
+/** 玩家在系统菜单里选过界面大小吗？选过就不再跟着窗口自动切换。 */
+let uiPinned = safeStorage.getItem(UI_KEY) !== null;
+/** 没有本地偏好时的默认档：窄屏 / 触屏 = 紧凑（手机上浮件会盖住塔位），否则标准。 */
+function uiDefaultForViewport() {
+  const narrow = window.matchMedia('(max-width: 1100px)').matches;
+  const coarse = window.matchMedia('(pointer: coarse)').matches;
+  return narrow || coarse ? 'compact' : 'normal';
+}
+let uiSize = (() => {
+  const saved = safeStorage.getItem(UI_KEY);
+  if (UI_SIZES.includes(saved)) return saved;
+  return uiDefaultForViewport();
+})();
 
 /** 菜单背景的种子：切模式时要用同一种子重画地图（0.22.0 的 Plus 是双路图） */
 const menuSeed = (Math.random() * 0x7fffffff) | 0;
@@ -341,6 +364,17 @@ const actions = {
     sfx.play('click');
   },
 
+  /** 界面尺寸三档循环（0.28.0）：小 → 中 → 大 → 小。写进 localStorage，下次进来还是它。 */
+  cycleUi() {
+    const next = UI_SIZES[(UI_SIZES.indexOf(uiSize) + 1) % UI_SIZES.length];
+    uiSize = next;
+    uiPinned = true;
+    safeStorage.setItem(UI_KEY, next);
+    hud.setUi(next);
+    hud.showNotice(`界面大小：${UI_NAME[next]}（${next === 'compact' ? '省地方' : next === 'large' ? '看得清' : '默认'}）`);
+    sfx.play('click');
+  },
+
   toggleSpeed() {
     if (!session || session.kind !== 'local') return;
     state.speed = state.speed === 1 ? 2 : state.speed === 2 ? 3 : 1;
@@ -469,6 +503,7 @@ const actions = {
 };
 
 const hud = new Hud(menuGame, actions);
+hud.setUi(uiSize);
 hud.setDust(profile.stardust);
 hud.renderHeroPick(heroPick);
 hud.renderModePick(modePick);
@@ -860,7 +895,17 @@ window.addEventListener('keydown', (ev) => {
   }
 });
 
-window.addEventListener('resize', () => renderer.resize());
+window.addEventListener('resize', () => {
+  renderer.resize();
+  // 界面尺寸（0.28.0）：玩家没选过就跟着窗口走 —— 手机上默认紧凑、宽屏标准。
+  // 选过（localStorage 里有值）就不再自动改，不然横竖屏一转就把人的选择冲掉了。
+  if (uiPinned) return;
+  const next = uiDefaultForViewport();
+  if (next !== uiSize) {
+    uiSize = next;
+    hud.setUi(next);
+  }
+});
 
 // ───────────────────────── 界面锚点（0.26.0） ─────────────────────────
 
