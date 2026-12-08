@@ -1,4 +1,4 @@
-// 联机集成测试：不启动浏览器，用 Node 内置 WebSocket 客户端连真实服务器。
+﻿// 联机集成测试：不启动浏览器，用 Node 内置 WebSocket 客户端连真实服务器。
 //
 // 用法：node tools/nettest.mjs
 //
@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 
 import { Game } from '../src/sim/game.js';
-import { COOP } from '../src/sim/config.js';
+import { COOP, SHOP_ITEMS } from '../src/sim/config.js';
 import { CARD_BY_ID } from '../src/sim/cards.js';
 import { applySnapshot, PROTOCOL_VERSION } from '../src/net/protocol.js';
 
@@ -375,10 +375,10 @@ async function main() {
     // 优先挑「不给金币」的商品，这样「金币减少」才是确定断言（秘卷可能抽到金库，反而加钱）
     // 0.46.0：还要**买得起** —— 遗物匣 600 金进了货架，不能盲选第一件
     let idx = ra.shop.items.findIndex(
-      (o) => o.stock > 0 && !o.id.startsWith('scroll') && o.id !== 'relic_box' && ra.gold >= (o.price || 0),
+      (o) => o.stock > 0 && !o.id.startsWith('scroll') && o.id !== 'relic_box' && ra.gold >= (SHOP_ITEMS[o.id]?.price || 0),
     );
     const isScroll = idx < 0;
-    if (isScroll) idx = ra.shop.items.findIndex((o) => o.stock > 0 && ra.gold >= (o.price || 0));
+    if (isScroll) idx = ra.shop.items.findIndex((o) => o.stock > 0 && ra.gold >= (SHOP_ITEMS[o.id]?.price || 0));
     const goldBefore = ra.gold;
     const buy = await a.cmd('buyShopItem', [idx]);
     ok('可以买商店商品', buy.ok === true, JSON.stringify(buy));
