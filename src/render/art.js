@@ -893,6 +893,59 @@ export const SPRITES = {
       { lv: 3, d: circ(-6, 0, 6.4), stroke: '#D8F08A', sw: 1.4 },
     ],
   },
+  /** 超导塔：电磁底座 + 悬浮的冰晶 */
+  t_superconductor_base: {
+    box: [-24, -12, 48, 34],
+    palette: { stone: '#B8C6D6', stoneDark: '#3A4A5C', stoneShade: '#8FA2B6', coil: '#7FC8F0' },
+    layers: [
+      { d: ell(0, 9, 21, 8), fill: SHADOW },
+      { d: ell(0, 5, 19, 8.4), fill: '@stoneShade', stroke: '@stoneDark', sw: 1.2 },
+      { d: ell(0, 2, 19, 8.4), fill: '@stone', stroke: '@stoneDark', sw: 1.2 },
+      { d: ell(0, 2, 11, 4.6), fill: '@coil', stroke: '@stoneDark', sw: 0.9 },
+      { lv: 2, d: ell(0, 2, 19, 8.4), stroke: '@coil', sw: 1.8 },
+      { lv: 3, d: star(0, 2, 5, 2.2, 4), fill: '#DCEBF7', stroke: '#378ADD', sw: 0.8 },
+    ],
+  },
+  t_superconductor_top: {
+    box: [-22, -20, 44, 40],
+    palette: { iron: '#6C7C8C', ironDark: '#2E3A46', ice: '#B5E3FF', glow: '#E8F6FF' },
+    layers: [
+      { d: rrect(-12, -4, 24, 8, 2.4), fill: '@iron', stroke: '@ironDark', sw: 1.1 },
+      { d: 'M-13,0Q0,-14 13,0Q0,14 -13,0Z', stroke: '@ice', sw: 1.8, anim: 'spin', spd: 1.4, pivot: [0, 0] },
+      { d: 'M-8,-9L0,-14L8,-9L0,-4Z', fill: '@ice', stroke: '@ironDark', sw: 0.8, anim: 'bob', amp: 1.6, spd: 2.4 },
+      { d: circ(0, -9, 2.2), fill: '@glow', anim: 'flicker', spd: 4 },
+      { lv: 2, d: circ(-11, 0, 2.4), fill: '@glow' },
+      { lv: 2, d: circ(11, 0, 2.4), fill: '@glow' },
+      { lv: 3, d: 'M-13,0Q0,-14 13,0Q0,14 -13,0Z', stroke: '@glow', sw: 0.9 },
+    ],
+  },
+  /** 磁暴陷阱：金属圆盘 + 三根电弧柱 */
+  t_magtrap_base: {
+    box: [-24, -12, 48, 34],
+    palette: { stone: '#C3BED6', stoneDark: '#3D3752', stoneShade: '#9A94B4', coil: '#C9A0FF' },
+    layers: [
+      { d: ell(0, 9, 21, 8), fill: SHADOW },
+      { d: ell(0, 5, 19, 8.4), fill: '@stoneShade', stroke: '@stoneDark', sw: 1.2 },
+      { d: ell(0, 2, 19, 8.4), fill: '@stone', stroke: '@stoneDark', sw: 1.2 },
+      { d: bars(-15, 0, 2, 2.6, 5, 28), fill: '@coil', anim: 'flicker', spd: 3 },
+      { lv: 2, d: ell(0, 2, 19, 8.4), stroke: '@coil', sw: 1.8 },
+      { lv: 3, d: star(0, 2, 5, 2.2, 4), fill: '#EDE3FF', stroke: '#7F77DD', sw: 0.8 },
+    ],
+  },
+  t_magtrap_top: {
+    box: [-20, -22, 40, 40],
+    palette: { iron: '#6E6683', ironDark: '#2E2A3C', arc: '#C9A0FF', glow: '#F0E6FF' },
+    layers: [
+      { d: rrect(-9, -2, 18, 6, 2), fill: '@iron', stroke: '@ironDark', sw: 1 },
+      { d: 'M-8,0L-8,-12M0,0L0,-16M8,0L8,-10', stroke: '@arc', sw: 2.2 },
+      { d: 'M-8,-12L-2,-16L-4,-8M0,-16L6,-12L2,-6M8,-10L12,-14', stroke: '@glow', sw: 1.2, anim: 'flicker', spd: 5 },
+      { d: circ(-8, -12, 2), fill: '@glow' },
+      { d: circ(0, -16, 2.2), fill: '@glow' },
+      { lv: 2, d: circ(8, -10, 2), fill: '@glow' },
+      { lv: 3, d: 'M-14,-6Q0,-20 14,-6', stroke: '@arc', sw: 1.6, anim: 'spin', spd: -1.6, pivot: [0, -6] },
+    ],
+  },
+
   /** 攻城炮：加固石台 */
   t_siege_base: {
     box: [-24, -12, 48, 34],
@@ -1509,7 +1562,8 @@ export const SPRITE_GROUPS = [
   { name: '怪物', keys: ['m_grunt', 'm_runner', 'm_armored', 'm_resist', 'm_flyer', 'm_healer', 'm_splitter', 'm_bomber', 'm_elite', 'm_spawn', 'm_skeleton', 'm_eater', 'm_silencer', 'm_thief', 'm_shielded', 'm_void_decoy', 'm_necromancer', 'm_bogbeast', 'm_burrower', 'm_taxman', 'm_shadow', 'm_warper', 'm_boss', 'm_brood', 'm_void'] },
   { name: '英雄 / 基地', keys: ['hero', 'hero_ranger', 'hero_guardian', 'hero_dead', 'clone', 'keep', 'gate'] },
   { name: '塔（1–3 级）', keys: ['t_arrow_base', 't_arrow_top', 't_cannon_base', 't_cannon_top', 't_ice_base', 't_ice_top', 't_poison_base', 't_poison_top', 't_support_base', 't_support_top', 't_sniper_base', 't_sniper_top', 't_emp_base', 't_emp_top', 't_trap_base', 't_trap_top',
-    't_frostarrow_base', 't_frostarrow_top', 't_plaguecannon_base', 't_plaguecannon_top', 't_siege_base', 't_siege_top'] },
+    't_frostarrow_base', 't_frostarrow_top', 't_plaguecannon_base', 't_plaguecannon_top', 't_siege_base', 't_siege_top',
+    't_superconductor_base', 't_superconductor_top', 't_magtrap_base', 't_magtrap_top'] },
   { name: '地图装饰', keys: ['d_tree', 'd_pine', 'd_rock', 'd_bush', 'd_grass', 'd_flower', 'd_shroom', 'd_crystal', 'd_stump'] },
   { name: '弹道 / 特效', keys: ['p_arrow', 'p_ball', 'p_ice', 'p_glob', 'p_fire', 'fx_coin', 'fx_snow', 'fx_star', 'fx_flame', 'fx_bubble', 'fx_shard', 'fx_ember', 'fx_leaf', 'fx_wisp'] },
   { name: '商店图标', keys: ['i_scroll', 'i_gear', 'i_deed', 'i_reroll', 'i_relic'] },

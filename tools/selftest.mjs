@@ -5,7 +5,7 @@
 // 用法：node tools/selftest.mjs
 
 import { Game } from '../src/sim/game.js';
-import { CARDS, CARD_BY_ID, SYNERGIES, SYNERGY_BY_TAG } from '../src/sim/cards.js';
+import { CARDS, CARD_BY_ID, SYNERGIES, SYNERGY_BY_TAG, DIR_ORDER } from '../src/sim/cards.js';
 import {
   HERO, TOWERS, TOWER_ORDER, BASE_TOWER_ORDER, TOWER_UNLOCK, MONSTERS, ECON, WAVES, RARITY, HP_GROWTH, MODES, MODE_ORDER,
   TAGS, TRAITS, ELITE_TRAIT_POOL, ELITE_TRAIT_COUNT, SUPPORT_LEVEL, TOWER_LV3, MAX_TOWER_LEVEL,
@@ -15,7 +15,7 @@ import {
   SHOP, SHOP_ITEMS, SHOP_ORDER, META, HEROES, HERO_ORDER, MAP_RULES, MAP_RULE_ORDER,
   HIDDEN_MAX_RANGE, SHIELD, EATER, SILENCER, THIEF,
   EXAMS, EXAM_ORDER, EXAM_WAVES, EXAM_SKELETON, EXAM_COUNT_MUL,
-  MAP_BOSSES, ALL_BOSSES, RECIPES, recipeKey, RECIPE_OPEN,
+  MAP_BOSSES, ALL_BOSSES, RECIPES, recipeKey, RECIPE_OPEN, BLUEPRINTS,
   ACTS, actOf, INTERMISSION,
 } from '../src/sim/config.js';
 import {
@@ -497,12 +497,13 @@ section('大招与自动施放（0.14.0）');
 // ───────────────────────── 卡牌 ─────────────────────────
 section('卡牌与选卡');
 {
-  ok('卡牌总数 58', CARDS.length === 58, `实际 ${CARDS.length}`);
-  const byDir = { hero: 0, tower: 0, econ: 0 };
+  ok('卡牌总数 70（58 + 12 张锻造卡）', CARDS.length === 70, String(CARDS.length));
+  const byDir = { hero: 0, tower: 0, econ: 0, forge: 0 };
   for (const c of CARDS) byDir[c.dir] += 1;
   ok('英雄卡 26', byDir.hero === 26, `实际 ${byDir.hero}`);
   ok('塔防卡 19', byDir.tower === 19, `实际 ${byDir.tower}`);
   ok('资源卡 13', byDir.econ === 13, `实际 ${byDir.econ}`);
+  ok('锻造卡 12（0.42.0）', byDir.forge === 12, `实际 ${byDir.forge}`);
   ok('卡牌 id 唯一', new Set(CARDS.map((c) => c.id)).size === CARDS.length);
   ok('稀有度都合法', CARDS.every((c) => RARITY[c.rarity]));
   ok('每张卡都有 apply', CARDS.every((c) => typeof c.apply === 'function'));
@@ -2369,6 +2370,96 @@ section('两幕结构：20 波 + 幕间整备');
     s.phase = 'combat';
     s.tick();
     ok('幕间整备不会给第二次', s.mods.build.slotCap === cap1);
+  }
+}
+
+// ───────────────────────── 锻造卡与 forge 羁绊（0.42.0 · §6.6） ─────────────────────────
+section('锻造卡与 forge 羁绊');
+{
+  const forge = CARDS.filter((c) => c.dir === 'forge');
+  ok('锻造卡 12 张', forge.length === 12, String(forge.length));
+  ok('锻造卡都带 forge 标签', forge.every((c) => c.tags.includes('forge')));
+  ok('锻造卡不进三个方向（DIR_ORDER 里没有 forge）', !DIR_ORDER.includes('forge'));
+  ok('6 张图纸卡都在 BLUEPRINTS 里', forge.filter((c) => c.id.startsWith('bp_')).length === 6 && Object.keys(BLUEPRINTS).length === 6);
+  ok('每张图纸指向一条真实配方', Object.values(BLUEPRINTS).every((r) => r === 'amplifier' || !!TOWERS[r]));
+
+  // 开局只有 2 条配方；图纸解锁更多
+  {
+    const g = new Game({ seed: 1 });
+    ok('开局只开 2 条配方（霜矢 / 瘟疫）', g.recipeSet(0).size === 2 && !g.recipeSet(0).has('siege'));
+    ok('攻城炮要图纸才能融', g.recipeFor('sniper', 'cannon', 0) === null);
+    g.applyCardTo(0, 'bp_siege');
+    ok('拿到攻城图纸后能融攻城炮', g.recipeFor('sniper', 'cannon', 0) === 'siege');
+    g.applyCardTo(0, 'bp_amplifier');
+    ok('增幅图纸解锁「辅助 + 任意战斗塔」', g.recipeFor('support', 'arrow', 0) === 'amplifier');
+  }
+
+  // forge 羁绊：2 张同调（可差 1 级）/ 3 张熔铸（配方 +1 级）
+  {
+    const g = new Game({ seed: 2 });
+    g.gold = 99999;
+    ok('没有 forge 羁绊时不能跨级融合', g.canFuseAcrossLevels(0) === false);
+    g.players[0].synergyTier.forge = 2;
+    ok('同调（2 张）允许差 1 级', g.canFuseAcrossLevels(0) === true);
+    ok('同调不能差 2 级', g.recipePartners({ id: 1, owner: 0, type: 'arrow', level: 1, x: 0, y: 0 }, 0).every((r) => Math.abs(r.tower.level - 1) <= 1));
+    g.players[0].synergyTier.forge = 3;
+    near('熔铸（3 张）：配方融合 +1 级', g.forgeRecipeBonus(0), 1);
+    g.players[0].synergyTier.forge = 0;
+    near('没有熔铸时 +0', g.forgeRecipeBonus(0), 0);
+  }
+
+  // 淬火 / 余烬 / 共鸣 / 精通
+  {
+    const g = new Game({ seed: 3 });
+    g.gold = 99999;
+    g.build(0, 'arrow');
+    g.build(1, 'arrow');
+    const a = g.towerAtSlot(0);
+    const before = g.towerStats(a).dmg;
+    g.applyCardTo(0, 'quench');
+    g.fuse(a.id, g.towerAtSlot(1).id);
+    ok('淬火：融合后伤害 +10%', g.towerStats(a).dmg > before * 1.05, `${before.toFixed(1)} → ${g.towerStats(a).dmg.toFixed(1)}`);
+
+    const g2 = new Game({ seed: 4 });
+    g2.gold = 99999;
+    g2.build(0, 'arrow');
+    g2.build(1, 'arrow');
+    const gold0 = g2.gold;
+    g2.applyCardTo(0, 'ember');
+    g2.fuse(g2.towerAtSlot(0).id, g2.towerAtSlot(1).id);
+    ok('余烬：融合返还 25% 造价', g2.gold > gold0, `${gold0} → ${g2.gold}`);
+
+    const g3 = new Game({ seed: 5 });
+    g3.gold = 99999;
+    g3.build(0, 'arrow');
+    g3.build(1, 'arrow');
+    const d0 = g3.towerStats(g3.towerAtSlot(0)).dmg;
+    g3.applyCardTo(0, 'forge_resonance');
+    g3.fuse(g3.towerAtSlot(0).id, g3.towerAtSlot(1).id);
+    ok('共鸣：有融合塔后塔伤 +4%', g3.towerStats(g3.towerAtSlot(0)).dmg > d0 * 1.03);
+  }
+
+  // towerOnly 卡：没那座塔时抽不到
+  {
+    const g = new Game({ seed: 6 });
+    const has = [];
+    for (let i = 0; i < 200; i++) {
+      const out = g.rollDraft(0);
+      for (const id of out) if (CARD_BY_ID[id]?.towerOnly) has.push(id);
+    }
+    ok('towerOnly 卡没塔时不会出现', has.length === 0, has.join(','));
+  }
+
+  // 替换制：锻造卡会进选卡
+  {
+    const g = new Game({ seed: 7 });
+    let seen = 0;
+    for (let i = 0; i < 400; i++) {
+      const out = g.rollDraft(0);
+      if (out.some((id) => CARD_BY_ID[id]?.dir === 'forge')) seen += 1;
+    }
+    const rate = seen / 400;
+    ok('锻造卡替换率约 25%（0.15–0.35）', rate > 0.15 && rate < 0.35, rate.toFixed(2));
   }
 }
 

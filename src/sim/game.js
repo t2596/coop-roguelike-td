@@ -73,6 +73,9 @@ import {
   RECIPES,
   recipeKey,
   RECIPE_OPEN,
+  AMPLIFIER_ID,
+  isCombatTower,
+  BLUEPRINTS,
   BOSS_PHASES,
   ALL_BOSSES,
   NECRO,
@@ -454,6 +457,9 @@ export class Game {
    */
   constructor(opts = {}) {
     this.seed = (opts.seed ?? 1) >>> 0;
+    /** 
+oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off 做 A/B 用 */
+    this.forgeDisabled = !!opts.noForge;
     /** @type {string|null} 强制的 Boss（null = 按 seed 取） */
     this.forcedBoss = ALL_BOSSES.includes(opts.boss) ? opts.boss : null;
     this.mode = resolveMode(opts.mode);
@@ -893,8 +899,20 @@ export class Game {
     const mt = this.players[t.owner ?? 0].mods.tower;
     // 3 级质变按**有效阶位**判定（0.33.0：融合能让它提前到来）
     const lv3 = this.towerLv3Perk(t);
+    /**
+     * 锻造卡的塔伤加成（0.42.0 · §6.6）：
+     * · 淬火：这座塔每次融合后 +10%（叠在塔自己身上，`forgeDmgMul`）
+     * · 共鸣：每拥有 1 座融合塔，全塔 +4%
+     */
+    const own = this.players[t.owner ?? 0].owned || {};
+    let forgeMul = t.forgeDmgMul || 1;
+    if (own.forge_resonance) {
+      let fusedN = 0;
+      for (const x of this.towers) if (x.owner === (t.owner ?? 0) && (x.fused || 0) > 0) fusedN += 1;
+      forgeMul *= 1 + 0.04 * fusedN;
+    }
     const st = {
-      dmg: def.dmg * TOWER_LEVEL_MUL[lv] * (t.type === 'arrow' ? mt.arrowDmgMul : 1) * mt.dmgMul,
+      dmg: def.dmg * TOWER_LEVEL_MUL[lv] * (t.type === 'arrow' ? mt.arrowDmgMul : 1) * mt.dmgMul * forgeMul,
       rate: def.rate,
       range: def.range * TOWER_LEVEL_RANGE[lv] * mt.rangeMul,
       aoe: def.aoe
@@ -902,8 +920,9 @@ export class Game {
         : 0,
       slow: def.slow
         ? Math.min(
-            // 霜矢塔的「P≥3 减速上限 50%」是**封顶值**（§4.7）：没到 P3 只能到 40%
-            def.id === 'frostarrow' && lv3?.slowCap ? lv3.slowCap : 0.8,
+            // 霜矢塔的「P≥3 减速上限 50%」是**封顶值**（§4.7）：没到 P3 只能到 40%。
+            // 锻造卡「霜矢精通」再把它抬到 60%（§6.6）。
+            def.id === 'frostarrow' ? Math.max(lv3?.slowCap ?? 0.4, own.frost_mastery ? 0.6 : 0) : 0.8,
             def.slow + lv * 0.05 + mt.iceSlowBonus,
           )
         : 0,
@@ -914,7 +933,10 @@ export class Game {
       // 毒伤倍率在 applyPoison 里统一乘，这里不要重复乘
       poisonDps: def.poisonDps ? def.poisonDps * TOWER_LEVEL_MUL[lv] : 0,
       poisonStacks: def.poisonStacks
-        ? def.poisonStacks + (lv3?.extraStacks ?? 0) + mt.poisonMaxStacks
+        ? def.poisonStacks +
+          (lv3?.extraStacks ?? 0) +
+          mt.poisonMaxStacks +
+          (def.id === 'plaguecannon' && own.plague_mastery ? 2 : 0)
         : 0,
       // —— 辅助塔专用 ——
       aura: 0,
@@ -934,6 +956,12 @@ export class Game {
       push: def.push ? def.push * (1 + 0.15 * lv) : 0,
       /** 充能时间（秒）；3 级质变 -25% */
       recharge: def.cd ? def.cd * (lv3?.cdMul ?? 1) : 0,
+      /** 超导塔（0.42.0 · §4.7）：脉冲冻结时长 + 冻结期间易伤 */
+      pulseFreeze: def.pulseFreeze ?? 0,
+      vuln: def.vuln ?? 0,
+      /** 磁暴陷阱（0.42.0）：被推回的怪瘫痪多久、一次推几个 */
+      pushStun: def.pushStun ?? 0,
+      pushTargets: def.maxTargets ?? 0,
     };
     if (t.type === 'support') {
       // 辅助塔的光环表只有 4 档（1–4 级），融合把 P 顶到 5/6 时取最后一档，
@@ -941,6 +969,16 @@ export class Game {
       st.aura = SUPPORT_LEVEL.aura[Math.min(lv, SUPPORT_LEVEL.aura.length - 1)] * mt.supportAuraMul;
       st.goldPerWave = SUPPORT_LEVEL.gold[Math.min(lv, SUPPORT_LEVEL.gold.length - 1)];
       st.range = def.range * (lv3?.rangeMul ?? 1) * mt.rangeMul;
+      /**
+       * 增幅形态（0.42.0 · §4.7）：**光环从「团队」变「赌一座塔」** ——
+       * 攻速 +60%（普通辅助塔 +30%），但半径 170 → 120、只对 `focusId` 生效、产金 35 → 20。
+       * 押注是有代价的。
+       */
+      if (t.focusId) {
+        st.aura = 0.6;
+        st.goldPerWave = 20;
+        st.range = 120 * mt.rangeMul;
+      }
     }
     return st;
   }
@@ -958,6 +996,15 @@ export class Game {
       if (s.owner !== pid) continue;
       if (this.time < s.stunUntil) continue;
       const st = this.towerStats(s);
+      /**
+       * 增幅形态（0.42.0）：带着 `focusId` 的辅助塔**只增幅那一座塔** ——
+       * 所以只有 `self` 正好是它盯的那座时才生效。
+       */
+      if (s.focusId) {
+        if (!self || self.id !== s.focusId) continue;
+        if (dist2(x, y, s.x, s.y) <= st.range * st.range) best = Math.max(best, st.aura);
+        continue;
+      }
       if (dist2(x, y, s.x, s.y) <= st.range * st.range) best = Math.max(best, st.aura);
     }
     return best;
@@ -1115,17 +1162,46 @@ export class Game {
   }
 
   /**
-   * 跨类配方（0.40.0 · §4.7）：两座**不同类型、同等级**的塔能融出哪座配方塔。
-   * 返回 `null` 表示不能配方融合。三条限制：
+   * 跨类配方（0.40.0 · §4.7；0.42.0 起**按人解锁**）：两座**不同类型**的塔能融出哪座配方塔。
+   *
+   * 三条限制：
    *   · 配方塔**不能再配方**（只能同类融合）—— 否则组合数会爆炸；
-   *   · 配方必须在 `RECIPE_OPEN` 里（其余几条要靠锻造卡的图纸解锁，§6.6）；
-   *   · 两座塔必须同等级（和同类融合一致）。
+   *   · 配方必须在**这名玩家**已解锁的集合里（开局 2 条 + 锻造卡图纸，§6.6）；
+   *   · 两座塔同等级 —— 除非 forge 羁绊「同调」（可差 1 级，§6.3）。
+   *   · **特例**：辅助塔 + 任意战斗塔 → 增幅形态（`AMPLIFIER_ID`）。它不换类型，只给辅助塔加 `focusId`。
    */
-  recipeFor(a, b) {
+  recipeFor(a, b, pid = this.viewPid) {
     if (!a || !b || a === b) return null;
+    // 配方塔不能再当配方源（增幅形态是「辅助塔的形态」，它的 type 仍是 support，所以不会被这条挡住）
     if (TOWERS[a]?.crafted || TOWERS[b]?.crafted) return null;
+    const own = this.recipeSet(pid);
+    if (own.has(AMPLIFIER_ID)) {
+      const hasSupport = a === 'support' || b === 'support';
+      const combat = [a, b].find((x) => isCombatTower(x));
+      if (hasSupport && combat) return AMPLIFIER_ID;
+    }
     const id = RECIPES[recipeKey(a, b)];
-    return id && RECIPE_OPEN.includes(id) ? id : null;
+    return id && own.has(id) ? id : null;
+  }
+
+  /** 这名玩家已解锁的配方集合（开局 2 条 + 图纸卡，按 `owned` 派生 → 联机自动同步） */
+  recipeSet(pid = this.viewPid) {
+    const p = this.players[pid];
+    if (!p) return new Set(RECIPE_OPEN);
+    if (!p._recipes) {
+      const set = new Set(RECIPE_OPEN);
+      for (const [cardId, recipe] of Object.entries(BLUEPRINTS)) {
+        if (p.owned && p.owned[cardId]) set.add(recipe);
+      }
+      p._recipes = set;
+    }
+    return p._recipes;
+  }
+
+  /** 选了图纸卡之后要清缓存，下次 `recipeSet` 重新派生 */
+  refreshRecipes(pid = this.viewPid) {
+    const p = this.players[pid];
+    if (p) p._recipes = null;
   }
 
   /**
@@ -1136,13 +1212,24 @@ export class Game {
   recipePartners(t, pid = this.viewPid) {
     if (!t || t.owner !== pid) return [];
     const out = [];
+    const across = this.canFuseAcrossLevels(pid);
     for (const x of this.towers) {
       if (x === t || x.owner !== pid) continue;
-      if (x.level !== t.level) continue;
-      const id = this.recipeFor(t.type, x.type);
+      if (across ? Math.abs(x.level - t.level) > 1 : x.level !== t.level) continue;
+      const id = this.recipeFor(t.type, x.type, pid);
       if (id) out.push({ tower: x, recipe: id });
     }
     return out;
+  }
+
+  /** forge 羁绊「同调」（2 张）：融合不再要求同等级，可差 1 级 */
+  canFuseAcrossLevels(pid = this.viewPid) {
+    return (this.players[pid]?.synergyTier?.forge ?? 0) >= 2;
+  }
+
+  /** forge 羁绊「熔铸」（3 张）：配方融合的结果额外 +1 级 */
+  forgeRecipeBonus(pid = this.viewPid) {
+    return (this.players[pid]?.synergyTier?.forge ?? 0) >= 3 ? 1 : 0;
   }
 
   /**
@@ -1194,21 +1281,53 @@ export class Game {
     const s = this.towers.find((x) => x.id === otherId);
     if (!t || !s) return fail('塔不存在');
     if (t.owner !== pid || s.owner !== pid) return fail('只能融合自己的塔');
-    if (t.level !== s.level) return fail('融合需要两座同等级的塔');
+    if (t.level !== s.level && !(this.canFuseAcrossLevels(pid) && Math.abs(t.level - s.level) <= 1)) {
+      return fail('融合需要两座同等级的塔');
+    }
 
     /**
-     * 配方融合（0.40.0 · §4.7）：**不同类型 + 同等级** → 结果塔变成配方塔。
+     * 融合的「副产品」（0.42.0 · §6.6 的锻造卡）：淬火（每层 +10% 伤害）、余烬（返还 25% 造价）。
+     * 都在**这一座塔**身上结算，所以联机里各人吃各人的卡。
+     */
+    const p = this.players[pid];
+    const quench = p.owned?.quench || 0;
+    if (p.owned?.ember) {
+      const refund = Math.round((t.invested + s.invested) * 0.25);
+      this.gold += refund;
+      p.stats.goldEarned += refund;
+      this.emit({ t: 'gold', x: t.x, y: t.y, amount: refund });
+    }
+
+    /**
+     * 配方融合（0.40.0 · §4.7）：**不同类型** → 结果塔变成配方塔。
      * 与同类融合的区别：**不变等级、不加融合层**（配方是换形态，不是升级），而且**不可拆解**。
-     * 两座的投入仍然并到结果塔身上，所以出售不会变亏。
+     * **特例**：增幅形态不换类型 —— 它给辅助塔加 `focusId`，光环从「团队」变「赌一座塔」。
      */
     if (t.type !== s.type) {
-      const recipe = this.recipeFor(t.type, s.type);
+      const recipe = this.recipeFor(t.type, s.type, pid);
       if (!recipe) return fail('这两座塔不能配方融合');
       const i = this.towers.indexOf(s);
       const from = [t.type, s.type];
-      t.type = recipe;
-      t.crafted = true;
+      if (recipe === AMPLIFIER_ID) {
+        /**
+         * 增幅形态：辅助塔盯住**自己最近的另一座己方塔**（材料塔要被吞掉，不能盯它）。
+         * 找不到就**拒绝**这次融合 —— 否则玩家白丢一座战斗塔。
+         */
+        const target = this.towers
+          .filter((x) => x !== t && x !== s && x.owner === pid)
+          .sort((a, b) => dist2(a.x, a.y, t.x, t.y) - dist2(b.x, b.y, t.x, t.y))[0];
+        if (!target) return fail('增幅形态需要旁边还有另一座塔可以增幅');
+        t.focusId = target.id;
+        t.crafted = AMPLIFIER_ID;
+      } else {
+        t.type = recipe;
+        t.crafted = true;
+        // forge 羁绊「熔铸」：配方融合的结果额外 +1 级
+        const bonus = this.forgeRecipeBonus(pid);
+        if (bonus) t.level = Math.min(MAX_TOWER_LEVEL + 2, t.level + bonus);
+      }
       t.invested += s.invested;
+      if (quench) t.forgeDmgMul = (t.forgeDmgMul || 1) * (1 + 0.1 * quench);
       this.towers.splice(i, 1);
       this.stats.fuses = (this.stats.fuses || 0) + 1;
       this.emit({
@@ -1221,10 +1340,11 @@ export class Game {
 
     if (this.fuseResultLevel(t) === 0) return fail('已到阶位上限，不能再融合');
     const i = this.towers.indexOf(s);
-    t.level += 1;
+    t.level = Math.min(MAX_TOWER_LEVEL + 2, Math.max(t.level, s.level) + 1);
     t.fused = (t.fused || 0) + 1;
     // 两座的投入都算在结果塔身上：出售时按累计投入返还，融合不该让玩家亏钱（§4.6）
     t.invested += s.invested;
+    if (quench) t.forgeDmgMul = (t.forgeDmgMul || 1) * (1 + 0.1 * quench);
     this.towers.splice(i, 1);
     this.stats.fuses = (this.stats.fuses || 0) + 1;
     this.emit({
@@ -1553,6 +1673,8 @@ export class Game {
       p.mods.build.costMul *= TOWER_CARD_COST_MUL;
     }
     p.owned[cardId] = (p.owned[cardId] || 0) + 1;
+    /** 图纸卡（0.42.0 · §6.6）：解锁一条配方 —— `recipeSet` 是按 owned 派生的，清缓存即可 */
+    if (card.dir === 'forge' && BLUEPRINTS[cardId]) this.refreshRecipes(pid);
     this.stats.cardsPicked += 1;
     p.stats.cardsPicked += 1;
     const after = this.heroMaxHp(pid);
@@ -2295,8 +2417,12 @@ export class Game {
   rollDraft(pid = this.viewPid) {
     const p = this.players[pid];
     const want = this.mode.draftChoices + p.mods.draft.extraChoices;
-    // 英雄专属卡不会发给别的英雄（否则「陨石」对游侠就是一张废牌）
-    const eligible = (c) => (p.owned[c.id] || 0) < c.max && (!c.heroOnly || c.heroOnly === p.heroId);
+    // 英雄专属卡不会发给别的英雄（否则「陨石」对游侠就是一张废牌）；
+    // 图纸 / 精通这类 `towerOnly` 卡（0.42.0）**只有融出那座塔之后**才可能出现（§6.6）
+    const eligible = (c) =>
+      (p.owned[c.id] || 0) < c.max &&
+      (!c.heroOnly || c.heroOnly === p.heroId) &&
+      (!c.towerOnly || this.towers.some((t) => (t.owner ?? 0) === pid && t.type === c.towerOnly));
     const out = [];
 
     if (p.locked) {
@@ -2313,9 +2439,31 @@ export class Game {
       out.push(this.rng.weighted(pool.map((c) => ({ w: this.rarityWeight(c), c }))).c.id);
     }
     while (out.length < want) {
-      const pool = CARDS.filter((c) => eligible(c) && !out.includes(c.id));
+      const pool = CARDS.filter((c) => eligible(c) && !out.includes(c.id) && c.dir !== 'forge');
       if (!pool.length) break;
       out.push(this.rng.weighted(pool.map((c) => ({ w: this.rarityWeight(c), c }))).c.id);
+    }
+
+    /**
+     * 锻造卡「替换制」（0.42.0 · §6.6）：**25% 概率**把三张里的一张换成锻造卡，
+     * 优先替换「已持有层数最多」的那张 —— 已经叠满的方向再给一张也是废牌。
+     *
+     * 为什么不做第 4 个方向：选卡仍是 3 选 1，加一个方向等于每次选卡质量 +33%，
+     * 会直接动平衡基线（§6.1）。替换制只改「这一张是什么」，不改结构。
+     */
+    if (!this.forgeDisabled && out.length && this.rng.next() < 0.25) {
+      const pool = CARDS.filter((c) => c.dir === 'forge' && eligible(c) && !out.includes(c.id));
+      if (pool.length) {
+        // 锁定的那张**不能被替换**（否则锁定就废了）
+        let worst = -1;
+        for (let i = 0; i < out.length; i++) {
+          if (out[i] === p.locked) continue;
+          if (worst < 0 || (p.owned[out[i]] || 0) > (p.owned[out[worst]] || 0)) worst = i;
+        }
+        if (worst >= 0) {
+          out[worst] = this.rng.weighted(pool.map((c) => ({ w: this.rarityWeight(c), c }))).c.id;
+        }
+      }
     }
     return out;
   }
@@ -2689,6 +2837,11 @@ export class Game {
     if (this.time < m.invulnUntil) return 0;
     const p = this.players[pid];
     let d = amount;
+    /**
+     * 超导塔的易伤（0.42.0 · §4.7）：冻结 / 被脉冲命中期间受到的所有伤害 +20%。
+     * 放在抗性之前 —「易伤」应该是**乘在最终伤害上**的，而不是只放大某一类。
+     */
+    if (this.time < (m.vulnUntil || 0)) d *= 1 + (m.vuln || 0);
     if (type !== 'true') {
       // 「破甲之刃」：英雄伤害无视一部分抗性
       const pen = src === 'hero' ? p.mods.hero.armorPen : 0;
@@ -3165,7 +3318,8 @@ export class Game {
 
       // 传送陷阱（0.17.0）：没有目标也照常空转，所以「充能」和「开火」要分开写。
       // 它一样吃攻速类加成（辅助塔 / 战吼 / 攻速矩阵），这是它唯一的数值成长路线。
-      if (t.type === 'trap') {
+      // 传送陷阱与磁暴陷阱（0.42.0）同一条路径：不索敌、不输出，只推回
+      if (t.type === 'trap' || t.type === 'magtrap') {
         if (this.fireTrap(t, st)) t.cd = st.recharge;
         else t.cd = 0;
         continue;
@@ -3211,8 +3365,30 @@ export class Game {
       }
       return;
     }
-    if (t.type === 'siege') {
-      // 攻城炮：一座塔覆盖两段路（超远单体 + 小范围溅射，对 Boss / 精英加成）
+    /**
+     * 超导塔（0.42.0 · §4.7）：把冰塔的「单体冻结」变成**范围冻结**，并给冻结中的敌人挂易伤。
+     * 它自己伤害很低（4）—— 它的价值是「让别人的伤害变大」，这是全新的一类塔。
+     */
+    if (t.type === 'superconductor') {
+      const r2 = st.aoe * st.aoe;
+      this.emit({ t: 'pulse', x: t.x, y: t.y, r: st.aoe, kind: 'ice' });
+      for (const m of this.monsters) {
+        if (m.dead) continue;
+        if (m.flying && !st.canHitFlying) continue;
+        if (dist2(m.x, m.y, t.x, t.y) > r2) continue;
+        this.dealDamage(m, st.dmg, 'magic', 'tower', pid);
+        if (m.dead) continue;
+        if (st.pulseFreeze > 0) this.applyStun(m, st.pulseFreeze, 'ice', pid);
+        /** 冻结期间受伤 +20%：记在怪身上，`dealDamage` 读它 */
+        if (st.vuln > 0) {
+          m.vuln = Math.max(m.vuln || 0, st.vuln);
+          m.vulnUntil = Math.max(m.vulnUntil || 0, this.time + Math.max(0.5, st.pulseFreeze));
+        }
+      }
+      return;
+    }
+
+    if (t.type === 'siege') {      // 攻城炮：一座塔覆盖两段路（超远单体 + 小范围溅射，对 Boss / 精英加成）
       const md = MONSTERS[target.type];
       let dmg = st.dmg;
       if (md.boss) dmg *= st.bossMul || 1;
@@ -3357,7 +3533,7 @@ export class Game {
     // 只推最靠前的 maxTargets 个：一推一片等于给整波怪同时续命，
     // 实测会把一局从 6.6 分钟拉到 15.9 分钟（见 config.js 的 TOWERS.trap 注释）。
     hits.sort((a, b) => b.dist - a.dist);
-    for (const m of hits.slice(0, TOWERS.trap.maxTargets)) {
+    for (const m of hits.slice(0, st.pushTargets || TOWERS.trap.maxTargets)) {
       const back = pathLen * (MONSTERS[m.type].boss ? TOWERS.trap.bossPush : st.push);
       const x0 = m.x;
       const y0 = m.y;
@@ -3376,6 +3552,11 @@ export class Game {
       m.dirX = p.dirX;
       m.dirY = p.dirY;
       m.warpImmuneUntil = this.time + TRAP_IMMUNE;
+      /** 磁暴陷阱（0.42.0 · §4.7）：被推回的怪额外**瘫痪**一段时间 —— 推回不是目的，买时间才是 */
+      if (st.pushStun > 0) {
+        this.applyStun(m, st.pushStun, 'shock', t.owner ?? 0);
+        this.emit({ t: 'stun', kind: 'shock', x: m.x, y: m.y });
+      }
       this.emit({ t: 'warp', x: x0, y: y0, tx: p.x, ty: p.y });
     }
     return true;

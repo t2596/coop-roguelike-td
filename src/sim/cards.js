@@ -819,6 +819,132 @@ export const CARDS = [
       g.mods.shop.priceMul *= SHOP.discountMul;
     },
   },
+
+  // ═══════════════ 锻造卡（12 张，0.42.0 · §6.6） ═══════════════
+  // 它们**不进三个方向**：`rollDraft` 会给每次选卡 25% 的概率把其中一张换掉（替换制），
+  // 所以抽卡结构（3 选 1 / 重随 / 锁定 / 跳过）完全不变 —— 加第 4 个方向等于每次选卡质量 +33%。
+  {
+    id: 'bp_frostarrow',
+    name: '霜矢图纸',
+    dir: 'forge',
+    rarity: 'rare',
+    max: 1,
+    tags: ['forge'],
+    desc: '解锁配方：霜矢塔（箭 + 冰）',
+    apply: () => {},
+  },
+  {
+    id: 'bp_plaguecannon',
+    name: '瘟疫图纸',
+    dir: 'forge',
+    rarity: 'rare',
+    max: 1,
+    tags: ['forge'],
+    desc: '解锁配方：瘟疫炮（炮 + 毒）',
+    apply: () => {},
+  },
+  {
+    id: 'bp_superconductor',
+    name: '超导图纸',
+    dir: 'forge',
+    rarity: 'rare',
+    max: 1,
+    tags: ['forge'],
+    desc: '解锁配方：超导塔（冰 + 电磁）',
+    apply: () => {},
+  },
+  {
+    id: 'bp_siege',
+    name: '攻城图纸',
+    dir: 'forge',
+    rarity: 'rare',
+    max: 1,
+    tags: ['forge'],
+    desc: '解锁配方：攻城炮（狙击 + 炮）',
+    apply: () => {},
+  },
+  {
+    id: 'bp_magtrap',
+    name: '磁暴图纸',
+    dir: 'forge',
+    rarity: 'epic',
+    max: 1,
+    tags: ['forge'],
+    desc: '解锁配方：磁暴陷阱（陷阱 + 电磁）',
+    apply: () => {},
+  },
+  {
+    id: 'bp_amplifier',
+    name: '增幅图纸',
+    dir: 'forge',
+    rarity: 'epic',
+    max: 1,
+    tags: ['forge'],
+    desc: '解锁配方：增幅形态（辅助 + 任意战斗塔）',
+    apply: () => {},
+  },
+  {
+    id: 'quench',
+    name: '淬火',
+    dir: 'forge',
+    rarity: 'common',
+    max: 3,
+    tags: ['forge'],
+    desc: '每次融合后，参与融合的塔伤害 +10%（可叠 3 层）',
+    apply: () => {},
+  },
+  {
+    id: 'ember',
+    name: '余烬',
+    dir: 'forge',
+    rarity: 'rare',
+    max: 1,
+    tags: ['forge'],
+    desc: '每次融合返还两座塔累计造价的 25%',
+    apply: () => {},
+  },
+  {
+    id: 'refold',
+    name: '回炉',
+    dir: 'forge',
+    rarity: 'epic',
+    max: 1,
+    tags: ['forge'],
+    desc: '配方塔可以拆解回两座源塔（限备战阶段、塔位为空）',
+    apply: () => {},
+  },
+  {
+    id: 'forge_resonance',
+    name: '锻体共鸣',
+    dir: 'forge',
+    rarity: 'rare',
+    max: 1,
+    tags: ['forge'],
+    desc: '每拥有 1 座融合塔，全部塔伤害 +4%',
+    apply: () => {},
+  },
+  {
+    id: 'frost_mastery',
+    name: '霜矢精通',
+    dir: 'forge',
+    rarity: 'rare',
+    max: 1,
+    tags: ['forge'],
+    towerOnly: 'frostarrow',
+    desc: '霜矢塔的减速上限提到 60%',
+    apply: () => {},
+  },
+  {
+    id: 'plague_mastery',
+    name: '瘟疫精通',
+    dir: 'forge',
+    rarity: 'rare',
+    max: 1,
+    tags: ['forge'],
+    towerOnly: 'plaguecannon',
+    desc: '瘟疫炮的毒层上限 +2',
+    apply: () => {},
+  },
 ];
 
 export const CARD_BY_ID = Object.fromEntries(CARDS.map((c) => [c.id, c]));
@@ -841,6 +967,27 @@ export const DIR_ORDER = ['hero', 'tower', 'econ'];
 // 标准局只有 11 次选卡，设计文档 §6.3 设想的 3 / 4 凑不满。
 
 export const SYNERGIES = [
+  {
+    tag: 'forge',
+    /** 第一个有 4 档的羁绊：锻造卡少，凑 4 张要专门去拿，所以给得必须够狠（§6.3） */
+    tiers: [
+      {
+        need: 2,
+        desc: '同调：融合不再要求同等级（可差 1 级）',
+        apply: () => {},
+      },
+      {
+        need: 3,
+        desc: '熔铸：配方融合的结果额外 +1 级',
+        apply: () => {},
+      },
+      {
+        need: 4,
+        desc: '神铸：融合塔的质变门槛 P≥5 → P≥4',
+        apply: () => {},
+      },
+    ],
+  },
   {
     tag: 'fire',
     tiers: [

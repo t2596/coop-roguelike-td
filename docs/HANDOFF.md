@@ -276,6 +276,9 @@ docs/CHANGELOG.md       改动记录（append-only）
 | 融合预览 | `game.fusePreview(t)` → `{ before, after, loss, perkUp, tierBefore, tierAfter, support }`。UI 与 AI 共用。**必须把亏损写给玩家看**（§4.6），否则玩家会以为融合是纯增益 |
 | 跨类配方 RECIPES（0.40.0） | `RECIPES`（`recipeKey(a,b) → 配方塔 id`）、`RECIPE_OPEN`（开了哪几条）。`game.recipeFor(a,b)` 判定；`recipePartners(t,pid)` 给 UI 列「配方融合」按钮。**配方融合 = 换类型、不变等级、不腾塔位、不可拆解**，且配方塔**不能再配方**（只能同类融合） |
 | 两幕结构 ACTS（0.41.0） | `ACTS`（第一幕 1–10 / `hpGrowth 1.38`；第二幕 11–20 / `hpGrowth 1.07` + `stepMul 0.36` + `bountyMul 1.5`）、`actOf(n)`、`INTERMISSION`。**血量走 `game.waveHpMul(n)`**（`spawnMonster` 里用它，不要再写 `HP_GROWTH^wave`）；赏金走 `waveBountyMul(n)` |
+| 锻造卡（0.42.0 · §6.6） | `CARDS` 里 `dir: 'forge'` 的 12 张（6 图纸 `bp_*` + 淬火/余烬/回炉/共鸣/两张精通）。**不进三个方向**；`rollDraft` 给 25% 概率把三张之一换掉，`p.locked` 那张永不替换。`--forge off` 关掉替换（A/B 用） |
+| 配方解锁按人 | `game.recipeSet(pid)` 从 `RECIPE_OPEN` + `owned['bp_*']` 派生（**不要另存字段**，否则联机不同步）；`applyCardTo` 拿到图纸后调 `refreshRecipes(pid)`。开局只有 2 条（霜矢 / 瘟疫） |
+| forge 羁绊 | `SYNERGIES` 里 `tag: 'forge'`，门槛 **2 / 3 / 4**（第一个 4 档羁绊）。效果分别读 `players[pid].synergyTier.forge`：`canFuseAcrossLevels`（2）/ `forgeRecipeBonus`（3）/ 神铸（4，等 ①-b） |
 | 幕间整备 | `game.applyIntermission()`：第 10 波打完、`endWave()` 之前触发一次（`intermissionDone` 守）。塔位 +2 / 英雄上限 +5 / 融合核心 ×1 / 利息上限 120 / 商店免费刷新 |
 | 第二幕波次 | `waveGroups(n)` 的 11–20 分支：`ACT2_BOSS_WAVES = [15, 20]` 是 Boss 波，其余走**第二套考题洗牌**（`examOrder2()`）；`bossForWave()` 在 11–20 按 `bossType` 顺延取另外两只 → **一局见三只 Boss** |
 | 配方塔（3 座） | `TOWERS.frostarrow / plaguecannon / siege`（都带 `crafted: true` + `sources`）。**不在 `BASE_TOWER_ORDER`、也没有 `TOWER_UNLOCK` 卡** → 建塔菜单永远不出现；但要在 `TOWER_ORDER` 里（美术画廊 / 数值表遍历）。新的攻击分支在 `towerAttack()` 的最前面 |
@@ -534,8 +537,13 @@ git push origin main
 ⚠️ **第二幕的 `stepMul` 是 0.36（不是 1.9）**：考题系数 0.85–2.4 让「预算」和「实际生命」差一档，
 第一版 1.9 直接 0%（全场死在第 11 波）。**①-b 超阶落地后这两个数必须重扫。**
 
-下一步：**⑤-b 卡池扩到 90+**（20 波有 19 次选卡，58 张会抽干 —— 这是 ⑤-a 直接暴露出来的缺口），与 ④-c 锻造卡合并做。
+**锻造卡 + forge 羁绊（0.42.0，第④步补完）**：配方从 3 条到 **6 条**（新增超导塔范围冻结+易伤 /
+磁暴陷阱推回+瘫痪 / 增幅形态「光环赌一座塔」），加上 **12 张锻造卡**（6 图纸 + 淬火/余烬/回炉/共鸣/两张精通）
+与 **forge 羁绊（2/3/4 档）**。开局只有 2 条配方，其余靠图纸 —— 「这局能融什么」每局不同。
+⚠️ **`--forge on` 50.0% vs `--forge off` 58.7%**：差的 8.7 个点是**测量缺口**（AI 不会配方融合，图纸对它是废牌），
+不是设计缺陷。任何「AI 用不了」的系统都要有这种 A/B 开关。
 
+下一步：**⑤-b 卡池 90+**（20 波 19 次选卡仍会抽干 70 张的池子），然后 ④-d 遗物 / 卡重铸、①-b 超阶。
 **地图规则（0.34.0 / 0.35.0，深度扩展第②步 —— 已做完）**：`MAP_RULES` 表 + **6 条规则 / 7 张图** ——
 **矿坑**（蛇径：6 个天然塔位，其余岩壁花金币开凿，协议 v9 带 `excavated`）、**税关**（交叉口：中段收费 +
 漏怪扣双倍血）、**沼泽**（新图：控制 ×0.5、毒伤 +50%）、**墓园**（隘口：击杀 30% 复活骷髅）、
@@ -554,7 +562,13 @@ git push origin main
 **吞噬者的第一版把 balanced 打到 21.3%**（冷却 1.2 秒、不限次数 → 一次穿图吃掉半个塔阵）：
 「路过就吞」必须加次数上限，这条写进了 config 的注释。
 
-**验证状态**（2026-12-08，CHANGELOG 0.41.0）：
+**验证状态**（2026-12-08，CHANGELOG 0.42.0）：
+- `selftest.mjs` **948 项**全过（929 → +19：12 张锻造卡 / 图纸解锁 / 开局 2 条配方 / forge 三档 / 淬火 / 余烬 / 共鸣 / towerOnly / 25% 替换率）
+- `nettest.mjs` **84 项**全过（协议 v10 不变 —— 图纸解锁按 owned 派生）
+- `e2e.mjs` **226 项**全过（强化抽屉 7 个羁绊；13 座塔 × 3 级图标齐全）
+- `balance.mjs --only balanced --runs 150`：`--forge on` **50.0%** / `--forge off` **58.7%**（差值是 AI 用不了配方融合）
+
+**验证状态（0.41.0 的历史记录）**：
 - `selftest.mjs` **927 项**全过（908 → +19：20 波 / actOf / 两幕曲线 / 第二幕考题与洗牌 / 一局三 Boss / 幕间整备只给一次）
 - `nettest.mjs` **84 项**全过（协议 v10 不变 —— 波次结构由 seed 派生）
 - `e2e.mjs` **226 项**全过（Plus 模式仍是 10 波）

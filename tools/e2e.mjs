@@ -989,7 +989,7 @@ async function main() {
     await sleep(120);
 
     console.log('\n[3d] 羁绊面板');
-    check('强化抽屉里列出 6 个羁绊', (await cdp.count('#sec-owned .syn')) === 6);
+    check('强化抽屉里列出 7 个羁绊（含锻造）', (await cdp.count('#sec-owned .syn')) === 7);
 
     console.log('\n[4] 点击地面移动英雄');
     const ground = await cdp.toClient(MAP1, 600, 300);

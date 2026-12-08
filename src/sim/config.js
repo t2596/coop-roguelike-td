@@ -477,6 +477,65 @@ export const TOWERS = {
     desc: '超远射程 + 溅射 · 对 Boss / 精英 ×1.5',
     color: '#A8763E',
   },
+  /** 超导塔（冰 + 电磁）：冻结范围化 + 易伤 */
+  superconductor: {
+    id: 'superconductor',
+    name: '超导塔',
+    cost: 350,
+    dmg: 4,
+    rate: 0.5,
+    range: 165,
+    aoe: 95,
+    dmgType: 'magic',
+    canHitFlying: true,
+    /** 脉冲里所有敌人冻结这么久 */
+    pulseFreeze: 0.5,
+    /** 冻结期间的易伤倍率（+20%） */
+    vuln: 0.2,
+    crafted: true,
+    sources: ['ice', 'emp'],
+    desc: '脉冲冻结范围内全部 · 冻结期间受伤 +20%',
+    color: '#4F9BD6',
+  },
+  /** 磁暴陷阱（陷阱 + 电磁）：推回 + 眩晕 */
+  magtrap: {
+    id: 'magtrap',
+    name: '磁暴陷阱',
+    cost: 340,
+    dmg: 0,
+    rate: 0,
+    range: 130,
+    dmgType: 'magic',
+    canHitFlying: false,
+    cd: 15,
+    push: 0.12,
+    bossPush: 0.06,
+    maxTargets: 2,
+    /** 被推回的怪瘫痪这么久 */
+    pushStun: 1,
+    crafted: true,
+    sources: ['trap', 'emp'],
+    desc: '推回最靠前的 2 个并瘫痪 1 秒',
+    color: '#7F77DD',
+  },
+  /** 增幅形态（辅助 + 任意战斗塔）：光环从团队变「赌一座塔」 */
+  amplifier: {
+    id: 'amplifier',
+    name: '增幅形态',
+    cost: 340,
+    dmg: 0,
+    rate: 0,
+    range: 120,
+    dmgType: 'phys',
+    canHitFlying: false,
+    /** 只对 focusId 那座塔生效的攻速加成（普通辅助塔是 0.3） */
+    aura: 0.6,
+    goldPerWave: 20,
+    crafted: true,
+    sources: ['support'],
+    desc: '辅助塔的光环变成只增幅一座塔（攻速 +60%）',
+    color: '#B07AA8',
+  },
 };
 
 /**
@@ -494,7 +553,20 @@ export const RECIPES = {
   'arrow+ice': 'frostarrow',
   'cannon+poison': 'plaguecannon',
   'cannon+sniper': 'siege',
+  'emp+ice': 'superconductor',
+  'emp+trap': 'magtrap',
 };
+
+/**
+ * 「万能配方」（§4.7 的增幅形态）：辅助塔 + **任意战斗塔**。
+ * 它比较特殊 —— **结果不是新塔**，而是给辅助塔加一个 `focusId`，光环从「团队」变「赌一座塔」。
+ * 所以它不能进 `RECIPES`（键固定），要在 `recipeFor` 里单独判。
+ */
+export const AMPLIFIER_ID = 'amplifier';
+/** 哪几种塔算「战斗塔」（能当增幅形态的材料） */
+export function isCombatTower(type) {
+  return !['support', 'amplifier'].includes(type);
+}
 
 /** 配方表归一化的键：两个塔 id 排序后拼接 */
 export function recipeKey(a, b) {
@@ -502,7 +574,21 @@ export function recipeKey(a, b) {
 }
 
 /** 开局就有的配方（另外几条要靠锻造卡的图纸解锁，见 §6.6） */
-export const RECIPE_OPEN = ['frostarrow', 'plaguecannon', 'siege'];
+/**
+ * 开局就有的配方（另外几条要靠锻造卡的「图纸」解锁，见 §6.6）。
+ * ⚠️ §4.7 定的是**开局只开 2 条**（霜矢 / 瘟疫）—— 「全开 = 每局塔阵趋同，随机才是重玩价值」。
+ */
+export const RECIPE_OPEN = ['frostarrow', 'plaguecannon'];
+
+/** 每张图纸卡（`bp_*`）解锁哪条配方（§6.6 的 6 张图纸卡） */
+export const BLUEPRINTS = {
+  bp_frostarrow: 'frostarrow',
+  bp_plaguecannon: 'plaguecannon',
+  bp_superconductor: 'superconductor',
+  bp_siege: 'siege',
+  bp_magtrap: 'magtrap',
+  bp_amplifier: 'amplifier',
+};
 
 /** 开局就能建的基础塔（显示顺序 = 建塔菜单顺序） */
 export const BASE_TOWER_ORDER = ['arrow', 'cannon', 'ice', 'poison', 'support'];
@@ -511,7 +597,7 @@ export const BASE_TOWER_ORDER = ['arrow', 'cannon', 'ice', 'poison', 'support'];
 export const TOWER_ORDER = [
   ...BASE_TOWER_ORDER, 'sniper', 'emp', 'trap',
   // 配方塔（0.40.0）：只能融出来，不能建 —— 放在这里是为了美术画廊与数值表能遍历到
-  'frostarrow', 'plaguecannon', 'siege',
+  'frostarrow', 'plaguecannon', 'siege', 'superconductor', 'magtrap',
 ];
 
 /**
@@ -602,6 +688,8 @@ export const TOWER_LV3 = {
   frostarrow: { slowCap: 0.5, desc: '减速上限 30% → 50%' },
   plaguecannon: { extraStacks: 1, desc: '毒层上限 +1' },
   siege: { aoeMul: 1.3, desc: '爆炸范围 +30%' },
+  superconductor: { aoeMul: 1.2, desc: '脉冲范围 +20%' },
+  magtrap: { cdMul: 0.75, desc: '充能时间 -25%' },
 };
 
 /**
@@ -677,6 +765,8 @@ export const TAGS = {
   speed: { id: 'speed', name: '疾速', color: '#378ADD' },
   wealth: { id: 'wealth', name: '财富', color: '#854F0B' },
   guard: { id: 'guard', name: '守护', color: '#534AB7' },
+  /** 第 7 个标签（0.42.0 · §6.3）：锻造卡专属，也是第一个有 4 档门槛的羁绊 */
+  forge: { id: 'forge', name: '锻造', color: '#B07AA8' },
 };
 
 /** 羁绊效果的数值。apply 函数在 cards.js（那里才有 mods 的语义） */

@@ -202,6 +202,12 @@ function bestSupportSlot(game) {
  * 锁定所有考题波为同一种标签（0.38.0）：用来给每个标签单独校准难度。
  * 例：--exam armor --only balanced --runs 150
  */
+/**
+ * 关掉「锻造卡替换制」（0.42.0）：用来做 A/B —— AI 不会配方融合，
+ * 所以开着锻造卡时它拿到图纸就是废牌。`--forge off` 是干净基线。
+ */
+const FORGE_ON = arg('forge', 'on') !== 'off';
+
 const EXAM_ID = arg('exam', null);
 if (EXAM_ID && !EXAMS[EXAM_ID]) {
   throw new Error(`--exam 只能是 ${EXAM_ORDER.join(' / ')}，收到 ${EXAM_ID}`);
@@ -430,6 +436,15 @@ function aiDraft(game, strategy, rngSeed) {
       }
     }
   }
+  /**
+   * 锻造卡（0.42.0 · §6.6）：AI **只会用得上淬火 / 余烬 / 共鸣**（它们对「同类融合」生效），
+   * 图纸类它一张都用不了 —— 因为它不会配方融合（§4.7 的坑）。
+   * 所以这里让 AI 主动躲开图纸：否则测出来的 10 个点全是**仪器的锅**（和 0.18.0 的 econ 偏好同一个病）。
+   */
+  if (CARD_BY_ID[pick]?.id?.startsWith('bp_')) {
+    const better = opts.find((c) => !c.startsWith('bp_'));
+    if (better) pick = better;
+  }
   game.pickCard(pick);
 }
 
@@ -518,7 +533,7 @@ if (NO_RULES) {
 const MAP_RUN = MAPDEF_FILE ? 'custom' : MAP_ID;
 
 function runOne(seed, strategy) {
-  const game = new Game({ seed, hero: HERO_ID, map: MAP_RUN, mode: MODE_ID, boss: BOSS_ID });
+  const game = new Game({ seed, hero: HERO_ID, map: MAP_RUN, mode: MODE_ID, boss: BOSS_ID, noForge: !FORGE_ON });
   if (EXAM_ID) game.forceExam(EXAM_ID);
   // --unlock：只解锁，不发卡、不给金币（测塔本身的强度）
   for (const tower of UNLOCK) {
