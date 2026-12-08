@@ -19,6 +19,9 @@
 // 而不是拿着「少一个字段」的副本继续跑（那种不一致最难查）。
 /**
  * 协议版本。
+ * v8（0.33.0）：同类融合（§4.6）——`towers[]` 多了 `fused`（融合层数）。
+ *   这个字段不是纯表现：有效阶位 P = 等级 + 层数决定 3 级质变是否生效，
+ *   副本必须拿到它，否则客户端算出来的塔属性会和服务器不一致（界面会撒谎）。
  * v7（0.32.0）：monsters[] 多了 `stunKind`（眩晕来源：ice / shock / bash）。
  *   纯表现字段——渲染层要按来源画不同的眩晕外观（冰壳 / 电弧 / 转星星）。
  * v6（0.31.0）：联机改成「所有人共用一张地图」——`init` 带 `map`，大厅消息也带 `map`；
@@ -27,7 +30,7 @@
  *   前两个给「出场缩放」「召唤前的卵囊发光」用，后一个给「瞬移前的塌缩预告」用。
  *   都是纯表现/预告字段，服务端仍是唯一权威，客户端只读。
  */
-export const PROTOCOL_VERSION = 7;
+export const PROTOCOL_VERSION = 8;
 
 /** 服务器逻辑帧率（tick/s），与 sim 的 DT 对应 */
 export const TICK_RATE = 20;
@@ -44,6 +47,8 @@ export const COMMANDS = {
   build: 2, //      [slotId, type]
   upgrade: 1, //    [towerId]
   sell: 1, //       [towerId]
+  /** 同类融合（0.33.0）：[结果塔 id, 材料塔 id] */
+  fuse: 2,
   moveTower: 2, //  [towerId, slotId]
   moveHero: 2, //   [x, y]
   readyUp: 0,
@@ -116,6 +121,8 @@ function packTower(t) {
     x: t.x,
     y: t.y,
     level: t.level,
+    /** 融合层数（0.33.0）：有效阶位 P = level + fused，决定 3 级质变 */
+    fused: t.fused ?? 0,
     invested: t.invested,
     stunUntil: t.stunUntil,
     quakeUntil: t.quakeUntil,

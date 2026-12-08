@@ -273,6 +273,21 @@ async function main() {
       return ra.towerStats(t).dmg === rb.towerStats(t).dmg;
     })());
 
+    // ───────────────────────── 融合（0.33.0，协议 v8） ─────────────────────────
+    // 0 号名下现在有两座 Lv1 箭塔（共享地图，位置不挨着也能融），正好一对材料。
+    section('融合（同类 / 服务器权威）');
+    const myA = rb.towers.find((t) => t.owner === 0 && t.slot === 0);
+    const myB = rb.towers.find((t) => t.owner === 0 && t.id !== myA.id);
+    const stealFuse = await b.cmd('fuse', [myA.id, myB.id]);
+    ok('不能拿别人的塔融合', stealFuse.ok === false && stealFuse.reason.includes('自己的塔'), JSON.stringify(stealFuse));
+    const fu = await a.cmd('fuse', [myA.id, myB.id]);
+    ok('融合成功', fu.ok === true, JSON.stringify(fu));
+    await sleep(300);
+    const ft = ra.towers.find((t) => t.id === myA.id);
+    ok('快照：结果塔 Lv2 · 融合 1 层', ft && ft.level === 2 && ft.fused === 1, JSON.stringify(ft));
+    ok('快照：材料塔消失（塔位腾出来）', ra.towers.length === 3, String(ra.towers.length));
+    ok('副本上的 towerTier 也一致（fused 确实进了协议 v8）', ft && ra.towerTier(ft) === 3 && rb.towerTier(ft) === 3);
+
     // 客户端改副本骗不了服务器
     ra.gold = 999999;
     ra.players[0].mods.hero.atkMul = 100;

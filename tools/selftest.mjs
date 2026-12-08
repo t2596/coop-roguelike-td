@@ -9,6 +9,7 @@ import { CARDS, CARD_BY_ID, SYNERGIES, SYNERGY_BY_TAG } from '../src/sim/cards.j
 import {
   HERO, TOWERS, TOWER_ORDER, BASE_TOWER_ORDER, TOWER_UNLOCK, MONSTERS, ECON, WAVES, RARITY, HP_GROWTH, MODES, MODE_ORDER,
   TAGS, TRAITS, ELITE_TRAIT_POOL, ELITE_TRAIT_COUNT, SUPPORT_LEVEL, TOWER_LV3, MAX_TOWER_LEVEL,
+  TOWER_TIER_MAX, FUSE_TIER,
   TOWER_CARD_COST_MUL, DT, BOSS_ORDER,
   ARROW_BURN, KILLSTREAK, SNOWBALL, SACRIFICE, AFTERIMAGE, OVERLOAD_MUL, COOP, BASE_HP,
   SHOP, SHOP_ITEMS, SHOP_ORDER, META, HEROES, HERO_ORDER,
@@ -128,6 +129,85 @@ section('建塔、升级、出售');
   CARD_BY_ID.expand.apply(g4);
   ok('「扩建」后上限 +2', g4.mods.build.slotCap === ECON.baseSlotCap + 2);
   ok('扩建后可以再建', g4.build(11, 'arrow').ok);
+}
+
+// ───────────────────────── 融合（0.33.0 · 设计文档 §4.6 的 ①-a） ─────────────────────────
+section('塔的融合（同类 / 同等级 / 同主人）');
+{
+  const g = new Game({ seed: 1 });
+  g.gold = 100000;
+  g.build(0, 'arrow');
+  g.build(1, 'arrow');
+  const a = g.towerAtSlot(0);
+  const b = g.towerAtSlot(1);
+  ok('两座同类同级的塔互相可融', g.fusePartners(a).length === 1 && g.fusePartners(a)[0] === b);
+  const pv1 = g.fusePreview(a);
+  near('预览：融合前 2×、融合后 Lv2 的 1.6×', pv1.before, 2);
+  near('预览：Lv1+Lv1 亏 20%', Math.round(pv1.loss * 100), -20);
+  ok('预览：会提前拿到 3 级质变', pv1.perkUp);
+
+  const goldBefore = g.gold;
+  const r = g.fuse(a.id, b.id);
+  ok('融合成功', r.ok, r.reason);
+  near('融合免费（成本已经用两座塔付过）', g.gold - goldBefore, 0);
+  ok('结果塔等级 +1', a.level === 2, `实际 ${a.level}`);
+  ok('结果塔融合层 +1', a.fused === 1, `实际 ${a.fused}`);
+  ok('材料塔消失并腾出塔位', g.towers.length === 1 && !g.towerAtSlot(1));
+  ok('有效阶位 P = 等级 + 层数 = 3', g.towerTier(a) === 3, `实际 ${g.towerTier(a)}`);
+  ok('Lv2 但有 P3 → 3 级质变提前生效', g.towerLv3Perk(a)?.critChance === TOWER_LV3.arrow.critChance);
+  near('累计投入 = 两座之和（出售不因融合亏钱）', a.invested, TOWERS.arrow.cost * 2);
+  near('出售按累计投入返还', g.sellValue(a), Math.round(TOWERS.arrow.cost * 2 * ECON.sellRefund));
+  ok('融合计入 stats.fuses', g.stats.fuses === 1);
+
+  // 反向：不满足条件的三条
+  const g2 = new Game({ seed: 1 });
+  g2.gold = 100000;
+  g2.build(0, 'arrow');
+  g2.build(1, 'arrow');
+  g2.build(2, 'cannon');
+  const a2 = g2.towerAtSlot(0);
+  g2.upgrade(a2.id);
+  ok('不同等级不能融', !g2.fuse(a2.id, g2.towerAtSlot(1).id).ok);
+  ok('不同类型不能融', !g2.fuse(g2.towerAtSlot(1).id, g2.towerAtSlot(2).id).ok);
+  ok('不能和自己融', !g2.fuse(a2.id, a2.id).ok);
+  ok('没有同级同类时融合按钮不出现', g2.fusePartners(g2.towerAtSlot(2)).length === 0);
+
+  // 阶位上限：Lv4 + Lv4 在 ①-a 里还不能融（Lv5 要等 ①-b）
+  const g3 = new Game({ seed: 1 });
+  g3.gold = 100000;
+  g3.build(0, 'ice');
+  g3.build(1, 'ice');
+  const i3 = g3.towerAtSlot(0);
+  for (let k = 1; k < TOWER_TIER_MAX; k++) g3.upgrade(i3.id);
+  const i4 = g3.towerAtSlot(1);
+  for (let k = 1; k < TOWER_TIER_MAX; k++) g3.upgrade(i4.id);
+  ok('两座满级塔：融合结果会超过阶位上限，被拒', !g3.fuse(i3.id, i4.id).ok, `level=${i3.level}`);
+  ok('满级塔的有效阶位 = 4（没融合过就没有质变加成）', g3.towerTier(i3) === 4);
+  ok('满级塔没有融合材料（UI 不会画出必失败的按钮）', g3.fusePartners(i3).length === 0);
+
+  // 辅助塔：融合后 P3 给「光环范围 +30%」
+  const g4 = new Game({ seed: 1 });
+  g4.gold = 100000;
+  g4.build(0, 'support');
+  g4.build(1, 'support');
+  const s1 = g4.towerAtSlot(0);
+  g4.fuse(s1.id, g4.towerAtSlot(1).id);
+  near('辅助塔融合到 P3：光环范围 ×1.3', g4.towerStats(s1).range, TOWERS.support.range * 1.3);
+  near('辅助塔融合后光环取 Lv2 的 40%', g4.towerStats(s1).aura, SUPPORT_LEVEL.aura[1]);
+
+  // 联机：只能融自己的塔
+  const g5 = new Game({ seed: 5, players: ['A', 'B'], map: 'coop2' });
+  g5.gold = 100000;
+  const slots = g5.map.lanes.flatMap((l) => l.slots);
+  g5.build(slots[0].id, 'arrow', 0);
+  g5.build(slots[1].id, 'arrow', 1);
+  ok('不能融队友的塔', !g5.fuse(g5.towerAtSlot(slots[0].id).id, g5.towerAtSlot(slots[1].id).id, 0).ok);
+  ok('队友的塔不是自己的融合材料', g5.fusePartners(g5.towerAtSlot(slots[0].id), 0).length === 0);
+
+  // 快照必须带 fused（协议 v8），否则副本算出来的塔属性和服务器不一致
+  const snap = buildSnapshot(g, []);
+  ok('快照带 fused 字段', snap.towers[0].fused === 1, String(snap.towers[0].fused));
+  ok('融合是白名单指令', COMMANDS.fuse === 2);
 }
 
 // ───────────────────────── 伤害与抗性 ─────────────────────────
@@ -396,7 +476,7 @@ section('大招与自动施放（0.14.0）');
   }
 
   // —— 协议 v4：开关要能被客户端发出来、也要能同步回来 ——
-  ok('协议版本 7', PROTOCOL_VERSION === 7, String(PROTOCOL_VERSION));
+  ok('协议版本 8', PROTOCOL_VERSION === 8, String(PROTOCOL_VERSION));
   ok('setAutoCast 在指令白名单里', COMMANDS.setAutoCast === 1);
   {
     const d = new Game({ seed: 1 });

@@ -1315,6 +1315,57 @@ async function main() {
     const occupied = await mate.cmd('build', [builtSlot, 'arrow']);
     check('同一个塔位不能重复建', occupied.ok === false && occupied.reason.includes('占用'), JSON.stringify(occupied));
 
+    console.log('\n[11b] 融合（0.33.0）：两座自己的箭塔合成一座');
+    // 现在 0 号名下有两座 Lv1 箭塔（分别在地图的两条路上），正好是一对合格的材料。
+    const towerA = snap2.towers.find((t) => t.owner === 0 && t.lane === 0);
+    const towerB = snap2.towers.find((t) => t.owner === 0 && t.lane === 1);
+    check('赛前准备：0 号有两座 Lv1 箭塔', !!towerA && !!towerB && towerA.level === 1 && towerB.level === 1);
+    // 别人不能拿我的塔当材料（服务器按连接身份填 pid，客户端伪造不了）
+    const steal = await mate.cmd('fuse', [towerA.id, towerB.id]);
+    check('队友不能融我的塔', steal.ok === false && steal.reason.includes('自己的塔'), JSON.stringify(steal));
+    // 点自己的塔 → 弹窗里应该有融合按钮，并且**写明亏损**
+    const ta = await cdp.toClient(MAP2, SLOTS[1].x, SLOTS[1].y);
+    await cdp.click(ta.x, ta.y);
+    await sleep(250);
+    const fuseCtx = await cdp.text('#sec-context');
+    check('塔信息面板出现「融合」一栏', fuseCtx.includes('融合') && fuseCtx.includes('腾 1 塔位'), fuseCtx.slice(0, 80));
+    check('融合预览写明亏损（−20%）', fuseCtx.includes('20%'), fuseCtx.slice(0, 120));
+    check('融合预览写明「3 级质变提前」', fuseCtx.includes('质变提前'), fuseCtx.slice(0, 120));
+    // 按钮真的可点：不能被别的浮件盖住、也不能是 disabled（手机上这条尤其容易翻车）
+    const fuseBtn = await cdp.eval(`(() => {
+      const b = document.querySelector('[data-act="fuse"]');
+      if (!b) return { none: true };
+      const r = b.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return {
+        disabled: b.disabled,
+        rect: [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)],
+        hit: hit ? (hit.closest('[data-act]')?.dataset.act || hit.id || hit.tagName) : 'none',
+        arg: b.dataset.arg, arg2: b.dataset.arg2,
+      };
+    })()`);
+    check('融合按钮可点且没被别的元素盖住', !fuseBtn.none && fuseBtn.disabled === false && fuseBtn.hit === 'fuse', JSON.stringify(fuseBtn));
+    check('融合按钮带着两座塔的 id', Number(fuseBtn.arg) > 0 && Number(fuseBtn.arg2) > 0, JSON.stringify(fuseBtn));
+    await cdp.shot('08b-fuse-panel'); // 融合弹窗（含亏损预览）——给人看的一帧
+    await cdp.eval(`document.querySelector('[data-act="fuse"]').scrollIntoView({ block: 'center' })`);
+    await sleep(150);
+    await cdp.clickEl('[data-act="fuse"]');
+    // ⚠️ 必须用 waitNew 而不是 waitFor：waitFor 扫的是**全部历史消息**，
+    // 而「只有 1 座塔」这个条件在 [10] 建完第一座塔时就已经出现过，会立刻匹配到旧快照。
+    await mate.waitNew((m) => m.t === 'snap' && m.towers.length === 1, 5000, 'fused');
+    await mate.waitFor((m) => m.t === 'snap' && m.towers.length === 1, 5000, 'fused');
+    const snapF = mate.lastSnap();
+    const ft = snapF.towers[0];
+    check('服务器上只剩一座塔', snapF.towers.length === 1);
+    check('结果塔升到 Lv2 · 融合 1 层', ft.level === 2 && ft.fused === 1, JSON.stringify(ft));
+    check('累计投入 = 两座之和（200）', ft.invested === TOWERS.arrow.cost * 2, String(ft.invested));
+    check('融合不花钱', snapF.gold === snap2.gold, `${snap2.gold} → ${snapF.gold}`);
+    check(
+      '浏览器塔位计数同步为 1',
+      (await cdp.waitFor(`(document.getElementById('st-slots').textContent || '').startsWith('1 /')`, 3000)) === true,
+      await cdp.text('#st-slots'),
+    );
+
     console.log('\n[12] 浏览器移动英雄 → 服务器生效');
     const g2 = await cdp.toClient(MAP2, 600, 300);
     await cdp.click(g2.x, g2.y);

@@ -217,6 +217,8 @@ export class Hud {
       if (act === 'build') a.build(arg);
       else if (act === 'upgrade') a.upgrade(Number(arg));
       else if (act === 'sell') a.sell(Number(arg));
+      // 融合（0.33.0）：arg = 结果塔，arg2 = 材料塔（会被吞掉的那座）
+      else if (act === 'fuse') a.fuse(Number(arg), Number(btn.dataset.arg2));
       else if (act === 'cast') a.cast(arg);
       else if (act === 'revive') a.revive();
       else if (act === 'pick') a.pickCard(arg);
@@ -423,7 +425,10 @@ export class Hud {
         const gap = 30;
         const right = a.ctx.x + gap;
         const x = right + sz.w <= vw - 8 ? right : Math.max(8, a.ctx.x - gap - sz.w);
-        const y = Math.max(8, Math.min(vh - sz.h - 8, a.ctx.y - sz.h / 2));
+        // 上边界要给左上状态条让位（0.33.0）：融合让弹窗变高，贴着顶边放时
+        // 标题会被状态条整块盖住 —— 状态条是高优先级信息，弹窗不能压它，只能往下挪。
+        const top = (this.hudH || 44) + 8;
+        const y = Math.max(top, Math.min(vh - sz.h - 8, a.ctx.y - sz.h / 2));
         this.place('ctx', box, x, y);
       }
     }
@@ -667,10 +672,13 @@ export class Hud {
       return this.renderContext(g);
     }
     const myTowers = g.towerCountOf(g.viewPid);
+    // 融合（0.33.0）：只在「自己的塔」上出按钮，且材料塔的集合要进签名——
+    // 不然队友新盖/卖掉一座同型塔之后，弹窗里的融合按钮不会刷新。
+    const partners = tower && tower.owner === g.viewPid ? g.fusePartners(tower, g.viewPid) : [];
     // 建塔菜单的条目数会随「解锁卡」变化，所以要进签名，不然抽到卡后菜单不刷新（0.17.0）
     const unlocked = g.unlockedTowers(g.viewPid).join(',');
     const sig = tower
-      ? `T|${tower.id}|${tower.level}|${g.gold}|${g.canBuild}|${g.architectUsed}|${g.phase}|${tower.owner}|${myTowers}|${unlocked}`
+      ? `T|${tower.id}|${tower.level}|${tower.fused ?? 0}|${g.gold}|${g.canBuild}|${g.architectUsed}|${g.phase}|${tower.owner}|${myTowers}|${unlocked}|${partners.map((p) => p.id).join(',')}`
       : slot >= 0
         ? `S|${slot}|${g.gold}|${g.canBuild}|${myTowers}|${g.mods.build.slotCap}|${g.mods.build.costMul}|${unlocked}`
         : 'N';
@@ -707,15 +715,59 @@ export class Hud {
           if (sup > 0) rows.push(['辅助塔光环', `攻速 +${Math.round(sup * 100)}%`]);
         }
         const canMove = mine && g.mods.build.architect && g.phase === 'prep' && !g.architectUsed;
+        /**
+         * 塔位在界面上的叫法（0.33.0）：多路地图上塔位 id 是**全局连续**的，
+         * 「塔位 15」在一张 2 路图上玩家根本找不到 —— 所以按「第 N 路 M 号」说。
+         * 单路地图不必带「第 1 路」，直接说 M 号。
+         */
+        const slotLabel = (slotId) => {
+          const idx = g.map.slots.findIndex((s) => s.id === slotId);
+          const slot = g.map.slots[idx];
+          if (!slot) return `${idx + 1} 号`;
+          if (g.map.lanes.length > 1) {
+            const inLane = g.map.lanes[slot.lane].slots.findIndex((s) => s.id === slotId) + 1;
+            return `第 ${slot.lane + 1} 路 ${inLane} 号`;
+          }
+          return `${idx + 1} 号`;
+        };        // ── 融合（0.33.0，设计文档 §4.6）──
+        // 有材料塔才出现；预览**必须写出亏损**，否则玩家会以为融合是纯增益。
+        const tier = g.towerTier(tower);
+        const fuseHtml = partners.length
+          ? (() => {
+              const pv = g.fusePreview(tower);
+              const loss = Math.round(pv.loss * 100);
+              // 辅助塔没有伤害，用光环数值来写预览
+              const math = pv.support
+                ? `光环 ${Math.round(pv.support.before * 100)}% → ${Math.round(pv.support.after * 100)}%`
+                : `${pv.before.toFixed(1)}× → ${pv.after.toFixed(1)}×`;
+              const perks = [];
+              if (pv.perkUp) perks.push('3 级质变提前');
+              return `
+                <div class="fuse-box">
+                  <div class="fuse-head">融合 <em>免费 · 腾 1 塔位</em></div>
+                  <p class="hint">${math}，单体输出亏 ${Math.abs(loss)}%${perks.length ? ` · 换到：${perks.join(' / ')}` : ''}</p>
+                  <div class="fuse-list">
+                    ${partners.map((p) => {
+                      return `<button class="btn fuse-item" data-act="fuse" data-arg="${tower.id}" data-arg2="${p.id}" ${!mine || !g.canBuild ? 'disabled' : ''}>
+                        <span class="ico">${towerIcon(p.type, 24, p.level)}</span>
+                        <span class="info">${slotLabel(p.slot)}<small>吞掉 · 升到 Lv${pv.level}</small></span>
+                        <span class="key">P${pv.tierAfter}</span>
+                      </button>`;
+                    }).join('')}
+                  </div>
+                </div>`;
+            })()
+          : '';
         this.el.context.innerHTML = `
           <div class="ctx-head">
             <span class="ico">${towerIcon(tower.type, 32, tower.level)}</span>
-            <h3>${def.name} <em>Lv${tower.level} / ${MAX_TOWER_LEVEL}${mine ? '' : ' · 队友的'}</em></h3>
+            <h3>${def.name} <em>Lv${tower.level} / ${MAX_TOWER_LEVEL}${tower.fused ? ` · 融合 ${tower.fused} 层` : ''}${mine ? '' : ' · 队友的'}</em></h3>
           </div>
           <div class="stat-rows">
             ${rows.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('')}
             <div><span>特性</span><b>${def.desc}</b></div>
-            ${tower.level >= 3 ? `<div><span>3 级质变</span><b>${TOWER_LV3[tower.type].desc}</b></div>` : ''}
+            ${tier >= 3 ? `<div><span>3 级质变</span><b>${TOWER_LV3[tower.type].desc}</b></div>` : ''}
+            ${tower.fused ? `<div><span>有效阶位</span><b>P${tier}（等级 ${tower.level} + 融合 ${tower.fused}）</b></div>` : ''}
             ${tower.level >= MAX_TOWER_LEVEL ? '<div><span>等级</span><b>已满级（传奇）</b></div>' : ''}
           </div>
           <div class="ctx-foot">
@@ -724,6 +776,7 @@ export class Hud {
               : '<button class="btn" disabled>已满级</button>'}
             <button class="btn danger" data-act="sell" data-arg="${tower.id}" ${!mine || !g.canBuild ? 'disabled' : ''}>出售（返还 ${g.sellValue(tower)} 金币）</button>
           </div>
+          ${fuseHtml}
           ${canMove ? '<p class="hint" style="margin-top:6px">「建筑师」：点任意空塔位把这座塔挪过去（每回合一次）</p>' : ''}
         `;
       } else if (slot >= 0) {

@@ -421,6 +421,15 @@ export class Renderer {
             });
           }
           break;
+        case 'fuse':
+          // 融合（0.33.0）：材料塔沿一道金色光弧被吸进结果塔，然后合一。
+          this.add({ kind: 'warp', x1: e.x2, y1: e.y2, x2: e.x, y2: e.y, dur: 0.45, color: '#FAC775' });
+          this.ring(e.x2, e.y2, 15, 4, '#FAC775', 2.6, 0.36);
+          this.sparks(e.x2, e.y2, 5, '#FFF1C9', 110, 2, 0.3);
+          this.ring(e.x, e.y, 10, 50, '#FFF1C9', 3, 0.5);
+          this.flash(e.x, e.y, 30, '#FFF1C9', 0.2);
+          this.starBurst(e.x, e.y, 9, '#FAC775');
+          break;
         case 'move':
           this.ring(e.x, e.y, 10, 32, '#1D9E75', 2, 0.4);
           this.smoke(e.x, e.y + 6, 4, 'rgba(180,170,150,0.5)', 26, 5, 0.4);
@@ -1887,7 +1896,9 @@ export class Renderer {
           break;
         }
         case 'warp': {
-          // 传送轨迹（0.17.0）：虚线，读作「被挪走了」而不是「被打到了」
+          // 传送轨迹（0.17.0）：虚线，读作「被挪走了」而不是「被打到了」。
+          // 0.33.0 起融合也复用它（金色），所以颜色可传。
+          const wc = f.color || '#5DCAA5';
           ctx.beginPath();
           ctx.moveTo(f.x1, f.y1);
           ctx.lineTo(f.x2, f.y2);
@@ -1897,7 +1908,7 @@ export class Renderer {
           ctx.globalAlpha = 0.7 * a;
           ctx.stroke();
           ctx.lineWidth = 2.2;
-          ctx.strokeStyle = '#5DCAA5';
+          ctx.strokeStyle = wc;
           ctx.globalAlpha = 0.85 * a;
           ctx.stroke();
           ctx.setLineDash([]);

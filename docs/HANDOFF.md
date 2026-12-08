@@ -1,4 +1,4 @@
-# HANDOFF — 项目接手入口
+﻿# HANDOFF — 项目接手入口
 
 > **任何接手本项目的 Agent / 开发者，先读这一份，再读 `docs/CHANGELOG.md` 的最新几条。**
 > 设计依据见根目录 `联机肉鸽塔防-设计文档.md`（下称「设计文档」）。
@@ -215,11 +215,11 @@ docs/CHANGELOG.md       改动记录（append-only）
 | 塔位 slot | 每张地图自带一组固定塔位（标准局 12 个、隘口只有 7 个）；基础塔位**上限**恒为 8，「扩建」卡 +2 |
 | 稀有度 | common / rare / epic / legend，抽卡权重 60 / 28 / 10 / 2 |
 | 方向 dir | hero / tower / econ，每次选卡三个方向各出 1 张 |
-| 地图 map | `createMap(def)` 返回的**实例**，`Game` 持有 `this.map`。含 `w / h / lanes[] / slots[] / hpMul` 与 `slotById / pointAt(lane, dist) / clamp`。**不要 import map.js 的常量**（已全部删除）。单机用 `new Game({ map: 'serpent' })` 选图（`MAP_ORDER` 是可选列表），联机忽略这个参数、由人数生成 |
+| 地图 map | `createMap(def)` 返回的**实例**，`Game` 持有 `this.map`。含 `w / h / lanes[] / slots[] / hpMul / rules` 与 `slotById / pointAt(lane, dist) / clamp`。**不要 import map.js 的常量**（已全部删除）。单机用 `new Game({ map: 'serpent' })` 选图（`MAP_ORDER` 是可选列表）；**0.31.0 起联机也认这个参数**，由房间的 `map` 决定（`COOP_MAP_ORDER` = 4 张手工图 + 3 张多路大图），`resolveMapDef(id)` 负责把 `coop2/3/4` 解析成生成图 |
 | 路 lane | 地图由路组成，每路有独立路径、塔位、出口、英雄出生点。塔位 id 全局连续，怪物与塔都带 `lane` 字段。**0.23.0 起联机 / Plus 的「出口」可以共用**：多路的 `base` 写成同一个坐标，渲染层按坐标去重只画一座城堡 |
 | 模式 mode | `config.js` 的 `MODES` 表（**三个都已启用**：standard / endless / plus）。`Game({ mode })` 决定经济、波数、抽卡次数、是否无尽、几路 |
-| 路数 laneCount | `game.laneCount`（0.22.0）= **地图的路数**：联机地图由人数生成，所以 = 人数；单机 Plus 用 `MAP_DEFS.plus`，所以 = 2；其余 = 1。**经济与基地血按它放大**（不是按人数）。单机多路模式用 `mode.map` 指向自己的地图并忽略 `opts.map` |
-| 一人一路 | `build()` / `moveTower()` 的路限制是**玩家规则**：`playerCount > 1` 时才限制。单机 Plus 一个人守两路，两路都能建；渲染层也不再把「非本人那路」的塔位画成半透明 |
+| 路数 laneCount | `game.laneCount` = **地图的路数**。0.31.0 起**与人数解耦**（4 个人守 1 条路也行）。基地血按路数放大（每路一份容错），经济按 `max(人数, 路数)` 放大。怪物生命倍率 = `COOP.hpByRatio[人数/路数]`（插值）× `map.hpMul` |
+| 塔位共享 | 0.31.0 起**塔位全队共享**：谁都能在任何空塔位建塔，先到先得；每人仍受自己的 8 座上限约束。以前那条「只能建自己那一路」的规则（`build` / `moveTower` 里的 lane 校验）已删除 |
 | 共用城堡 | `MAP_DEFS.plus` 的两条路 `base` 坐标相同（都在地图中央）。`renderer.drawBase()` 按坐标**去重**，所以只画一座城堡、一块血量牌 |
 | 经济 econ | `game.econ = { ...ECON, ...mode.econ }`。**改经济数值改 `ECON`，Plus 的覆盖项改 `MODES.plus.econ`** |
 | 标签 tag | 卡牌的 `tags` 字段，取值见 `config.js` 的 `TAGS`。**跨方向**：英雄卡和塔防卡可以带同一个标签 |
@@ -242,12 +242,12 @@ docs/CHANGELOG.md       改动记录（append-only）
 | ⚠️ sprite 粒子 | `add({kind:'sprite', x, y, dur, fade})` **不传 `vx/vy` 是合法的**，但 `drawFx` 里必须 `f.vy = (f.vy ?? 0) + …`：`f.vy += …` 会把 undefined 算成 NaN，再把 `f.y` 也带成 NaN —— **不报错、也看不见**（0.30.0 踩过一次）|
 | 玩家 player | `game.players[]`，每人一套 mods / 卡牌 / 英雄 / 统计 / 路。`game.viewPid` 是当前视角，`hero` / `mods` / `owned` / `draft` 等访问器都转发到 `players[viewPid]` |
 | 作用域视图 view | `game.viewOf(pid)`：卡牌 `apply` 收到的是它而不是 Game。`mods.hero/tower/build/draft` 个人，`mods.econ` + `gold` + `stats` 全队，`rerolls` 个人 |
-| 路归属 lane | 只能在自己那路建塔 / 移动塔（`build` / `moveTower` 校验）。英雄不受限，可以跨路支援 |
-| 共享池 shared pool | 金币、基地血量按人数 ×N（`scaleEcon` + `BASE_HP * playerCount`）。资源卡数值**不缩放**（`econDiv` 恒等） |
+| 路归属 lane | 联机里 `p.lane` 只剩「座位号」语义（英雄出生点、选位偏好）。**建塔与移塔已经不校验路** |
+| 共享池 shared pool | 金币、基地血量按 `max(人数, 路数)` / 路数 ×N（`scaleEcon` + `BASE_HP * laneCount`）。资源卡数值**不缩放**（`econDiv` 恒等） |
 | 快照 snapshot | 服务器每 2 tick 广播一次；客户端 `applySnapshot(replica, snap)` 灌进副本 Game。副本从不 tick |
 | 指令白名单 | `src/net/protocol.js` 的 `COMMANDS`。不在表里的一律拒绝；`setOnline` / `reset` 故意不在表里 |
 | 贡献 contribution | `game.contribution()` 按 `COOP.contrib` 权重算每人得分与占比，终局用来分星尘 |
-| 掉线补偿 | 掉线超过 `COOP.offlineGrace`（60s）后，该路怪物生命 ×`COOP.offlineHpMul`（0.5） |
+| 掉线补偿 | **全员**掉线超过 `COOP.offlineGrace`（60s）后，怪物生命 ×`COOP.offlineHpMul`（0.5）。一个人掉线不变（其他人能补位，不该因此变简单） |
 | 精灵 sprite | `src/render/art.js` 的 `SPRITES`。每个精灵是若干**图层**，每层是一段 SVG 路径数据 + 颜色 + 可选动画（`bob` / `walk` / `sway` / `flap` / `pulse` / `spin` / `flicker`）。画到 Canvas 用 `drawSprite()`（内部缓存 Path2D），给 DOM 用 `svgMarkup()` / `towerIcon()` |
 | 调色板 palette | 颜色写成 `'@main'` / `'@dark'` / `'@light'` 时从 palette 取；palette 没给就按 `main` 自动推深浅。**怪物与英雄的 `main` 由渲染层传入**（`MONSTERS[type].color` / `PLAYER_COLORS`），所以改配色只改 `config.js` |
 | 塔等级外观 | 塔的 2 / 3 级不是换图，而是图层带 `lv: 2` / `lv: 3`，`drawSprite(..., { level })` 时才画出来 |
@@ -262,6 +262,9 @@ docs/CHANGELOG.md       改动记录（append-only）
 | 商店通胀 rampPerBuy | `SHOP.rampPerBuy = 0.5`：`runLimit === 0` 的商品（三种秘卷 / 两种符文 / 重铸秘卷）每买一次贵 50%。`shopPrice()` 里算，界面与 AI 都读它。**这是「金币的晚期出口」**，没有它后期 2000 金币只能烂在手里 |
 | 常备商品 alwaysItems | `SHOP.alwaysItems = ['scroll_any']`。不参与随机上架、固定追加在货架最后。没有它出口就是「看运气」——实测 econ 一局只买得到 1–2 件 |
 | 塔等级 level | 塔 1–4 级，`MAX_TOWER_LEVEL = 4`（0.19.0）。3 级质变从 3 级起一直生效（代码用 `>= 3`）。**第 4 级是刻意做贵的「金币出口」**：2.6× 造价换 +42%，性价比约等于新建塔的 1/4 |
+| 融合 fuse（0.33.0） | 两座**同类型 + 同等级 + 同主人**的塔 → 结果塔 `level+1`、`fused+1`、`invested` 累加材料塔，材料塔消失、**腾一个塔位**，免费。`TOWER_TIER_MAX`(4) 是融合能到的上限（①-b 才提到 6），与 `MAX_TOWER_LEVEL`（金币上限）分家 |
+| 有效阶位 P | `game.towerTier(t) = min(6, level + fused)`。**P≥3 才给 3 级质变**（`game.towerLv3Perk(t)`）——所以「Lv1+Lv1 → Lv2（P3）」会**提前**拿到质变，而金币升满的 Lv4（没融合过，P4）不会。**新加任何「3 级质变」判定都必须读 `towerTier` / `towerLv3Perk`，不要写 `t.level >= 3`** |
+| 融合预览 | `game.fusePreview(t)` → `{ before, after, loss, perkUp, tierBefore, tierAfter, support }`。UI 与 AI 共用。**必须把亏损写给玩家看**（§4.6），否则玩家会以为融合是纯增益 |
 | 黑市 / 打折卡 | 黑市 → 货架 4 格 + 解锁进阶商品（回响残页 / 龙心护符）；打折卡 → 自己买的价格 ×0.75 |
 | 星尘 stardust | 局外成长货币。每局结算按「到达波次 / 击杀 / 无伤波次 / 通关」发放，公式在 `config.js` 的 `META.stardust`；联机按**贡献占比**分 |
 | 存档 profile | `localStorage` 的 `td.profile`，读写全在 `src/meta/profile.js`（storage 由调用方注入，所以 Node 能测）。坏档一律退回空档，**不拦人进游戏** |
@@ -473,11 +476,24 @@ git push origin main
 （`COOP.hpByRatio`）。几何难度下沉到地图自己的 `hpMul`（coop2/3/4 = 1.3/1.74/1.18），
 所以「人数 = 路数」的满员局数值与 0.29.0 一致（68.7 / 68.0 / 69.7）。协议 v6。
 
-下一步：**难度收紧**（见 §8 的 balanced 爬升警告：> 70% 就必须动手），或者内容创新（新机制而不是新数值）。
+**塔的融合 ①-a（0.33.0，深度扩展第①步）**：两座**同类型 + 同等级 + 同主人**的塔 → 结果塔 `level+1`、
+`fused+1`、累计投入合并，材料塔消失并**腾出一个塔位**，免费。质变不再看等级而看**有效阶位
+`P = min(6, level + fused)`**：所以「Lv1+Lv1 → Lv2（P3）」会**提前**拿到 3 级质变，而金币升满的 Lv4
+（P4）不会。①-a 的上限是 `TOWER_TIER_MAX = 4`；**①-b 的 Lv5 / Lv6 要等 §10.7 的两幕结构**（10 波里融不出来）。
+协议 v8（`towers[].fused`）。**实测**：balanced 62.7% → **64.3%**、塔防流 48.7% → 57.3%、
+纯经济流 41.3% → 36.0%（融合砍覆盖，取舍显形）。联机基线不变（AI 在联机里不融 —— 那时腾位对团队是纯亏）。
 
-**验证状态**（2026-12-07，CHANGELOG 0.29.0）：
-- `selftest.mjs` **681 项**全过（671 → +10：共享地图 / 塔位共享 / 生命查表 / 掉线补偿 / 英雄错开；0.29.0 的 +19 是「三只 Boss」一节 —— seed 选 Boss / 无尽轮换 /
-  召唤数量与位置 / 瞬移距离 / 减速免疫 / 巨像震地没坏）
+下一步：**深度扩展 ②**（地图规则 `MAP_RULES`，见设计文档 §10.6）——标准局保持无规则，
+三张旧图各挂一条（矿坑 / 税关 / 墓园），再补三张新图（沼泽 / 迷雾 / 传送门）。
+之后 ③ 敌人机制与波次考题 → ④-a/b 跨类配方 → ⑤-a 20 波两幕 → ①-b 超阶。
+
+**验证状态**（2026-12-08，CHANGELOG 0.33.0）：
+- `selftest.mjs` **713 项**全过（686 → +27：融合规则 / 阶位上限 / 辅助塔光环 / 联机归属 / 快照带 fused）
+- `nettest.mjs` **80 项**全过（+5：融合成功 / 别人的塔不能融 / `fused` 进快照 / 副本 `towerTier` 一致）
+- `e2e.mjs` **221 项**全过（+12：融合一栏 / 亏损预览 / 质变提前 / 按钮可点且带两个塔 id / 队友不能融我的塔 / 真实点击后服务器只剩一座 Lv2·融合 1 层 / 累计投入 / 不花钱 / 塔位计数同步）
+- `balance.mjs --runs 300 --stats`（标准局，pyro，`--fuse late` 新默认）：混搭 **64.3%** / 英雄 57.0 /
+  塔防 57.3 / 随机 51.7 / 羁绊 54.7 / 经济 **36.0%**；`--fuse off` 是 62.7 / 51.3 / 48.7 / 47.3 / 49.3 / 41.3
+- `balance.mjs --coop N --runs 300`：**68.7 / 67.7 / 70.0**（与 0.31.0 一致；AI 在联机里不融，见 §8）
 - `balance.mjs --runs 300 --stats`（标准局，pyro，三只 Boss 混抽）：混搭 **62.3%** / 英雄 51.3% /
   塔防 49.0 / 随机 47.3 / 羁绊 49.0 / 经济 **41.3%**
 - `balance.mjs --boss <id> --only balanced`：巨像 **66.0%**（200 局）/ 虫母 **63.0%**（150 局）/

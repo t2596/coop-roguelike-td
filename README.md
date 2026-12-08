@@ -1,4 +1,4 @@
-# 联机肉鸽塔防 · Co-op Roguelike Tower Defense
+﻿# 联机肉鸽塔防 · Co-op Roguelike Tower Defense
 
 一个**零依赖、零构建**的网页塔防：Canvas 2D + 原生 ES Module，打开就能玩，支持 **1–4 人联机合作**（服务器权威 + WebSocket）、58 张卡牌的肉鸽抽卡、4 张地图 + 3 种模式（标准 / 无尽 / Plus）、3 位英雄、8 座塔、商店与局外成长。
 
@@ -86,7 +86,7 @@ node server/server.mjs
 |---|---|
 | 结构 | `src/sim/` 纯逻辑（不碰 DOM）/ `src/render/` 只读渲染 / `src/ui/` DOM / `src/net/` 共享协议 / `server/` 权威服务器 |
 | 确定性 | 所有随机走 `src/sim/rng.js`（mulberry32）——同一个种子 + 同一串指令 = 同一局，所以服务器只需广播指令与快照 |
-| 联机 | 服务器权威：客户端只发白名单指令、只被快照覆盖、从不 tick（`PROTOCOL_VERSION = 6`） |
+| 联机 | 服务器权威：客户端只发白名单指令、只被快照覆盖、从不 tick（`PROTOCOL_VERSION = 8`） |
 | 地图 | 数据驱动（`src/sim/map.js`）：路 = 折线 + 塔位 + 出口；联机地图按人数生成 |
 | 坐标 | 全部走一个变换（`toLogical` / `toClient`），缩放 / 平移因此不会和点击判定脱节 |
 
@@ -95,9 +95,9 @@ node server/server.mjs
 ## 自动化验证（四道关）
 
 ```bash
-node tools/selftest.mjs                  # 681 项：sim 层单元与回归断言
-node tools/nettest.mjs                   # 75 项：真实 WebSocket 的联机集成（服务器 + 两个客户端）
-node tools/e2e.mjs                       # 209 项：真浏览器（CDP）端到端，含手机布局
+node tools/selftest.mjs                  # 713 项：sim 层单元与回归断言
+node tools/nettest.mjs                   # 80 项：真实 WebSocket 的联机集成（服务器 + 两个客户端）
+node tools/e2e.mjs                       # 221 项：真浏览器（CDP）端到端，含手机布局
 node tools/balance.mjs --runs 300 --stats # 批量对局模拟：6 种策略的通关率 + AI 指纹
 ```
 
@@ -115,14 +115,14 @@ node tools/balance.mjs --runs 300 --stats # 批量对局模拟：6 种策略的�
 | 文件 | 内容 |
 |---|---|
 | [`docs/HANDOFF.md`](docs/HANDOFF.md) | 交接文档：概念表、验证状态、已知问题、常见改动入口 |
-| [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | 从 0.1.0 到 0.31.0 的每一次改动与**为什么**（含数值实验与反例） |
+| [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | 从 0.1.0 到 0.33.0 的每一次改动与**为什么**（含数值实验与反例） |
 | [`联机肉鸽塔防-设计文档.md`](联机肉鸽塔防-设计文档.md) | 设计文档 v2.0：系统设计、数值依据、风险与待定项 |
 
 ---
 
 ## 现状
 
-- 版本 **0.31.0**（2026-12-08）
+- 版本 **0.33.0**（2026-12-08）
 - 平衡基线（300 局 AI，标准局）：混搭 63.7% / 英雄 51.7 / 羁绊 49.3 / 塔防 48.7 / 随机 48.3 / 经济 42.0
 - 联机 1–4 人：63.7 / 67.3 / 68.7 / 70.0%；无尽约 12 波；Plus 68.0%
 - **还没做**：公网部署（服务器没有鉴权 / 限流 / 房间上限）、联机中途加入、小地图、更深的空间维度玩法

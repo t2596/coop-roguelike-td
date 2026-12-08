@@ -427,6 +427,14 @@ const actions = {
     });
   },
 
+  /**
+   * 同类融合（0.33.0，§4.6）：把 `other`（材料塔）并进 `id`（结果塔）。
+   * 结果塔的 id 不变，所以选中状态不用动；材料塔会在下一份快照里消失。
+   */
+  fuse(id, other) {
+    dispatch('fuse', [id, other]);
+  },
+
   cast(id) {
     dispatch('cast', [id]);
   },

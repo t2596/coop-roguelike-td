@@ -19,7 +19,7 @@
 
 import { Game } from '../src/sim/game.js';
 import { CARD_BY_ID, SYNERGIES } from '../src/sim/cards.js';
-import { TOWERS, TAGS, COOP, SHOP_ITEMS, HEROES, HERO_ORDER, TOWER_UNLOCK, MAX_TOWER_LEVEL } from '../src/sim/config.js';
+import { TOWERS, TAGS, COOP, SHOP_ITEMS, HEROES, HERO_ORDER, TOWER_UNLOCK, MAX_TOWER_LEVEL, TOWER_TIER_MAX, FUSE_TIER, FUSE_TIER_MAX } from '../src/sim/config.js';
 import { MAP_DEFS } from '../src/sim/map.js';
 
 const args = process.argv.slice(2);
@@ -153,6 +153,60 @@ function bestSupportSlot(game) {
   return bestN >= SUPPORT_MIN_COVER ? best : null;
 }
 
+/**
+ * AI 会不会融合（0.33.0，§4.6 / §10.7 的硬要求：「AI 必须会融合，否则第二幕测出来的难度是假的」）。
+ *
+ *   off    不融合 —— 0.32.0 及以前的 AI 指纹，用来做对照
+ *   late   塔位满了、而且有钱建下一座时才融（§4.6 的原话：「塔位有空时绝不融」）
+ *   greedy 只要能融就融（含塔位还有空）—— 故意做的「坏策略」对照，
+ *          用来验证「融合永远亏单体输出」这条设计意图是否真的成立
+ *
+ * 融合会改 AI 的塔阵，所以**指纹变了，基线数字必须重记**（§10.3）。
+ */
+const FUSE_MODE = arg('fuse', 'late');
+if (!['off', 'late', 'greedy'].includes(FUSE_MODE)) {
+  throw new Error(`--fuse 只能是 off / late / greedy，收到 ${FUSE_MODE}`);
+}
+
+/**
+ * 找一对可以融的己方塔：同类型、同等级、且结果不超阶位上限。**优先融低级**（亏得少）。
+ *
+ * `gainOnly`：只接受「融合后有效阶位 P 会跨过质变线」的配对（P3 / 超阶 / 终极）。
+ * 这条开关是实测逼出来的：无条件融低级的配对，在 Lv2（P2）+ Lv2 → Lv3（P4）时
+ * 只是固定亏 25% 输出、什么也没换到（P4 没有新质变），白白拖低通关率。
+ */
+function fusePair(game, pid = 0, gainOnly = false) {
+  const mine = game.towers.filter(
+    (t) => t.owner === pid && t.level + 1 <= TOWER_TIER_MAX,
+  );
+  if (mine.length < 2) return null;
+  const levels = [...new Set(mine.map((t) => t.level))].sort((a, b) => a - b);
+  for (const lv of levels) {
+    const group = mine.filter((t) => t.level === lv);
+    for (const t of group) {
+      const partner = group.find((x) => x !== t && x.type === t.type);
+      if (!partner) continue;
+      if (!gainOnly) return [t, partner];
+      const pBefore = game.towerTier(t);
+      const pAfter = Math.min(FUSE_TIER_MAX, game.fuseResultLevel(t) + (t.fused || 0) + 1);
+      const crosses = [FUSE_TIER.lv3, FUSE_TIER.super, FUSE_TIER.ult].some(
+        (line) => pBefore < line && pAfter >= line,
+      );
+      if (crosses) return [t, partner];
+    }
+  }
+  return null;
+}
+
+/** greedy 模式：只看「能不能融」，完全不管塔位有没有空（对照用的坏策略） */
+function greedyFuse(game, pid = 0) {
+  let n = 0;
+  while (n++ < 12) {
+    const pair = fusePair(game, pid);
+    if (!pair || !game.fuse(pair[0].id, pair[1].id, pid).ok) break;
+  }
+}
+
 function aiPrep(game, strategy = 'balanced') {
   const reserve = game.wave <= 5 ? 250 : 0;
   const order = buildOrderFor(game, game.viewPid);
@@ -171,17 +225,35 @@ function aiPrep(game, strategy = 'balanced') {
     }
   }
 
-  let guard = 0;
-  while (game.towers.length < game.mods.build.slotCap && guard++ < 20) {
-    const type = order[game.towers.length % order.length];
-    const slot = bestFreeSlot(game);
-    if (!slot) break;
-    if (game.gold - game.buildCost(type) < reserve) break;
-    if (!game.build(slot.id, type).ok) break;
+  // greedy：只要能融就融（塔位还有空也融），这是对照用的坏策略
+  if (FUSE_MODE === 'greedy') greedyFuse(game, game.viewPid);
+
+  // 建塔 → （可选）融合腾位 → 再建塔。late 只在「塔位已满」时才动手，且**每次备战最多融一次**。
+  //
+  // ⚠️ 「最多一次」不是省事，是实测出来的：一开始写成「只要满了就融、融完再建、再融」，
+  // 一局融了 16 次，通关率 62.7% → **52.0%**。原因是每次融合都固定亏 20–29% 单体输出，
+  // 反复「建两座 → 融成一座 → 再建两座」等于把钱反复过一遍 20% 的手续费。
+  // §4.6 的意图是「腾一个位子去建**新东西**」，一次备战腾一个位子就够，融第二对只是白亏。
+  const buildToCap = () => {
+    while (game.towers.length < game.mods.build.slotCap) {
+      const type = order[game.towers.length % order.length];
+      const slot = bestFreeSlot(game);
+      if (!slot) break;
+      if (game.gold - game.buildCost(type) < reserve) break;
+      if (!game.build(slot.id, type).ok) break;
+    }
+  };
+  buildToCap();
+  if (FUSE_MODE === 'late' && game.towers.length >= game.mods.build.slotCap) {
+    const nextType = order[game.towers.length % order.length];
+    if (game.gold - game.buildCost(nextType) >= reserve) {
+      const pair = fusePair(game, game.viewPid, true);
+      if (pair && game.fuse(pair[0].id, pair[1].id).ok) buildToCap();
+    }
   }
 
   // 塔阵先建好，再看商店：建塔与升级是硬需求，购物只花「剩下的钱」
-  guard = 0;
+  let guard = 0;
   while (guard++ < 30) {
     const cand = game.towers.filter((t) => t.level < MAX_TOWER_LEVEL).sort((a, b) => a.level - b.level)[0];
     if (!cand) break;
@@ -498,16 +570,36 @@ function aiPrepFor(game, pid, strategy = 'balanced') {
     if (slot && game.gold - game.buildCost('support') >= reserve) game.build(slot.id, 'support', pid);
   }
 
-  let guard = 0;
-  while (game.towerCountOf(pid) < p.mods.build.slotCap && guard++ < 20) {
-    const type = order[game.towerCountOf(pid) % order.length];
-    const slot = freeSlot(game, p.lane);
-    if (!slot) break;
-    if (game.gold - game.buildCost(type) < reserve) break;
-    if (!game.build(slot.id, type, pid).ok) break;
+  // greedy：只要能融就融（对照用）
+  if (FUSE_MODE === 'greedy') greedyFuse(game, pid);
+
+  // 建塔 → （可选）融合腾位 → 再建塔；late 只在「自己的塔位已满」时动手，
+  // 且每次备战最多融一次（理由见单机 aiPrep 的注释：反复融 = 反复交 20% 手续费）。
+  const buildToCap = () => {
+    while (game.towerCountOf(pid) < p.mods.build.slotCap) {
+      const type = order[game.towerCountOf(pid) % order.length];
+      const slot = freeSlot(game, p.lane);
+      if (!slot) break;
+      if (game.gold - game.buildCost(type) < reserve) break;
+      if (!game.build(slot.id, type, pid).ok) break;
+    }
+  };
+  buildToCap();
+  // ⚠️ 联机的「满」和单机不是同一件事：单机自己的 8 座上限 = 唯一的紧约束，
+  // 而联机的地图有 12 路 × N 张塔位（coop2 = 24 个位子），自己的 8 座上限先撞上。
+  // 这时融合只能把两座换成一座 + 再建一座（同样的金币、少 20% 输出），对**团队**是纯亏。
+  // 真正值得融的时机是「地图上一个空位都没有」——那时腾位才是加产能。
+  // 实测：按「自己的上限满了就融」写，联机 2/3/4 人从 68.7 / 67.7 / 70.0 掉到 67.0 / 63.7 / 65.0。
+  const mapFull = !freeSlot(game, p.lane);
+  if (FUSE_MODE === 'late' && mapFull && game.towerCountOf(pid) >= p.mods.build.slotCap) {
+    const nextType = order[game.towerCountOf(pid) % order.length];
+    if (game.gold - game.buildCost(nextType) >= reserve) {
+      const pair = fusePair(game, pid, true);
+      if (pair && game.fuse(pair[0].id, pair[1].id, pid).ok) buildToCap();
+    }
   }
   // 商店放在升级之后：升级的每金币收益高于商品，真人也是「先升完再花剩下的」
-  guard = 0;
+  let guard = 0;
   while (guard++ < 30) {
     const cand = game.towers.filter((t) => t.owner === pid && t.level < MAX_TOWER_LEVEL).sort((a, b) => a.level - b.level)[0];
     if (!cand) break;
@@ -592,6 +684,7 @@ function runCoopMain() {
   let goldSum = 0;
   let levelSum = 0;
   let towerSum = 0;
+  let fuseSum = 0;
   const shareSum = new Array(n).fill(0);
   const usage = {};
 
@@ -603,6 +696,7 @@ function runCoopMain() {
     timeSum += g.time;
     goldSum += g.stats.goldEarned;
     towerSum += g.towers.length;
+    fuseSum += g.stats.fuses || 0;
     levelSum += g.towers.reduce((a, t) => a + t.level, 0);
     for (const r of g.contribution()) shareSum[r.pid] += r.share;
     for (const t of g.towers) usage[t.type] = (usage[t.type] || 0) + 1;
@@ -611,7 +705,7 @@ function runCoopMain() {
   console.log(
     `\n联机模拟：${RUNS} 局 × ${n} 人（${strategy} 策略），英雄 ${HERO_ID}，地图 ${mapId}（${probe.laneCount} 路），` +
       `怪物生命 ×${probe.coopHpMul.toFixed(2)}（地图 ×${probe.map.hpMul}），` +
-      `基地 ${probe.baseHp} 血，耗时 ${((Date.now() - t0) / 1000).toFixed(1)}s\n`,
+      `基地 ${probe.baseHp} 血，融合 ${FUSE_MODE}，耗时 ${((Date.now() - t0) / 1000).toFixed(1)}s\n`,
   );
   console.log(`通关率        ${((wins / RUNS) * 100).toFixed(1)}%`);
   console.log(`平均到达波次  ${(waveSum / RUNS).toFixed(2)} / 10`);
@@ -622,6 +716,7 @@ function runCoopMain() {
   console.log(`\n人均累计收入  ${(goldSum / RUNS / n).toFixed(0)}`);
   console.log(`人均塔数      ${(towerSum / RUNS / n).toFixed(2)}`);
   console.log(`人均塔等级和  ${(levelSum / RUNS / n).toFixed(2)}`);
+  console.log(`场均融合次数  ${(fuseSum / RUNS).toFixed(2)}`);
   console.log(`\n平均贡献占比  ${shareSum.map((s, i) => `P${i + 1} ${((s / RUNS) * 100).toFixed(1)}%`).join('　')}`);
   console.log('\n塔类型分布（全部局）：');
   for (const [k, v] of Object.entries(usage).sort((a, b) => b[1] - a[1])) {
@@ -656,7 +751,7 @@ for (const strategy of STRATEGIES) {
   let killsSum = 0;
   /** 诊断用（--stats）：钱到底赚了多少、花到哪去了、塔堆到什么程度 */
   const st = {
-    earned: 0, spent: 0, towers: 0, levels: 0, shop: 0, leaks: 0, cards: 0, heroLv: 0, shopItems: {},
+    earned: 0, spent: 0, towers: 0, levels: 0, shop: 0, leaks: 0, cards: 0, heroLv: 0, fuses: 0, shopItems: {},
   };
   /**
    * AI 指纹（0.18.0）：把前 N 局的「逐波状态」哈希成一个数。
@@ -690,6 +785,7 @@ for (const strategy of STRATEGIES) {
       mix(Math.round(w.levels * 10));
     }
     st.earned += g.stats.goldEarned;
+    st.fuses += g.stats.fuses || 0;
     st.towers += g.towers.length;
     st.leaks += g.stats.leaks;
     for (const t of g.towers) st.levels += t.level;
@@ -722,13 +818,14 @@ for (const strategy of STRATEGIES) {
       shopItems: st.shopItems,
       cards: st.cards / RUNS,
       heroLv: st.heroLv / RUNS,
+      fuses: st.fuses / RUNS,
       fp: fp.toString(16).padStart(8, '0'),
       leaks: st.leaks / RUNS,
     },
   });
 }
 
-console.log(`\n模拟完成：${RUNS} 局 × ${STRATEGIES.length} 策略（英雄 ${HERO_ID}，地图 ${MAP_RUN}，模式 ${MODE_ID}${BOSS_ID ? `，Boss ${BOSS_ID}` : ""}），耗时 ${((Date.now() - t0) / 1000).toFixed(1)}s\n`);
+console.log(`\n模拟完成：${RUNS} 局 × ${STRATEGIES.length} 策略（英雄 ${HERO_ID}，地图 ${MAP_RUN}，模式 ${MODE_ID}，融合 ${FUSE_MODE}${BOSS_ID ? `，Boss ${BOSS_ID}` : ""}），耗时 ${((Date.now() - t0) / 1000).toFixed(1)}s\n`);
 if (ENDLESS) {
   console.log('策略        撑到波次(均/中/最好)  平均剩余基地  平均时长   平均击杀');
   for (const s of summary) {
@@ -755,12 +852,13 @@ if (ENDLESS) {
 // 通关率只说「谁强谁弱」，说不清「为什么」；这张表把「赚了多少 / 花了多少 / 塔堆到几级 / 商店买了几件」摊开，
 // 才能区分「钱不够」「钱花不出去」「花的钱没转化成战力」三种完全不同的病因。
 if (args.includes('--stats')) {
-  console.log('策略        累计收入  已花掉  塔数  等级和  商店件  漏怪  卡数  英雄级  AI指纹');
+  console.log('策略        累计收入  已花掉  塔数  等级和  融合  商店件  漏怪  卡数  英雄级  AI指纹');
   for (const s of summary) {
     const d = s.stats;
     console.log(
       `${s.strategy.padEnd(11)} ${d.earned.toFixed(0).padStart(8)} ${d.spent.toFixed(0).padStart(7)} ` +
-        `${d.towers.toFixed(2).padStart(5)} ${d.levels.toFixed(2).padStart(7)} ${d.shop.toFixed(2).padStart(7)} ` +
+        `${d.towers.toFixed(2).padStart(5)} ${d.levels.toFixed(2).padStart(7)} ${d.fuses.toFixed(2).padStart(5)} ` +
+        `${d.shop.toFixed(2).padStart(7)} ` +
         `${d.leaks.toFixed(1).padStart(5)} ${d.cards.toFixed(1).padStart(5)} ${d.heroLv.toFixed(1).padStart(6)}  ${d.fp}`,
     );
   }

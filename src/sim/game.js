@@ -35,6 +35,9 @@ import {
   TOWER_LEVEL_RANGE,
   TOWER_UPGRADE_COST,
   MAX_TOWER_LEVEL,
+  TOWER_TIER_MAX,
+  FUSE_TIER,
+  FUSE_TIER_MAX,
   TOWER_CARD_COST_MUL,
   TOWER_LV3,
   TRAP_IMMUNE,
@@ -581,6 +584,8 @@ export class Game {
       noLeakWaves: 0,
       damage: 0,
       cardsPicked: 0,
+      /** 融合次数（0.33.0，§4.6）。只用于结算展示与测试断言 */
+      fuses: 0,
     };
   }
 
@@ -746,13 +751,29 @@ export class Game {
     return p.mods.hero.atkMul * (1 + (p.hero.level - 1) * this.heroDef(pid).skillLevelGrowth);
   }
 
+  /**
+   * 塔的**有效阶位 P = 等级 + 融合层数**（0.33.0，设计文档 §4.6），封顶 6。
+   *
+   * 等级只决定数值倍率（`TOWER_LEVEL_MUL`），P 决定机制质变（3 级 / 超阶 / 终极）。
+   * 所以「两座 Lv1 融成 Lv2（层数 1）」立刻拿到 P=3 的 3 级质变，而金币升到 Lv4 的塔
+   * 如果没融合过，P 仍是 4 —— 质变永远是「融出来的」，不是「买到的」。
+   */
+  towerTier(t) {
+    return Math.min(FUSE_TIER_MAX, (t.level || 1) + (t.fused || 0));
+  }
+
+  /** 该塔当前吃到的 3 级质变（P≥3 起一直生效，升 4 级不会丢） */
+  towerLv3Perk(t) {
+    return this.towerTier(t) >= FUSE_TIER.lv3 ? TOWER_LV3[t.type] || null : null;
+  }
+
   /** 塔的属性读**塔主**的 mods —— 塔卡只强化自己那路的塔（设计文档 §8.2） */
   towerStats(t) {
     const def = TOWERS[t.type];
     const lv = t.level - 1;
     const mt = this.players[t.owner ?? 0].mods.tower;
-    // 3 级质变从 3 级起一直生效（0.19.0 加了 4 级，升 4 级不该丢特性）
-    const lv3 = t.level >= 3 ? TOWER_LV3[t.type] : null;
+    // 3 级质变按**有效阶位**判定（0.33.0：融合能让它提前到来）
+    const lv3 = this.towerLv3Perk(t);
     const st = {
       dmg: def.dmg * TOWER_LEVEL_MUL[lv] * (t.type === 'arrow' ? mt.arrowDmgMul : 1) * mt.dmgMul,
       rate: def.rate,
@@ -789,8 +810,10 @@ export class Game {
       recharge: def.cd ? def.cd * (lv3?.cdMul ?? 1) : 0,
     };
     if (t.type === 'support') {
-      st.aura = SUPPORT_LEVEL.aura[lv] * mt.supportAuraMul;
-      st.goldPerWave = SUPPORT_LEVEL.gold[lv];
+      // 辅助塔的光环表只有 4 档（1–4 级），融合把 P 顶到 5/6 时取最后一档，
+      // 超阶加成（§4.6 的 ①-b）再单独叠，不要在这里越界读数组。
+      st.aura = SUPPORT_LEVEL.aura[Math.min(lv, SUPPORT_LEVEL.aura.length - 1)] * mt.supportAuraMul;
+      st.goldPerWave = SUPPORT_LEVEL.gold[Math.min(lv, SUPPORT_LEVEL.gold.length - 1)];
       st.range = def.range * (lv3?.rangeMul ?? 1) * mt.rangeMul;
     }
     return st;
@@ -893,6 +916,8 @@ export class Game {
       x: slot.x,
       y: slot.y,
       level: 1,
+      /** 融合层数（0.33.0）。P = level + fused；见 towerTier */
+      fused: 0,
       cd: 0,
       invested: cost,
       stunUntil: 0,
@@ -933,6 +958,97 @@ export class Game {
     this.gold += value;
     this.towers.splice(i, 1);
     this.emit({ t: 'sell', x: t.x, y: t.y, value, pid });
+    return ok();
+  }
+
+  // ═══════════════════════════ 融合（0.33.0 · 设计文档 §4.6 的 ①-a） ═══════════════════════════
+
+  /**
+   * 可以和 `t` 融合的己方塔（**同类型 + 同等级 + 同一个主人**）。
+   *
+   * 返回的是「材料塔」：点中的那座是**结果塔**，材料塔会消失、塔位腾出来。
+   * UI 直接用它渲染融合按钮，balance.mjs 的 AI 也用它找配对——两边永远同一套判定。
+   */
+  fusePartners(t, pid = this.viewPid) {
+    if (!t || t.owner !== pid) return [];
+    // 到阶位上限的塔没有材料可言：否则 UI 会画出一个点了必失败的按钮，
+    // 预览还会读到 TOWER_LEVEL_MUL[-1] → NaN（0.33.0 的边界情况）
+    if (this.fuseResultLevel(t) === 0) return [];
+    return this.towers.filter(
+      (x) => x !== t && x.owner === pid && x.type === t.type && x.level === t.level,
+    );
+  }
+
+  /** 这次融合的结果等级；到顶 / 不是自己的塔时返回 0 */
+  fuseResultLevel(t) {
+    if (!t) return 0;
+    if (t.level + 1 > TOWER_TIER_MAX) return 0;
+    return t.level + 1;
+  }
+
+  /**
+   * 融合预览（UI 与 AI 共用）：融合前的总倍率 → 融合后的倍率、亏损比例、能腾出的塔位、
+   * 会不会提前拿到质变。**必须把亏损写出来**（§4.6）：
+   * 不写的话玩家会以为融合是纯增益，然后抱怨「我的输出怎么掉了」。
+   */
+  fusePreview(t) {
+    const lv = t.level - 1;
+    const before = TOWER_LEVEL_MUL[Math.min(lv, TOWER_LEVEL_MUL.length - 1)] * 2;
+    const afterLv = Math.min(this.fuseResultLevel(t) - 1, TOWER_LEVEL_MUL.length - 1);
+    const after = TOWER_LEVEL_MUL[afterLv];
+    const pBefore = this.towerTier(t);
+    const pAfter = Math.min(FUSE_TIER_MAX, this.fuseResultLevel(t) + (t.fused || 0) + 1);
+    return {
+      level: this.fuseResultLevel(t),
+      before,
+      after,
+      /** 负数 = 亏，例如 Lv1+Lv1 → Lv2 是 -20% */
+      loss: after / before - 1,
+      /** 融合后会不会跨过 3 级质变线（§4.6 的「质变提前」） */
+      perkUp: pBefore < FUSE_TIER.lv3 && pAfter >= FUSE_TIER.lv3,
+      tierBefore: pBefore,
+      tierAfter: pAfter,
+      /** 辅助塔没有伤害，预览走光环数值 */
+      support: t.type === 'support'
+        ? {
+            before: SUPPORT_LEVEL.aura[Math.min(lv, SUPPORT_LEVEL.aura.length - 1)] * 2,
+            after: SUPPORT_LEVEL.aura[Math.min(afterLv, SUPPORT_LEVEL.aura.length - 1)],
+          }
+        : null,
+    };
+  }
+
+  /**
+   * 同类融合（§4.6）：两座同类型、同等级的己方塔 → 结果塔等级 +1、融合层数 +1，
+   * 材料塔消失、**腾出一个塔位**。**免费**——成本已经用两座塔付过了。
+   *
+   * 亏单体输出、买塔位和「提前拿质变」，这就是融合的全部设计意图
+   * （Lv1+Lv1 → Lv2 亏 20%，Lv3+Lv3 → Lv4 亏 29%：塔位有空时绝不该融）。
+   *
+   * @param towerId 结果塔（点中的那座）
+   * @param otherId 材料塔（会被吞掉的那座）
+   */
+  fuse(towerId, otherId, pid = this.viewPid) {
+    if (!this.canBuild) return fail('当前阶段不能融合');
+    if (towerId === otherId) return fail('不能和自己融合');
+    const t = this.towers.find((x) => x.id === towerId);
+    const s = this.towers.find((x) => x.id === otherId);
+    if (!t || !s) return fail('塔不存在');
+    if (t.owner !== pid || s.owner !== pid) return fail('只能融合自己的塔');
+    if (t.type !== s.type) return fail('同类融合需要两座同类型的塔');
+    if (t.level !== s.level) return fail('同类融合需要两座同等级的塔');
+    if (this.fuseResultLevel(t) === 0) return fail('已到阶位上限，不能再融合');
+    const i = this.towers.indexOf(s);
+    t.level += 1;
+    t.fused = (t.fused || 0) + 1;
+    // 两座的投入都算在结果塔身上：出售时按累计投入返还，融合不该让玩家亏钱（§4.6）
+    t.invested += s.invested;
+    this.towers.splice(i, 1);
+    this.stats.fuses = (this.stats.fuses || 0) + 1;
+    this.emit({
+      t: 'fuse', x: t.x, y: t.y, x2: s.x, y2: s.y, towerType: t.type,
+      level: t.level, fused: t.fused, tier: this.towerTier(t), pid,
+    });
     return ok();
   }
 
@@ -2384,7 +2500,8 @@ export class Game {
       }
       for (const tg of targets) {
         let dmg = st.dmg;
-        const crit = t.level >= 3 && this.rng.chance(TOWER_LV3.arrow.critChance);
+        // 质变按有效阶位判定（0.33.0：融合出来的 Lv2 也能暴击）
+        const crit = this.towerTier(t) >= FUSE_TIER.lv3 && this.rng.chance(TOWER_LV3.arrow.critChance);
         if (crit) dmg *= TOWER_LV3.arrow.critMul;
         this.emit({ t: 'tracer', x1: t.x, y1: t.y, x2: tg.x, y2: tg.y, kind: 'arrow', crit });
         this.dealDamage(tg, dmg, 'phys', 'tower', pid);
@@ -2458,11 +2575,11 @@ export class Game {
       this.applySlow(target, st.slow, st.slowDur, pid);
       // 「剧毒冰刺」：冰塔命中叠 1 层毒
       if (mt.venomIce && !target.dead) {
-        const cap = TOWERS.poison.poisonStacks + mt.poisonMaxStacks + (t.level >= 3 ? TOWER_LV3.poison.extraStacks : 0);
+        const cap = TOWERS.poison.poisonStacks + mt.poisonMaxStacks + (this.towerLv3Perk(t)?.extraStacks ?? 0);
         this.applyPoison(target, VENOM_ICE.dps, cap, VENOM_ICE.dur, pid);
       }
       if (
-        t.level >= 3 &&
+        this.towerTier(t) >= FUSE_TIER.lv3 &&
         !target.dead &&
         !target.controlImmune &&
         this.rng.chance(TOWER_LV3.ice.freezeChance)

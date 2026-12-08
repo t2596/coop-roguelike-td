@@ -243,6 +243,9 @@ export class Sfx {
         case 'build': this.play('build', pan); break;
         case 'upgrade': this.play('upgrade', pan); break;
         case 'sell': this.play('sell', pan); break;
+        // 融合（0.33.0）：不同于升级的上行琶音——融合是「两座变一座」，
+        // 所以两段音高先并到一起，再一起往上走一格。
+        case 'fuse': this.play('fuse', pan); break;
         case 'move': this.play('move', pan); break;
         case 'freeze': this.play('freeze', pan); break;
         case 'totem': this.play('totem', pan); break;
@@ -339,6 +342,13 @@ const SOUNDS = {
   sell: (s, p, k) => {
     s.tone({ type: 'square', f: 1200, f2: 900, dur: 0.07, vol: 0.06 * k, pan: p });
     s.tone({ type: 'square', f: 1000, f2: 700, dur: 0.09, vol: 0.06 * k, at: 0.08, pan: p });
+  },
+  fuse: (s, p, k) => {
+    // 两个音高同时起（两座塔），0.12s 后并成一个更高的音（合一）
+    s.tone({ type: 'triangle', f: 392, dur: 0.12, vol: 0.07 * k, pan: p });
+    s.tone({ type: 'triangle', f: 494, dur: 0.12, vol: 0.07 * k, pan: p });
+    s.tone({ type: 'triangle', f: 783.99, dur: 0.26, vol: 0.1 * k, at: 0.12, pan: p });
+    s.noise({ type: 'bandpass', f: 1400, f2: 2600, dur: 0.2, vol: 0.05 * k, q: 1.6, at: 0.1, pan: p });
   },
   move: (s, p, k) => s.noise({ type: 'bandpass', f: 400, f2: 900, dur: 0.12, vol: 0.06 * k, q: 1.4, pan: p }),
   ready: (s, p, k) => {
