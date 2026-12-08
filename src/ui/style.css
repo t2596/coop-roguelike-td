@@ -1336,6 +1336,18 @@ html, body {
   padding: 1px 4px;
   font-weight: 600;
 }
+/* 波次预告里的「本波考题」（0.38.0）：比地图规则更靠上，因为它是这一波的事 */
+.wave-exam {
+  margin: 6px 0 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #185fa5;
+  background: #eaf3fd;
+  border: 1px solid #b5d4f4;
+  border-radius: 6px;
+  padding: 4px 6px;
+}
+.wave-exam b { font-weight: 600; }
 /* 波次预告里的「本图规则」：一行小字，标准局没有规则所以不会占位 */
 .wave-rule {
   margin: 6px 0 0;

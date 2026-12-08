@@ -1072,6 +1072,14 @@ export class Hud {
         .join('');
       const label = upcoming ? '下一波预告' : '本波敌人';
       /**
+       * 本波考题（0.38.0 · §7.6）：预告窗**必须写「这一波考什么」** ——
+       * 随机化之后如果只给怪的数量，玩家就没法提前调整塔阵，随机就变成了「背锅」。
+       */
+      const exam = g.examFor ? g.examFor(showWave) : null;
+      const examLine = exam
+        ? `<p class="wave-exam"><b>${exam.name}</b> ${exam.tip}</p>`
+        : '';
+      /**
        * 本图规则（0.34.0）：写在这里，因为「这一波该怎么打」是玩家每波都要看的地方。
        * 标准局没有规则 → 这段整个不出现（不占高度）。
        * 矿坑的说明要**按这张图实际的岩壁数**算：规则表里写的是「每路 4 个」的默认值，
@@ -1102,6 +1110,7 @@ export class Hud {
       this.el.waveInfo.innerHTML = `
         <h3>${label} <em>第 ${showWave} 波</em></h3>
         <div class="wave-tags">${tags}</div>
+        ${examLine}
         ${ruleLine}
         ${readyBtn}
       `;

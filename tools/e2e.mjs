@@ -1187,7 +1187,18 @@ async function main() {
         await sleep(500);
         const after = Number(await cdp.text('#st-gold'));
         const isScroll = pick.item.startsWith('scroll') || pick.item === 'relic_echo';
-        if (!isScroll) check(`买「${pick.item}」后金币减少（${pick.gold} → ${after}）`, after < pick.gold, `${pick.gold} → ${after}`);
+        /**
+         * 0.38.0：这里原来只在「买的是非秘卷」时断言一次，于是**每次跑的总断言条数会变**
+         * （货架是随机上架的，考题系统改了随机流之后这次上的是秘卷 → 少一条）。
+         * 改成两个分支都断言一次，条数就稳定了。
+         */
+        check(
+          isScroll
+            ? `买「${pick.item}」后金币没有增加（${pick.gold} → ${after}）`
+            : `买「${pick.item}」后金币减少（${pick.gold} → ${after}）`,
+          isScroll ? after <= pick.gold : after < pick.gold,
+          `${pick.gold} → ${after}`,
+        );
         check('买过的商品显示售罄', (await cdp.text(`#sec-shop [data-act="buy"][data-arg="${pick.idx}"]`)).includes('售罄'));
         check('购买不报错', errors.length === 0, errors.join(' | '));
         await cdp.shot('05c-bought');

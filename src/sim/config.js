@@ -1016,6 +1016,122 @@ export const ELITE_TRAIT_POOL = [
 /** 每只精英挂几个词条 */
 export const ELITE_TRAIT_COUNT = 2;
 
+// ───────────────────────── 波次考题（0.38.0 · 设计文档 §7.6） ─────────────────────────
+//
+// 固定波次表 = 可以背板。考题化之后：**每波有一个标签，标签决定这波考什么**，
+// 而标签本身是「种子 + 波次」派生的独立随机流（一次洗牌），所以每局顺序不同、但同一局可复现。
+//
+// 三条保护规则（§7.6 的「必须同时落地的保护措施」）：
+//   1. **等效生命预算归一**：每个考题的模板按 `EXAM_HP_BUDGET` 缩放单只血量（`hpScale`），
+//      让「一波的总生命」与原来的固定波次表相当 —— 否则随机化会把难度一起随机掉。
+//   2. **独立随机流 + 按波缓存**：预告与实际出怪必须一致，看一眼预告不能扰动主 rng。
+//   3. **6 个标签全用一遍、不重复**（洗牌而不是抽签）：防止「抽到一串简单题」。
+//
+// 字段：
+//   name / tip   界面文案（波次预告必须写「本波考什么」）
+//   groups       这一波的编排模板（count / interval / delay / traits）
+//   aiOrder      balance.mjs 的 AI 该优先建的塔（**测量工具必须读考题**，否则测出来的是假难度）
+export const EXAMS = {
+  armor: {
+    id: 'armor',
+    name: '护甲考',
+    tip: '重甲多：穿甲 / 魔法 / 毒 更有效，纯物理箭塔会被吃掉',
+    groups: [
+      { type: 'armored', count: 8, interval: 1.4, delay: 0 },
+      { type: 'resist', count: 3, interval: 2.2, delay: 5 },
+    ],
+    aiOrder: ['poison', 'sniper'],
+    hpCoef: 2.4,
+  },
+  air: {
+    id: 'air',
+    name: '对空考',
+    tip: '飞行多：只有可对空的塔打得到（炮塔 / 毒塔 / 陷阱无效）',
+    groups: [
+      { type: 'flyer', count: 8, interval: 1.0, delay: 0 },
+      { type: 'runner', count: 5, interval: 0.7, delay: 6 },
+    ],
+    aiOrder: ['arrow'],
+    hpCoef: 1.4,
+  },
+  swarm: {
+    id: 'swarm',
+    name: '数量考',
+    tip: '一次涌上一大群：单体塔会被淹，AOE / 炮塔是解',
+    groups: [{ type: 'grunt', count: 24, interval: 0.32, delay: 0 }],
+    aiOrder: ['cannon'],
+    hpCoef: 2.6,
+  },
+  control: {
+    id: 'control',
+    name: '控制考',
+    tip: '疾行快兵：没有减速 / 眩晕就会被一路冲到底',
+    groups: [{ type: 'runner', count: 12, interval: 0.55, delay: 0 }],
+    aiOrder: ['ice'],
+    hpCoef: 1.55,
+  },
+  structure: {
+    id: 'structure',
+    name: '结构考',
+    tip: '吞噬者与沉默者：塔位要分散、还要有优先击杀的手段',
+    groups: [
+      { type: 'armored', count: 4, interval: 1.8, delay: 0 },
+      { type: 'silencer', count: 2, interval: 3.0, delay: 4 },
+      { type: 'eater', count: 1, interval: 0, delay: 9 },
+    ],
+    aiOrder: ['sniper', 'arrow'],
+    hpCoef: 2.0,
+  },
+  econ: {
+    id: 'econ',
+    name: '经济考',
+    tip: '窃贼：漏掉不扣血改偷钱，优先击杀才是省钱',
+    groups: [
+      { type: 'thief', count: 2, interval: 2.4, delay: 0 },
+      { type: 'grunt', count: 10, interval: 0.9, delay: 4 },
+    ],
+    aiOrder: ['arrow', 'sniper'],
+    hpCoef: 1.95,
+  },
+};
+
+/** 考题的洗牌顺序（一局 6 波，每个标签各一次） */
+export const EXAM_ORDER = ['armor', 'air', 'swarm', 'control', 'structure', 'econ'];
+
+/**
+ * 考题的出怪数量倍率（0.38.0 实测逼出来的）。
+ *
+ * **归一生命 ≠ 归一难度**：把「一波的总生命」对齐之后，考题波里的怪往往**更少**
+ * （模板只有 7–24 只，原波次平均 20 只），于是**赏金也少了 33%** ——
+ * 玩家在第 3–8 波发育不良，最后照样死在精英波 / Boss 波（实测混抽只有 **22%**）。
+ * 所以数量要单独抬 1.5 倍，再用 `hpScale` 把生命压回去：
+ * **数量决定收入与节奏，血量决定危险**，两者必须分开调。
+ */
+export const EXAM_COUNT_MUL = 1.5;
+
+/**
+ * 每个考题波的**通用骨架**（0.38.0 实测逼出来的第二条）。
+ *
+ * 第一版是「纯考题」：护甲波里只有重甲 + 小兵，对空波里只有飞行 —— 结果
+ * **混抽通关率 22%**（固定波次表是 63.7%）。原因不是血量，是**特化**：
+ * 固定波次表每一波都是混合怪，玩家的通用 8 塔阵总能覆盖一部分；纯考题波则是
+ * 「撞上弱项就近乎全灭」，而且**两波**（撞两次）就输。
+ *
+ * 所以改成「通用骨架 + 考题主料」：每一波都有几只小兵 / 快速兵垫底（收入与节奏），
+ * 考题的那一类占大头（这才是它考的东西）。这也是「考题」本来的意思 ——
+ * 不是只有一道题，而是这道题占了 60%。
+ */
+export const EXAM_SKELETON = [
+  { type: 'grunt', count: 6, interval: 0.9, delay: 0 },
+  { type: 'runner', count: 3, interval: 0.7, delay: 5 },
+];
+
+/**
+ * 考题只出现在这几波：**第 1–2 波固定基础**（给玩家发育），第 9 波精英、第 10 波 Boss 不动。
+ * ⚠️ 区间长度必须等于 `EXAM_ORDER.length`，否则「每个标签各一次」不成立（selftest 有断言）。
+ */
+export const EXAM_WAVES = { from: 3, to: 8 };
+
 /**
  * 「隐匿」词条（0.36.0）：只有射程 ≤ 这个值的塔能锁定它。
  * 设计意图：狙击塔（射程 280）打不到，逼你留一座近程塔或让英雄去点。

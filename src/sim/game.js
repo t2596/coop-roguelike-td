@@ -66,6 +66,11 @@ import {
   SHOP_ORDER,
   MAP_RULES,
   BOSS_PHASES,
+  EXAMS,
+  EXAM_ORDER,
+  EXAM_COUNT_MUL,
+  EXAM_SKELETON,
+  EXAM_WAVES,
   PHASE_INVULN,
   VOID_DECOY,
   HIDDEN_MAX_RANGE,
@@ -577,6 +582,9 @@ export class Game {
 
     /** 每波词条缓存：wave -> { monsterType: [traitId] }。按波缓存以保证预告与实际一致 */
     this.traitCache = new Map();
+    /** 考题（0.38.0）：洗牌顺序按 seed 派生，reset 时清掉缓存重新算（seed 不变 → 结果不变） */
+    this._examOrder = null;
+    this._examBudget = null;
     /** 「滚雪球」连续达标波数 */
     this.snowballStreak = 0;
     /** 「完美主义」每局只能用一次 */
@@ -1811,8 +1819,97 @@ export class Game {
    * 而无尽的难度本来就主要由 `HP_GROWTH` 的指数曲线给——第 11 波的小兵血量已经是第 1 波的 25 倍。
    * 所以这里只负责「别让第 11 波忽然变得比第 10 波简单」。
    */
+  /**
+   * 一局的考题顺序（0.38.0 · §7.6）：**一次洗牌**，不是每波抽签。
+   *
+   * 为什么洗牌：抽签会出现「一串简单题」（比如连续 4 波数量考），一局就白送了。
+   * 洗牌保证 6 波里 6 个标签各出现一次 —— 难度波动的来源只剩「顺序」。
+   * 随机流用 `seed ^ 常量` 派生，不消耗主 rng（和 bossType / 精英词条同一套做法）。
+   */
+  examOrder() {
+    if (this._examOrder) return this._examOrder;
+    const r = makeRng((this.seed ^ 0x85ebca6b) >>> 0);
+    const pool = [...EXAM_ORDER];
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(r.next() * (i + 1));
+      const t = pool[i];
+      pool[i] = pool[j];
+      pool[j] = t;
+    }
+    this._examOrder = pool;
+    return pool;
+  }
+
+  /** 第 n 波考什么；不在考题区间 / 非标准局返回 null（副本用同一个 seed，算出来一定一致） */
+  examFor(n) {
+    if (this._forceExam) return EXAMS[this._forceExam] || null;
+    if (n < EXAM_WAVES.from || n > EXAM_WAVES.to) return null;
+    const order = this.examOrder();
+    const id = order[n - EXAM_WAVES.from];
+    return id ? EXAMS[id] || null : null;
+  }
+
+  /**
+   * 扫参 / 测试用：把所有考题波都锁定成同一个标签（`balance.mjs --exam <id>`）。
+   * 传非法 id 等于取消强制。**只在工具里用**，服务器不会调用它。
+   */
+  forceExam(id) {
+    this._forceExam = EXAMS[id] ? id : null;
+    return !!this._forceExam;
+  }
+
+  /**
+   * 等效生命预算（§7.6 的保护措施 1）：**原来固定波次表第 3–8 波的平均总生命**。
+   *
+   * 考题的模板按它缩放单只血量（`hpScale`），所以「这一波有多硬」仍然只由
+   * `HP_GROWTH` 决定，考题只决定「它长什么样、考什么」。不归一的话，
+   * 数量考（24 只小兵）与对空考（8 只飞行）的实际生命会差 3 倍，难度就跟着标签随机了。
+   */
+  examBudget() {
+    if (this._examBudget) return this._examBudget;
+    let sum = 0;
+    let n = 0;
+    for (let w = EXAM_WAVES.from; w <= EXAM_WAVES.to; w++) {
+      let hp = 0;
+      for (const g of WAVES[w - 1] || []) hp += (MONSTERS[g.type]?.hp || 0) * g.count;
+      sum += hp;
+      n += 1;
+    }
+    this._examBudget = n ? sum / n : 1;
+    return this._examBudget;
+  }
+
+  /**
+   * 把考题模板变成一波编排：单只血量缩放，使总生命 = `examBudget()`。
+   *
+   * ⚠️ **生命预算归一 ≠ 难度归一**（0.38.0 实测）：同样是 1100 点生命，
+   * 「4 只重甲 + 8 小兵」（慢、肉）比「24 只小兵」（快、脆）好打得多 ——
+   * 前者给塔的开火时间多一倍。所以每个标签还要一个 `hpCoef` 单独校准（见 EXAMS 的注释）。
+   */
+  examGroups(exam) {
+    const coef = Number(exam.hpCoef) > 0 ? Number(exam.hpCoef) : 1;
+    /**
+     * 0.38.0：**通用骨架 + 考题主料**（见 config 的 `EXAM_SKELETON` 注释）。
+     * 骨架让每一波都有「能打的怪」（收入与节奏），主料决定这一波考什么。
+     */
+    const merged = [...EXAM_SKELETON, ...exam.groups];
+    // 数量先乘 EXAM_COUNT_MUL（收入 / 节奏），再按总生命除回去（危险）—— 两个轴分开调
+    const scaled = merged.map((g) => ({
+      ...g,
+      count: Math.max(1, Math.round(g.count * EXAM_COUNT_MUL)),
+    }));
+    let raw = 0;
+    for (const g of scaled) raw += (MONSTERS[g.type]?.hp || 0) * g.count;
+    const k = (raw > 0 ? this.examBudget() / raw : 1) * coef;
+    return scaled.map((g) => ({ ...g, hpScale: k }));
+  }
+
   waveGroups(n) {
-    if (n <= WAVES.length) return withBoss(WAVES[n - 1] || [], this.bossForWave(n));
+    if (n <= WAVES.length) {
+      const exam = this.examFor(n);
+      const base = exam ? this.examGroups(exam) : WAVES[n - 1] || [];
+      return withBoss(base, this.bossForWave(n));
+    }
     if (!this.mode.endless) return [];
     const extra = n - WAVES.length; //  11 → 1, 12 → 2 …
     const template = WAVES[(n - 1) % WAVES.length];
@@ -1885,7 +1982,10 @@ export class Game {
             t: (g.delay || 0) + i * (g.interval || 0),
             type: g.type,
             lane,
-            traits: traits[g.type] || null,
+            /** 出怪词条：考题模板自带的（如控制考的「疾行」）优先，其次是精英词条 */
+            traits: g.traits || traits[g.type] || null,
+            /** 考题的等效生命归一（0.38.0）：单只血量倍率，1 = 原始 */
+            hpScale: g.hpScale ?? 1,
           });
         }
       }
@@ -2200,7 +2300,7 @@ export class Game {
     this.spawnClock += DT;
     while (this.spawnQueue.length && this.spawnQueue[0].t <= this.spawnClock) {
       const s = this.spawnQueue.shift();
-      this.spawnMonster(s.type, 0, 1, s.lane ?? 0, s.traits ?? null);
+      this.spawnMonster(s.type, 0, s.hpScale ?? 1, s.lane ?? 0, s.traits ?? null);
     }
   }
 

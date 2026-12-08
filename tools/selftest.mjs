@@ -14,6 +14,7 @@ import {
   ARROW_BURN, KILLSTREAK, SNOWBALL, SACRIFICE, AFTERIMAGE, OVERLOAD_MUL, COOP, BASE_HP,
   SHOP, SHOP_ITEMS, SHOP_ORDER, META, HEROES, HERO_ORDER, MAP_RULES, MAP_RULE_ORDER,
   HIDDEN_MAX_RANGE, SHIELD, EATER, SILENCER, THIEF,
+  EXAMS, EXAM_ORDER, EXAM_WAVES, EXAM_SKELETON, EXAM_COUNT_MUL,
 } from '../src/sim/config.js';
 import {
   emptyProfile, loadProfile, saveProfile, normalizeProfile,
@@ -2409,6 +2410,84 @@ section('Boss 阶段化');
     // 「免疫所有控制」也要挡住减速
     g.applySlow(v, 0.5, 3);
     ok('虚空 P3：减速对它无效', v.slowFactor === 0);
+  }
+}
+
+// ───────────────────────── 波次考题（0.38.0 · §7.6） ─────────────────────────
+section('波次考题');
+{
+  ok('考题区间长度 = 标签数（否则「每个标签各一次」不成立）', EXAM_WAVES.to - EXAM_WAVES.from + 1 === EXAM_ORDER.length, `${EXAM_WAVES.from}–${EXAM_WAVES.to} vs ${EXAM_ORDER.length}`);
+  ok('6 个标签都在 EXAMS 里', EXAM_ORDER.every((id) => !!EXAMS[id]));
+
+  const g = new Game({ seed: 1234 });
+  ok('第 1 波不考题（固定基础）', g.examFor(1) === null);
+  ok('第 2 波不考题', g.examFor(2) === null);
+  ok('第 9 波（精英）不考题', g.examFor(9) === null);
+  ok('第 10 波（Boss）不考题', g.examFor(10) === null);
+
+  const ids = [];
+  for (let w = EXAM_WAVES.from; w <= EXAM_WAVES.to; w++) ids.push(g.examFor(w)?.id);
+  ok('第 3–8 波每一波都有考题', ids.every(Boolean), ids.join(','));
+  ok('同一局 6 个标签各出现一次（洗牌，不是抽签）', new Set(ids).size === EXAM_ORDER.length, ids.join(','));
+
+  // 同 seed 同顺序；换 seed 换顺序（至少有一局不同即可说明它真的在随机）
+  const g2 = new Game({ seed: 1234 });
+  const ids2 = [];
+  for (let w = EXAM_WAVES.from; w <= EXAM_WAVES.to; w++) ids2.push(g2.examFor(w)?.id);
+  ok('同 seed → 同一套考题顺序（副本 / 服务器一致）', ids.join(',') === ids2.join(','));
+  let differs = false;
+  for (let s = 1; s <= 20 && !differs; s++) {
+    const gg = new Game({ seed: s });
+    const a = [];
+    for (let w = EXAM_WAVES.from; w <= EXAM_WAVES.to; w++) a.push(gg.examFor(w)?.id);
+    if (a.join(',') !== ids.join(',')) differs = true;
+  }
+  ok('换 seed → 顺序会变（不是写死的）', differs);
+
+  // 等效生命预算：一波的总生命应该接近 examBudget（误差来自 hpScale 是浮点、count 取整）
+  {
+    const budget = g.examBudget();
+    let worst = 0;
+    for (let w = EXAM_WAVES.from; w <= EXAM_WAVES.to; w++) {
+      const exam = g.examFor(w);
+      let hp = 0;
+      for (const grp of g.examGroups(exam)) hp += MONSTERS[grp.type].hp * grp.count * grp.hpScale;
+      const coef = Number(exam.hpCoef) > 0 ? Number(exam.hpCoef) : 1;
+      worst = Math.max(worst, Math.abs(hp - budget * coef) / (budget * coef));
+    }
+    ok('考题总生命 = 预算 × hpCoef（误差 < 5%）', worst < 0.05, worst.toFixed(3));
+  }
+
+  // 每波都带通用骨架（否则「纯考题」会把通关率打到 22%，见 config 的注释）
+  {
+    const groups = g.waveGroups(EXAM_WAVES.from);
+    ok('考题波带通用骨架（小兵 + 快速兵）', groups.some((x) => x.type === 'grunt') && groups.some((x) => x.type === 'runner'), groups.map((x) => x.type).join(','));
+    ok('骨架的怪都有 hpScale', groups.every((x) => Number.isFinite(x.hpScale) && x.hpScale > 0));
+  }
+
+  // 预告 = 实际：waveGroups 幂等
+  {
+    const a = JSON.stringify(g.waveGroups(5));
+    const b = JSON.stringify(g.waveGroups(5));
+    ok('同一波连续算两次结果一致（预告不会变）', a === b);
+  }
+
+  // --exam 的强制：所有考题波都变成同一种
+  {
+    const f = new Game({ seed: 7 });
+    ok('forceExam 生效', f.forceExam('control'));
+    const all = [];
+    for (let w = EXAM_WAVES.from; w <= EXAM_WAVES.to; w++) all.push(f.examFor(w)?.id);
+    ok('forceExam 之后 6 波都是同一个标签', all.every((x) => x === 'control'), all.join(','));
+    ok('forceExam 传非法 id 等于取消', f.forceExam('nope') === false && f.examFor(5) !== null);
+  }
+
+  // hpScale 真的落到怪物身上
+  {
+    const s = new Game({ seed: 1 });
+    const normal = s.spawnMonster('grunt', 0).hp;
+    const scaled = s.spawnMonster('grunt', 0, 2).hp;
+    near('spawnMonster 的 hpScale 会乘在血量上', scaled / normal, 2, 1e-9);
   }
 }
 

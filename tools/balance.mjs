@@ -19,7 +19,7 @@
 
 import { Game } from '../src/sim/game.js';
 import { CARD_BY_ID, SYNERGIES } from '../src/sim/cards.js';
-import { TOWERS, TAGS, COOP, SHOP_ITEMS, HEROES, HERO_ORDER, TOWER_UNLOCK, MAX_TOWER_LEVEL, TOWER_TIER_MAX, FUSE_TIER, FUSE_TIER_MAX } from '../src/sim/config.js';
+import { TOWERS, TAGS, COOP, SHOP_ITEMS, HEROES, HERO_ORDER, TOWER_UNLOCK, MAX_TOWER_LEVEL, TOWER_TIER_MAX, FUSE_TIER, FUSE_TIER_MAX, EXAMS, EXAM_ORDER } from '../src/sim/config.js';
 import { MAP_DEFS } from '../src/sim/map.js';
 
 const args = process.argv.slice(2);
@@ -93,9 +93,19 @@ const SUPPORT_MIN_COVER = 2;
  */
 function buildOrderFor(game, pid = 0) {
   const extra = game.unlockedTowers(pid).filter((t) => !BUILD_ORDER.includes(t));
-  if (!extra.length) return BUILD_ORDER;
-  const out = BUILD_ORDER.slice();
-  out.splice(2, 0, ...extra);
+  let out = BUILD_ORDER.slice();
+  if (extra.length) out.splice(2, 0, ...extra);
+  /**
+   * 考题优先（0.38.0 · §7.6）：「AI 必须读考题标签调整出塔」——
+   * 否则「对空考」里 AI 照样先堆炮塔，测出来的难度是**仪器的锅**，不是游戏的。
+   * 只把「解锁了才有的塔」过滤掉（狙击塔没解锁时别硬塞）。
+   */
+  const exam = game.examFor ? game.examFor(game.wave) : null;
+  if (exam && exam.aiOrder && exam.aiOrder.length) {
+    const own = game.unlockedTowers(pid);
+    const want = exam.aiOrder.filter((t) => own.includes(t));
+    if (want.length) out = [...new Set([...want, ...out])];
+  }
   return out;
 }
 
@@ -188,6 +198,15 @@ function bestSupportSlot(game) {
  *
  * 融合会改 AI 的塔阵，所以**指纹变了，基线数字必须重记**（§10.3）。
  */
+/**
+ * 锁定所有考题波为同一种标签（0.38.0）：用来给每个标签单独校准难度。
+ * 例：--exam armor --only balanced --runs 150
+ */
+const EXAM_ID = arg('exam', null);
+if (EXAM_ID && !EXAMS[EXAM_ID]) {
+  throw new Error(`--exam 只能是 ${EXAM_ORDER.join(' / ')}，收到 ${EXAM_ID}`);
+}
+
 const FUSE_MODE = arg('fuse', 'late');
 if (!['off', 'late', 'greedy'].includes(FUSE_MODE)) {
   throw new Error(`--fuse 只能是 off / late / greedy，收到 ${FUSE_MODE}`);
@@ -500,6 +519,7 @@ const MAP_RUN = MAPDEF_FILE ? 'custom' : MAP_ID;
 
 function runOne(seed, strategy) {
   const game = new Game({ seed, hero: HERO_ID, map: MAP_RUN, mode: MODE_ID, boss: BOSS_ID });
+  if (EXAM_ID) game.forceExam(EXAM_ID);
   // --unlock：只解锁，不发卡、不给金币（测塔本身的强度）
   for (const tower of UNLOCK) {
     const cardId = TOWER_UNLOCK[tower];
@@ -691,6 +711,7 @@ function aiHeroFor(game, pid) {
 function runCoop(seed, strategy, n, mapId) {
   const names = Array.from({ length: n }, (_, i) => `P${i + 1}`);
   const game = new Game({ seed, players: names, heroes: names.map(() => HERO_ID), boss: BOSS_ID, map: mapId });
+  if (EXAM_ID) game.forceExam(EXAM_ID);
   let guard = 0;
   while (game.phase !== 'victory' && game.phase !== 'defeat' && guard++ < 400000) {
     if (game.phase === 'prep') {
