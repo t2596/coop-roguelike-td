@@ -282,6 +282,8 @@ docs/CHANGELOG.md       改动记录（append-only）
 | 超阶 / 终极质变（0.44.0 · ①-b） | `TOWER_TIER_MAX = 6`（`MAX_TOWER_LEVEL` 仍 4）、`TOWER_SUPER`（13 座塔的 p5/p6）、`game.superTierNeed()`（forge 4 → P≥4）、`game.towerTierPerks()`。**字段名与 `towerStats()` 输出同名**，在函数末尾按 P 覆盖 —— 加新质变优先改表，不要在攻击分支里写 if |
 | 融合核心 | `p.fusionCores`；Lv6 融合消耗 1 个（`fuse()` 里判）。来源：商店 `SHOP_ITEMS.fusion_core`（520 金 / 局 2 次）/ 幕间整备 |
 | 拆解 dismantle（0.45.0 · ①-c） | `game.dismantle(towerId, pid)`：**只在备战阶段 + 必须有空塔位**。同类融合的塔拆回两座低一级的；配方塔拆回源塔（要「回炉」卡，靠 `t.recipeFrom`）。判定与 HUD 共用 |
+| 遗物 RELICS（0.46.0 · ④-d） | `config.RELICS`（8 个，每个带 `rule` / `cost`）、`RELIC_MAX = 2`、`RELIC_BOX`（商店 600 金三选一）。`game.grantRelic(id)` 落地一次性效果；持续效果（利息 / 漏怪扣钱 / 羁绊门槛 / 加时）由各自代码路径读 `game.hasRelic(id)`。**全队共享**，进快照 |
+| 卡重铸 REFORGE（0.46.0 · §6.8） | `game.reforge(cardA, cardB, pid)`：两张**同稀有度** → 一张**高一级**的随机卡；消耗 1 次重随、每局 3 次。`RARITY_LADDER` 定义阶梯，传说不可再升 |
 | 跨人融合（0.45.0 · §4.7 末） | `requestFuse(myId, theirId)` / `respondFuse(reqId, accept)` / `updateFuseReq()`（30 秒超时，在 prep 的 tick 里推进）。**只能配方融合**；结果归发起者；被吞的塔 70% 折共享金币；对方拿「协锻」商店 9 折。快照 `fuseReq`，协议 **v11** |
 | 通用伤害区域 | `zones.push({ kind: 'field', x, y, radius, dps, dmgType, until, poison? })` —— 灼烧地面 / 毒雾共用，**新增持续区域优先复用它** |
 | 配方解锁按人 | `game.recipeSet(pid)` 从 `RECIPE_OPEN` + `owned['bp_*']` 派生（**不要另存字段**，否则联机不同步）；`applyCardTo` 拿到图纸后调 `refreshRecipes(pid)`。开局只有 2 条（霜矢 / 瘟疫） |
@@ -565,8 +567,13 @@ forge「神铸」（4 张）把门槛降到 P≥4。⚠️ **AI 测不出超阶*
 顺手修掉 0.44 的「P 算式怪癖」：**不改算式，给超阶加一条等级门槛**（level ≥ 4）——
 AI 因此少了一条「Lv3 白嫖超阶」的路径，混搭 45.3% → **43.3%**，这是修漏洞的代价。
 
-下一步：**④-d 遗物（8 个）+ 卡重铸**，然后是 ⑤-c 的第二幕曲线重扫（①-b 之后 `stepMul` 该重跑一次）。
 
+**遗物 + 卡重铸（0.46.0，第④步 ④-d —— 第④步做完）**：8 个遗物（规则改写 + 代价，每局最多 2 个，
+遗物匣 600 金三选一 / 幕间整备送一次）+ 卡重铸（两张同稀有度 → 一张高一级，耗 1 次重随、每局 3 次）。协议 v12。
+第 ④ 步的四块（配方 / 锻造卡 / forge 羁绊 / 遗物+重铸）全部落地。
+
+下一步：**⑤-c 第二幕曲线重扫**（`--act` 扫 `stepMul` / `hpGrowth`）—— ①-b 的超阶回报现在真的存在了，
+第二幕的 0.36 / 1.07 是「融合只到 P4」时定的，必须重跑一次。
 **地图规则（0.34.0 / 0.35.0，深度扩展第②步 —— 已做完）**：`MAP_RULES` 表 + **6 条规则 / 7 张图** ——
 **矿坑**（蛇径：6 个天然塔位，其余岩壁花金币开凿，协议 v9 带 `excavated`）、**税关**（交叉口：中段收费 +
 
@@ -586,7 +593,13 @@ AI 因此少了一条「Lv3 白嫖超阶」的路径，混搭 45.3% → **43.3%*
 **吞噬者的第一版把 balanced 打到 21.3%**（冷却 1.2 秒、不限次数 → 一次穿图吃掉半个塔阵）：
 「路过就吞」必须加次数上限，这条写进了 config 的注释。
 
-**验证状态**（2026-12-08，CHANGELOG 0.45.0）：
+**验证状态**（2026-12-08，CHANGELOG 0.46.0）：
+- `selftest.mjs` **1016 项**全过（991 → +25：8 个遗物 / 最多 2 个 / 亡者之书 / 无瑕 / 催化剂 / 贪婪之眼 / 三选一 / 重铸）
+- `nettest.mjs` **84 项**全过（协议 **v12**：relics / pendingRelic / fuseReq + pickRelic / reforge）
+- `e2e.mjs` **226 项**全过
+- `balance.mjs --only balanced --runs 150` = **42.7%**（0.45 是 43.3%，噪声内）
+
+**验证状态（0.45.0 的历史记录）**：
 - `selftest.mjs` **991 项**全过（967 → +24：拆解三分支 / 缺空塔位被拒 / 配方塔要「回炉」/ 跨人只能配方 / 70% 折金币 / 协锻 9 折 / 30 秒过期 / 超阶等级门槛）
 - `nettest.mjs` **84 项**全过（协议升到 **v11**：crafted / recipeFrom / focusId / fuseReq + 三条新指令）
 - `e2e.mjs` **226 项**全过

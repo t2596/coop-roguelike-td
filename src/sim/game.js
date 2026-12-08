@@ -38,6 +38,11 @@ import {
   TOWER_TIER_MAX,
   FUSE_TIER,
   TOWER_SUPER,
+  RELICS,
+  RELIC_MAX,
+  RELIC_BOX,
+  REFORGE,
+  RARITY_LADDER,
   FUSION_CORE,
   FUSE_TIER_MAX,
   TOWER_CARD_COST_MUL,
@@ -649,6 +654,10 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
     this.corpses = [];
     /** 跨人融合请求队列（0.45.0 ��� §4.7 末）：[{ id, from, to, myId, theirId, recipe, until, state }] */
     this.fuseReq = [];
+    /** 遗物（0.46.0 · §6.7）：全队共享，最多 RELIC_MAX 个 */
+    this.relics = [];
+    /** 遗物匣的三选一（界面渲染用） */
+    this.pendingRelic = null;
     /** 幕间整备只给一次（0.41.0） */
     this.intermissionDone = false;
     /** 「滚雪球」连续达标波数 */
@@ -975,7 +984,8 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
    * 这两条都是为了防「战斗中拆解救命」和「拆完发现放不下」。
    */
   dismantle(towerId, pid = this.viewPid) {
-    if (this.phase !== 'prep') return fail('只能在备战阶段拆解');
+    /** 「拆解大师」（0.46.0）：不再要求备战阶段（空塔位仍然要） */
+    if (this.phase !== 'prep' && !this.hasRelic('master_salvage')) return fail('只能在备战阶段拆解');
     const t = this.towers.find((x) => x.id === towerId);
     if (!t) return fail('塔不存在');
     if (t.owner !== pid) return fail('只能拆自己的塔');
@@ -1107,6 +1117,97 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
     }
     // 只留最近的几条，别让数组无限增长
     if (this.fuseReq.length > 8) this.fuseReq = this.fuseReq.slice(-8);
+  }
+
+  /**
+   * 遗物（0.46.0 · §6.7 的 ④-d）：**规则级**改动，全队共享。
+   *
+   * 一次性效果（塔位 −1 / 价格 ×1.2 / 建塔 Lv2）在这里落地；
+   * 持续效果（利息无上限 / 漏怪扣钱 / 羁绊门槛 −1 / 备战加时）由各自的代码路径读 `hasRelic()`。
+   */
+  grantRelic(id) {
+    if (!RELICS[id]) return fail('未知遗物');
+    if (this.relics.length >= RELIC_MAX) return fail(`每局最多 ${RELIC_MAX} 个遗物`);
+    if (this.relics.includes(id)) return fail('已经有这个遗物了');
+    this.relics.push(id);
+    switch (id) {
+      case 'twin_pact':
+        for (const p of this.players) p.mods.build.slotCap = Math.max(1, p.mods.build.slotCap - 1);
+        break;
+      case 'fair_trade':
+        for (const p of this.players) p.mods.shop.priceMul *= 1.2;
+        break;
+      case 'flawless':
+        this.econMods.towerCostMul = (this.econMods.towerCostMul || 1) * 1.6;
+        break;
+      default:
+        break;
+    }
+    this.emit({ t: 'relic', id, name: RELICS[id].name });
+    return ok();
+  }
+
+  /** 全队共享的遗物判定 */
+  hasRelic(id) {
+    return this.relics.includes(id);
+  }
+
+  /** 商店「遗物匣」：开出三选一（`pendingRelic` 由界面渲染，选完调 `pickRelic`） */
+  openRelicBox() {
+    if (this.relics.length >= RELIC_MAX) return fail(`每局最多 ${RELIC_MAX} 个遗物`);
+    const pool = Object.keys(RELICS).filter((id) => !this.relics.includes(id));
+    if (!pool.length) return fail('没有可选的遗物了');
+    const picked = [];
+    const r = makeRng((this.seed ^ (this.tickCount + 0x9e3779b9)) >>> 0);
+    const rest = [...pool];
+    for (let i = 0; i < RELIC_BOX.choices && rest.length; i++) {
+      picked.push(rest.splice(Math.floor(r.next() * rest.length), 1)[0]);
+    }
+    this.pendingRelic = picked;
+    return ok({ choices: picked });
+  }
+
+  /** 从「遗物匣」的三选一里挑一个 */
+  pickRelic(id) {
+    if (!this.pendingRelic || !this.pendingRelic.includes(id)) return fail('这个遗物不在本次选项里');
+    this.pendingRelic = null;
+    return this.grantRelic(id);
+  }
+
+  /**
+   * 卡重铸（0.46.0 · §6.8）：两张**同稀有度**的已拥有卡 → 1 张**高一级**的随机卡。
+   *
+   * 代价是**1 次重随**、每局最多 3 次。为什么是「随机高一级」而不是自选：
+   * 自选会让它变成「不占选卡次数的定向补卡」，随机才保留肉鸽的运气成分（与秘卷同理）。
+   */
+  reforge(cardIdA, cardIdB, pid = this.viewPid) {
+    const p = this.players[pid];
+    if (!p) return fail('玩家不存在');
+    if (this.phase !== 'prep' && this.phase !== 'draft') return fail('只能在备战 / 选卡阶段重铸');
+    if (cardIdA === cardIdB) return fail('需要两张不同的卡');
+    const a = CARD_BY_ID[cardIdA];
+    const b = CARD_BY_ID[cardIdB];
+    if (!a || !b) return fail('未知卡牌');
+    if (!p.owned[cardIdA] || !p.owned[cardIdB]) return fail('只能重铸已拥有的卡');
+    if (a.rarity !== b.rarity) return fail('两张卡必须同稀有度');
+    const idx = RARITY_LADDER.indexOf(a.rarity);
+    if (idx < 0 || idx >= RARITY_LADDER.length - 1) return fail('传说卡不能再重铸');
+    if ((p.reforges || 0) >= REFORGE.max) return fail(`每局最多重铸 ${REFORGE.max} 次`);
+    if (p.rerolls <= 0) return fail('重铸要消耗 1 次重随');
+    const pool = CARDS.filter(
+      (c) => c.rarity === RARITY_LADDER[idx + 1] && (p.owned[c.id] || 0) < c.max && (!c.heroOnly || c.heroOnly === p.heroId) && c.dir !== 'forge',
+    );
+    if (!pool.length) return fail('没有可重铸出来的卡');
+    p.rerolls -= 1;
+    p.reforges = (p.reforges || 0) + 1;
+    p.owned[cardIdA] -= 1;
+    p.owned[cardIdB] -= 1;
+    if (p.owned[cardIdA] <= 0) delete p.owned[cardIdA];
+    if (p.owned[cardIdB] <= 0) delete p.owned[cardIdB];
+    const pick = this.rng.weighted(pool.map((c) => ({ w: this.rarityWeight(c), c }))).c;
+    this.applyCardTo(pid, pick.id);
+    this.emit({ t: 'reforge', id: pick.id, pid });
+    return ok({ card: pick.id });
   }
 
   /** 直接摆一座塔（拆解 / 跨人融合用）。**不扣钱** —— 钱已经在 `invested` 里记过了 */  addTower(type, slotId, level, invested, pid) {
@@ -1303,7 +1404,9 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
   }
 
   buildCost(type, pid = this.viewPid) {
-    return Math.round(TOWERS[type].cost * this.players[pid].mods.build.costMul);
+    /** 「无瑕」遗物（0.46.0）：建塔直接 Lv2，代价是造价 ×1.6 */
+    const relicMul = this.econMods.towerCostMul || 1;
+    return Math.round(TOWERS[type].cost * this.players[pid].mods.build.costMul * relicMul);
   }
 
   upgradeCost(t) {
@@ -1367,7 +1470,7 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       type,
       x: slot.x,
       y: slot.y,
-      level: 1,
+      level: this.hasRelic('flawless') ? 2 : 1,
       /** 融合层数（0.33.0）。P = level + fused；见 towerTier */
       fused: 0,
       cd: 0,
@@ -1602,7 +1705,8 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
         t.type = recipe;
         t.crafted = true;
         // forge 羁绊「熔铸」：配方融合的结果额外 +1 级
-        const bonus = this.forgeRecipeBonus(pid);
+        /** 「双生契约」（0.46.0）：配方融合额外 +1 级 */
+        const bonus = this.forgeRecipeBonus(pid) + (this.hasRelic('twin_pact') ? 1 : 0);
         if (bonus) t.level = Math.min(MAX_TOWER_LEVEL + 2, t.level + bonus);
       }
       t.invested += s.invested;
@@ -1627,7 +1731,8 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       p.fusionCores -= 1;
     }
     const i = this.towers.indexOf(s);
-    t.level = Math.min(MAX_TOWER_LEVEL + 2, Math.max(t.level, s.level) + 1);
+    /** 「双生契约」（0.46.0）：每次融合结果额外 +1 级 */
+    t.level = Math.min(FUSE_TIER_MAX, Math.max(t.level, s.level) + 1 + (this.hasRelic('twin_pact') ? 1 : 0));
     t.fused = (t.fused || 0) + 1;
     // 两座的投入都算在结果塔身上：出售时按累计投入返还，融合不该让玩家亏钱（§4.6）
     t.invested += s.invested;
@@ -2018,7 +2123,9 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
     for (const syn of SYNERGIES) {
       const n = counts[syn.tag] || 0;
       let tier = 0;
-      for (let i = 0; i < syn.tiers.length; i++) if (n >= syn.tiers[i].need) tier = i + 1;
+      // 「催化剂」（0.46.0）：所有羁绊门槛 −1
+      const needShift = this.hasRelic('catalyst') ? 1 : 0;
+      for (let i = 0; i < syn.tiers.length; i++) if (n >= Math.max(1, syn.tiers[i].need - needShift)) tier = i + 1;
       const prev = p.synergyTier[syn.tag] || 0;
       if (tier > prev) {
         for (let i = prev; i < tier; i++) syn.tiers[i].apply(this.viewOf(pid));
@@ -2206,6 +2313,10 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       /** 融合核心（0.44.0 · §4.6 的 ①-b）：Lv6 融合的材料 */
       case 'core':
         p.fusionCores = (p.fusionCores || 0) + (item.add || 1);
+        break;
+      /** 遗物匣（0.46.0 · §6.7）：开出三选一，选完调 `pickRelic` */
+      case 'relicbox':
+        this.openRelicBox();
         break;
       default:
         break;
@@ -2582,10 +2693,9 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
     const waveReward =
       Math.round((ec.waveBase + this.wave * ec.wavePerWave) * (ec.waveMul ?? 1)) +
       me.waveBonus;
-    const interest = Math.min(
-      Math.floor(this.gold * me.interestRate),
-      me.interestCap,
-    );
+    /** 「贪婪之眼」（0.46.0）：利息不再有上限 */
+    const rawInterest = Math.floor(this.gold * me.interestRate);
+    const interest = this.hasRelic('greedy_eye') ? rawInterest : Math.min(rawInterest, me.interestCap);
     const flawless = noLeak ? me.noLeakBonus : 0;
 
     // 辅助塔产金
@@ -2668,6 +2778,8 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       p.mods.hero.levelCapBonus += cfg.heroCapAdd;
       p.fusionCores = (p.fusionCores || 0) + cfg.fusionCores;
     }
+    /** 幕间整备送 1 个遗物（0.46.0 · §6.7）：三选一 */
+    if (this.relics.length < RELIC_MAX) this.openRelicBox();
     /** 利息上限 120（§10.7）：第二幕的钱更多，利息封顶要跟着抬，否则存钱流直接失效 */
     this.econMods.interestCap = Math.max(this.econMods.interestCap, cfg.interestCap);
     // 商店免费刷新一次（不算重随）
@@ -2682,7 +2794,9 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
 
   beginDraft() {
     this.phase = 'draft';
-    this.phaseTimer = this.playerCount > 1 ? COOP.draftTime : PHASE_TIME.draft;
+    /** 「时之沙」（0.46.0）：选卡窗口 +5 秒 */
+    const sand = this.hasRelic('sandglass') ? 5 : 0;
+    this.phaseTimer = (this.playerCount > 1 ? COOP.draftTime : PHASE_TIME.draft) + sand;
     for (const p of this.players) {
       p.draft = this.rollDraft(p.id);
       p.draftDone = false;
@@ -2785,7 +2899,8 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
   nextPrep() {
     this.wave += 1;
     this.phase = 'prep';
-    this.phaseTimer = PHASE_TIME.prep;
+    /** 「时之沙」（0.46.0）：备战 +10 秒 */
+    this.phaseTimer = PHASE_TIME.prep + (this.hasRelic('sandglass') ? 10 : 0);
     for (const p of this.players) {
       p.ready = false;
       p.draftDone = false;
@@ -4384,7 +4499,16 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
               (this.hasRule('toll') ? MAP_RULES.toll.leakMul : 1) *
               (taxAlive ? TAXMAN.leakMul : 1)
             : 0;
-        this.baseHp -= leakDmg;
+        /**
+         * 「亡者之书」（0.46.0）：漏怪**不扣基地血、改扣 15 金币**；金币不够才扣血。
+         * 它是「把血量压力换成经济压力」的规则改写 —— 和税关的「放行换钱」是同一类取舍。
+         */
+        if (this.hasRelic('book_of_dead') && leakDmg > 0 && this.gold >= 15) {
+          this.gold -= 15;
+          this.emit({ t: 'steal', x: m.x, y: m.y, amount: 15 });
+        } else {
+          this.baseHp -= leakDmg;
+        }
         /**
          * 收税官（0.39.0）：每漏一只怪自己加速 20%（封顶 2 倍）。
          * 它是「漏怪」的代价 —— 放着小怪不管，Boss 会越跑越快。

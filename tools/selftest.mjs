@@ -15,7 +15,7 @@ import {
   SHOP, SHOP_ITEMS, SHOP_ORDER, META, HEROES, HERO_ORDER, MAP_RULES, MAP_RULE_ORDER,
   HIDDEN_MAX_RANGE, SHIELD, EATER, SILENCER, THIEF,
   EXAMS, EXAM_ORDER, EXAM_WAVES, EXAM_SKELETON, EXAM_COUNT_MUL,
-  MAP_BOSSES, ALL_BOSSES, RECIPES, recipeKey, RECIPE_OPEN, BLUEPRINTS, TOWER_SUPER, FUSION_CORE,
+  MAP_BOSSES, ALL_BOSSES, RECIPES, recipeKey, RECIPE_OPEN, BLUEPRINTS, TOWER_SUPER, FUSION_CORE, RELICS, RELIC_MAX, RELIC_BOX, REFORGE,
   ACTS, actOf, INTERMISSION,
 } from '../src/sim/config.js';
 import {
@@ -516,7 +516,7 @@ section('大招与自动施放（0.14.0）');
   }
 
   // —— 协议 v4：开关要能被客户端发出来、也要能同步回来 ——
-  ok('协议版本 11', PROTOCOL_VERSION === 11, String(PROTOCOL_VERSION));
+  ok('协议版本 12', PROTOCOL_VERSION === 12, String(PROTOCOL_VERSION));
   ok('setAutoCast 在指令白名单里', COMMANDS.setAutoCast === 1);
   {
     const d = new Game({ seed: 1 });
@@ -2348,6 +2348,106 @@ section('结构向敌人与行为词条');
       '四只结构向怪的精灵都在画廊里',
       ['m_eater', 'm_silencer', 'm_thief', 'm_shielded'].every((k) => !!SPRITES[k]),
     );
+  }
+}
+
+// ───────────────────────── 遗物 / 卡重铸（0.46.0 · ④-d） ─────────────────────────
+section('遗物与卡重铸');
+{
+  ok('8 个遗物', Object.keys(RELICS).length === 8, String(Object.keys(RELICS).length));
+  ok('每个遗物都有规则与代价', Object.values(RELICS).every((r) => r.rule && r.cost));
+
+  const g = new Game({ seed: 1 });
+  ok('开局没有遗物', g.relics.length === 0);
+  ok('pin: 遗物最多 2 个', RELIC_MAX === 2);
+  const cap0 = g.mods.build.slotCap;
+  ok('拿到「双生契约」', g.grantRelic('twin_pact').ok);
+  ok('双生契约：塔位上限 −1', g.mods.build.slotCap === cap0 - 1, `${cap0} → ${g.mods.build.slotCap}`);
+  ok('同一个遗物不能拿两次', !g.grantRelic('twin_pact').ok);
+  ok('第二个遗物可以拿', g.grantRelic('book_of_dead').ok);
+  ok('第三个被拒（每局最多 2 个）', !g.grantRelic('catalyst').ok);
+
+  // 亡者之书：漏怪扣钱不扣血
+  {
+    const g2 = new Game({ seed: 2 });
+    g2.grantRelic('book_of_dead');
+    g2.wave = 3;
+    g2.phase = 'combat';
+    g2.spawnQueue = [];
+    g2.gold = 100;
+    const hp0 = g2.baseHp;
+    g2.events.length = 0;
+    g2.spawnMonster('grunt', g2.map.lanes[0].pathLen - 1);
+    g2.tick();
+    /** 漏怪会当场结算这一波，所以断言看事件而不是最终金币 */
+    const steal = g2.events.find((e) => e.t === 'steal' && e.amount === 15);
+    ok('亡者之书：漏怪扣 15 金币（有 steal 事件）', !!steal, JSON.stringify(g2.events.map((e) => e.t)));
+    ok('亡者之书：基地不掉血', g2.baseHp === hp0, `${hp0} → ${g2.baseHp}`);
+  }
+
+  // 无瑕：建塔直接 Lv2、造价 ×1.6
+  {
+    const g3 = new Game({ seed: 3 });
+    g3.gold = 9999;
+    const cost0 = g3.buildCost('arrow');
+    g3.grantRelic('flawless');
+    const cost1 = g3.buildCost('arrow');
+    ok('无瑕：造价 ×1.6', cost1 > cost0 * 1.5, `${cost0} → ${cost1}`);
+    g3.build(0, 'arrow');
+    ok('无瑕：建出来就是 Lv2', g3.towerAtSlot(0).level === 2, String(g3.towerAtSlot(0).level));
+  }
+
+  // 催化剂：羁绊门槛 −1
+  {
+    const g4 = new Game({ seed: 4 });
+    // 塞两张 wealth 卡，门槛 2 → 有催化剂时 1 张就够
+    g4.applyCardTo(0, 'greed_ring');
+    ok('没有催化剂时 1 张 wealth 不触发', (g4.players[0].synergyTier.wealth || 0) === 0);
+    const g5 = new Game({ seed: 4 });
+    g5.grantRelic('catalyst');
+    g5.applyCardTo(0, 'greed_ring');
+    ok('催化剂：1 张 wealth 就触发 2 档羁绊', (g5.players[0].synergyTier.wealth || 0) >= 1);
+  }
+
+  // 贪婪之眼：利息无上限
+  {
+    const g6 = new Game({ seed: 6 });
+    g6.grantRelic('greedy_eye');
+    g6.gold = 99999;
+    g6.wave = 3;
+    g6.phase = 'combat';
+    g6.spawnQueue = [];
+    g6.monsters = [];
+    g6.tick(); // endWave → 结算
+    ok('贪婪之眼：利息超过上限也能吃到', g6.lastSettle.interest > g6.econMods.interestCap, `${g6.lastSettle.interest} vs cap ${g6.econMods.interestCap}`);
+  }
+
+  // 遗物匣：三选一
+  {
+    const g7 = new Game({ seed: 7 });
+    const r = g7.openRelicBox();
+    ok('遗物匣开出 3 个候选', Array.isArray(g7.pendingRelic) && g7.pendingRelic.length === 3, JSON.stringify(g7.pendingRelic));
+    const pick = g7.pendingRelic[0];
+    ok('选一个就生效', g7.pickRelic(pick).ok && g7.relics.includes(pick));
+    ok('选完清空候选', g7.pendingRelic === null);
+  }
+
+  // —— 卡重铸 ——
+  {
+    const g8 = new Game({ seed: 8 });
+    g8.gold = 99999;
+    // 塞两张同稀有度的普通卡
+    g8.applyCardTo(0, 'sharp');
+    g8.applyCardTo(0, 'vigor');
+    const rerolls0 = g8.rerolls;
+    const owned0 = Object.keys(g8.owned).length;
+    const r = g8.reforge('sharp', 'vigor', 0);
+    ok('重铸成功', r.ok, r.msg || r.reason || '');
+    ok('消耗 1 次重随', g8.rerolls === rerolls0 - 1, `${rerolls0} → ${g8.rerolls}`);
+    ok('重铸计数 +1（记在玩家身上）', g8.players[0].reforges === 1, String(g8.players[0].reforges));
+    ok('两张原卡被消耗', !g8.owned.sharp && !g8.owned.vigor);
+    ok('拿到了一张高一级的卡', Object.keys(g8.owned).length === owned0 - 1, `${owned0} → ${Object.keys(g8.owned).length}`);
+    ok('不同稀有度不能重铸', !(g8.applyCardTo(0, 'lifeblood'), g8.reforge('lifeblood', 'deadly', 0)).ok);
   }
 }
 

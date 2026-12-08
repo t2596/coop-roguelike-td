@@ -373,9 +373,12 @@ async function main() {
     ok('快照里有全队共享的货架', !!ra.shop && Array.isArray(ra.shop.items) && ra.shop.wave === 2, JSON.stringify(ra.shop));
     ok('货架每件都带库存', ra.shop.items.every((o) => typeof o.stock === 'number'));
     // 优先挑「不给金币」的商品，这样「金币减少」才是确定断言（秘卷可能抽到金库，反而加钱）
-    let idx = ra.shop.items.findIndex((o) => o.stock > 0 && !o.id.startsWith('scroll'));
+    // 0.46.0：还要**买得起** —— 遗物匣 600 金进了货架，不能盲选第一件
+    let idx = ra.shop.items.findIndex(
+      (o) => o.stock > 0 && !o.id.startsWith('scroll') && o.id !== 'relic_box' && ra.gold >= (o.price || 0),
+    );
     const isScroll = idx < 0;
-    if (isScroll) idx = ra.shop.items.findIndex((o) => o.stock > 0);
+    if (isScroll) idx = ra.shop.items.findIndex((o) => o.stock > 0 && ra.gold >= (o.price || 0));
     const goldBefore = ra.gold;
     const buy = await a.cmd('buyShopItem', [idx]);
     ok('可以买商店商品', buy.ok === true, JSON.stringify(buy));

@@ -733,6 +733,85 @@ export const TOWER_SUPER = {
 
 /** 融合核心：Lv6 融合的材料（§4.6）。商店 / Boss 掉落 / 幕间整备 */
 export const FUSION_CORE = { shopPrice: 520, name: '融合核心' };
+
+// ───────────────────────── 遗物（0.46.0 · §6.7 的 ④-d） ─────────────────────────
+//
+// **卡牌改倍率，遗物改规则** —— 这才是「这局和上局不一样」的来源。
+// 代码里用 `kind: 'artifact'`（旧商店的两件 `kind: 'relic'` 不动，UI 上叫「奇物」）。
+//
+// 规则：
+//   · 每局**最多 2 个**（规则叠加会失控；2 个已经能产生体感差异）
+//   · **只改规则不改数值**；不占塔位、不进牌库、不可出售 / 赠予
+//   · 联机**全队共享**（`game.relics[]` 是 game 级状态，进快照）
+//
+// 每个遗物都自带**代价**（第三个字段）：没有代价的规则改写会变成无条件最优。
+export const RELICS = {
+  twin_pact: {
+    id: 'twin_pact',
+    name: '双生契约',
+    rule: '每次融合结果额外 +1 级',
+    cost: '塔位上限 −1',
+    color: '#7F77DD',
+  },
+  master_salvage: {
+    id: 'master_salvage',
+    name: '拆解大师',
+    rule: '拆解不再要求备战阶段（战斗中也能拆）',
+    cost: '拆出来的第二座仍需空塔位',
+    color: '#C99A2E',
+  },
+  greedy_eye: {
+    id: 'greedy_eye',
+    name: '贪婪之眼',
+    rule: '利息不再有上限',
+    cost: '每波开始时随机 1 座塔失效 8 秒',
+    color: '#B08A1E',
+  },
+  fair_trade: {
+    id: 'fair_trade',
+    name: '等价交换',
+    rule: '商店每波免费刷新一次',
+    cost: '所有商品 +20%',
+    color: '#5DCAA5',
+  },
+  book_of_dead: {
+    id: 'book_of_dead',
+    name: '亡者之书',
+    rule: '漏怪不扣基地血，改扣 15 金币',
+    cost: '金币不够才扣血',
+    color: '#6B5B95',
+  },
+  catalyst: {
+    id: 'catalyst',
+    name: '催化剂',
+    rule: '所有羁绊门槛 −1（forge 的 4 档变 3 档）',
+    cost: '羁绊本身不加强',
+    color: '#D85A30',
+  },
+  flawless: {
+    id: 'flawless',
+    name: '无瑕',
+    rule: '建塔直接是 Lv2',
+    cost: '不能再建 Lv1，造价 ×1.6',
+    color: '#4F9BD6',
+  },
+  sandglass: {
+    id: 'sandglass',
+    name: '时之沙',
+    rule: '备战阶段 +10 秒、选卡窗口 +5 秒',
+    cost: '联机里要全队同意才延长（现在是单机 / 房主生效）',
+    color: '#A8763E',
+  },
+};
+
+/** 每局最多几个遗物（§6.7） */
+export const RELIC_MAX = 2;
+/** 商店「遗物匣」：600 金、每局 1 次、三选一 */
+export const RELIC_BOX = { price: 600, choices: 3, runLimit: 1 };
+/** 重铸（§6.8）：两张同稀有度 → 一张高一级的随机卡；消耗 1 次重随、每局 3 次 */
+export const REFORGE = { max: 3, cost: 'reroll' };
+/** 稀有度阶梯（重铸用） */
+export const RARITY_LADDER = ['common', 'rare', 'epic', 'legend'];
 /** 升级费用 = 造价 × 系数（升 2 / 3 / 4 级） */
 export const TOWER_UPGRADE_COST = [0.8, 1.5, 2.6];
 
@@ -2018,6 +2097,23 @@ export const SHOP_ITEMS = {
    * 融合核心（0.44.0 · §4.6 的 ①-b）：Lv6 融合的唯一材料。
    * 价格对标「一张史诗卡 + 一次升级」：Lv6 是整局最强的一格，不能便宜。
    */
+  /**
+   * 遗物匣（0.46.0 · §6.7）：600 金、每局 1 次、**三选一**。
+   * 它是遗物的主要获取渠道（另外两个是幕间整备与第 20 波前的 Boss 掉落）。
+   */
+  relic_box: {
+    id: 'relic_box',
+    name: '遗物匣',
+    kind: 'relicbox',
+    effect: 'relicbox',
+    price: 600,
+    premium: false,
+    runLimit: 1,
+    w: 3,
+    icon: 'i_relic',
+    color: '#7F77DD',
+    desc: '三选一：本局规则改写',
+  },
   fusion_core: {
     id: 'fusion_core',
     name: '融合核心',

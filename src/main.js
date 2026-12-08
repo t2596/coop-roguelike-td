@@ -453,6 +453,16 @@ const actions = {
     dispatch('respondFuse', [reqId, accept]);
   },
 
+  /** 遗物（0.46.0 · §6.7）：从遗物匣里挑一个 */
+  pickRelic(id) {
+    dispatch('pickRelic', [id]);
+  },
+
+  /** 卡重铸（0.46.0 · §6.8）：两张同稀有度的卡换一张高一级的 */
+  reforge(a, b) {
+    dispatch('reforge', [a, b]);
+  },
+
   cast(id) {
     dispatch('cast', [id]);
   },

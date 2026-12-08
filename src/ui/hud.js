@@ -25,6 +25,7 @@ import {
   MODES,
   MODE_ORDER,
   MAP_RULES,
+  RELICS,
   actOf,
 } from '../sim/config.js';
 import { nextPrice } from '../meta/profile.js';
@@ -231,6 +232,9 @@ export class Hud {
       // 跨人融合（0.45.0 · §4.7 末）：发起 / 回应
       else if (act === 'requestFuse') a.requestFuse(Number(arg), Number(btn.dataset.arg2));
       else if (act === 'respondFuse') a.respondFuse(Number(arg), btn.dataset.arg2 === '1');
+      // 遗物 / 重铸（0.46.0）：遗物匣三选一、卡重铸
+      else if (act === 'pickRelic') a.pickRelic(arg);
+      else if (act === 'reforge') a.reforge(btn.dataset.arg2, btn.dataset.arg3);
       // 融合（0.33.0）：arg = 结果塔，arg2 = 材料塔（会被吞掉的那座）
       else if (act === 'fuse') a.fuse(Number(arg), Number(btn.dataset.arg2));
       else if (act === 'cast') a.cast(arg);
@@ -1093,9 +1097,11 @@ export class Hud {
 
   renderOwned(g) {
     const ids = Object.keys(g.owned);
+    /** 0.46.0：遗物 / 重铸也会改这块，所以要进签名 */
+    const relicsSig = (g.relics || []).join(',') + `|${g.reforges || 0}`;
     const sig =
       ids.map((id) => `${id}:${g.owned[id]}`).join(',') +
-      `|${g.rerolls}|${JSON.stringify(g.tagCount)}|${JSON.stringify(g.synergyTier)}`;
+      `|${g.rerolls}|${JSON.stringify(g.tagCount)}|${JSON.stringify(g.synergyTier)}|${relicsSig}`;
     this.put('owned', sig, () => {
       const chips = ids
         .map((id) => {
@@ -1123,9 +1129,33 @@ export class Hud {
       }).join('');
 
       this.el.ownedBadge.textContent = ids.length > 0 ? String(ids.length) : '';
+      /**
+       * 遗物（0.46.0 · §6.7）：**规则级**改动，写在这里而不是卡牌区 ——
+       * 玩家要能一眼看到「这局我的规则被改成了什么样」。
+       */
+      const relics = (g.relics || []).map((id) => {
+        const r = RELICS[id];
+        if (!r) return '';
+        return `<div class="relic"><b>${r.name}</b><span>${r.rule}</span><em>代价：${r.cost}</em></div>`;
+      }).join('');
+      /** 重铸（0.46.0 · §6.8）：找出两组同稀有度的卡，给一个自动挑选的按钮 */
+      const byRarity = {};
+      for (const id of ids) {
+        const c = CARD_BY_ID[id];
+        if (!c || c.dir === 'forge') continue;
+        (byRarity[c.rarity] = byRarity[c.rarity] || []).push(id);
+      }
+      const pairs = Object.entries(byRarity).filter(([r, list]) => list.length >= 2 && r !== 'legend');
+      const reforgeBtn = pairs.length
+        ? `<button class="btn" data-act="reforge" data-arg="${pairs[0][1][0]}" data-arg2="${pairs[0][1][0]}" data-arg3="${pairs[0][1][1]}"
+             ${g.rerolls <= 0 || (g.reforges || 0) >= 3 ? 'disabled' : ''}>重铸（${pairs[0][0]} → 高一级）</button>`
+        : '';
+
       this.el.owned.innerHTML = `
         <h3>已获得强化 <em>${ids.length} 种 · 重随 ${g.rerolls} 次</em></h3>
         ${ids.length ? `<div class="owned-list">${chips}</div>` : '<p class="hint">每波结束后三选一抽卡</p>'}
+        ${reforgeBtn ? `<div class="reforge-row">${reforgeBtn}<small>两张同稀有度 → 一张高一级（消耗 1 次重随，每局 3 次）</small></div>` : ''}
+        ${relics ? `<h3 style="margin-top:10px">遗物 <em>规则改写 · 全队共享</em></h3><div class="relic-list">${relics}</div>` : ''}
         <h3 style="margin-top:10px">协同羁绊 <em>不同卡牌各算 1 张</em></h3>
         <div class="syn-list">${syn}</div>
       `;
@@ -1203,11 +1233,27 @@ export class Hud {
       const act = actOf(showWave);
       const actTag = act.id === 2 ? ' · 第二幕' : '';
       const actLine = showWave === act.from && act.id === 2
-        ? `<p class="wave-act"><b>幕间整备</b> 塔位上限 +2 · 英雄等级上限 +5 · 融合核心 ×1</p>`
+        ? `<p class="wave-act"><b>幕间整备</b> 塔位上限 +2 · 英雄等级上限 +5 · 融合核心 ×1 · 遗物三选一</p>`
+        : '';
+      /**
+       * 遗物匣（0.46.0 · §6.7）：拿到遗物的那一刻必须让玩家自己挑 —— 规则改写是不可逆的，
+       * 替玩家选等于替玩家决定这局怎么玩。
+       */
+      const pending = g.pendingRelic || [];
+      const relicLine = pending.length
+        ? `<div class="relic-pick"><b>遗物：三选一</b>${pending
+            .map((id) => {
+              const r = RELICS[id];
+              return r
+                ? `<button class="btn" data-act="pickRelic" data-arg="${id}"><b>${r.name}</b><small>${r.rule}（代价：${r.cost}）</small></button>`
+                : '';
+            })
+            .join('')}</div>`
         : '';
       this.el.waveInfo.innerHTML = `
         <h3>${label} <em>第 ${showWave} 波${actTag}</em></h3>
         <div class="wave-tags">${tags}</div>
+        ${relicLine}
         ${actLine}
         ${examLine}
         ${ruleLine}
