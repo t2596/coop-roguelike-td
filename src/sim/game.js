@@ -62,7 +62,7 @@ import {
   SHOP_ITEMS,
   SHOP_ORDER,
 } from './config.js';
-import { createMap, coopMapDef, dist2, MAP_DEFS } from './map.js';
+import { createMap, coopMapDef, resolveMapDef, dist2, MAP_DEFS } from './map.js';
 import { CARDS, CARD_BY_ID, DIR_ORDER, SYNERGIES } from './cards.js';
 import { makeRng } from './rng.js';
 
@@ -103,6 +103,20 @@ function scaleEcon(econ, n) {
     wavePerWave: econ.wavePerWave * n,
     interestCap: econ.interestCap * n,
   };
+}
+
+/**
+ * 联机怪物生命倍率（0.31.0）：按 `ratio = 玩家数 / 路数` 在 `COOP.hpByRatio` 里插值。
+ * ratio ≤ 1（人 ≤ 路）返回 1 —— 那种情况下的难度由地图自己的 `hpMul` 表达。
+ * 表只有 1–4 的整数点，非整数（例如 3 人守 2 路 → 1.5）就在相邻两点之间线性插值。
+ */
+function coopHpFor(ratio) {
+  const key = Math.max(1, Math.min(4, ratio));
+  const lo = Math.floor(key);
+  const hi = Math.min(4, lo + 1);
+  const a = COOP.hpByRatio[lo] ?? 1;
+  const b = COOP.hpByRatio[hi] ?? a;
+  return a + (b - a) * (key - lo);
 }
 
 /** 个人 mods：英雄卡改 hero，塔卡改 tower / build，命运骰子改 draft */
@@ -293,12 +307,22 @@ function makePlayerStats() {
 
 function makePlayer(id, name, lane, map, econ, mode, bonusRerolls = 0, heroId = 'pyro') {
   const heroDef = HEROES[heroId] || HEROES.pyro;
+  /**
+   * 英雄出生点（0.31.0）：多人共守一路时，所有人会挤在同一个 `heroSpawn` 上，
+   * 所以按 pid 摊开成一个小方阵（0 号原位，1/2/3 号依次错开 24px）。
+   * 单人局 pid = 0 → 零偏移，单机行为与之前逐位相同。
+   */
+  const spawn0 = map.lanes[lane].heroSpawn;
+  const heroSpawn = {
+    x: spawn0.x + (id % 2) * 24,
+    y: spawn0.y + Math.floor(id / 2) * 26,
+  };
   return {
     id,
     name,
     /** 这名玩家选的英雄（HEROES 的 key）。对局中不会变。 */
     heroId: heroDef.id,
-    /** 守哪一路。只能在自己这一路建塔，但英雄可以跨路支援。 */
+    /** 「home lane」：只决定英雄出生点与界面显示。**0.31.0 起建塔不再受它限制**（塔位全队共享）。 */
     lane,
     /** 是否在线。掉线后英雄原地不动，该路仍由塔防守。 */
     online: true,
@@ -330,7 +354,7 @@ function makePlayer(id, name, lane, map, econ, mode, bonusRerolls = 0, heroId = 
     autoCast: true,
     /** 商店每局限购计数：itemId -> 该玩家已买次数（货架本身是全队共享的） */
     shopBought: {},
-    hero: makeHero(heroDef, map.lanes[lane].heroSpawn),
+    hero: makeHero(heroDef, heroSpawn),
     stats: makePlayerStats(),
     /** 卡牌 apply 用的作用域视图，惰性创建 */
     view: null,
@@ -419,42 +443,45 @@ export class Game {
       ? opts.heroes
       : names.map(() => opts.hero || 'pyro');
     this.heroIds = names.map((_, i) => (HEROES[heroes[i]] ? heroes[i] : 'pyro'));
-    /** 联机怪物生命倍率（1 人恒为 1，不影响单机平衡基线；Plus 自己用 mode.monsterHpMul） */
-    this.coopHpMul = COOP.hpMul[this.playerCount] ?? 1;
 
     /**
      * 地图实例。渲染层从 game.map 读，不要 import map.js 的常量。
      *
-     * 联机（人数 > 1）：按人数生成 N 路地图（`coopMapDef`），**忽略 opts.map** ——
-     *       人数 = 路数是联机的硬规则，地图由人数决定。
-     * 单机多路模式（Plus）：用**模式专用地图**（`mode.map`，0.22.0 起 `plus` 有自己的
-     *       「两路出怪、中间一个家」地图），同样忽略 opts.map。
-     * 其余单机：`opts.map` 覆盖模式默认地图（开始界面选图，0.13.0）；
-     *       非法 / 未传的 id 一律退回 `mode.map`，所以老调用方（服务器、balance.mjs、
-     *       老测试）不传就是不传，行为与之前逐位相同。
+     * **0.31.0：联机也是「一张地图、所有人一起守」**，人数和路数解耦：
+     *   · `opts.map` 可以是单机图（standard / serpent / crossroads / gauntlet）
+     *     也可以是多人专用大图（coop2 / coop3 / coop4，多路同时来怪）；
+     *   · 非法 / 未传 → 退回 `mode.map`（标准局就是 standard）。
+     * 单机多路模式（Plus）仍然强制用模式自己的地图（`mode.map`），忽略 `opts.map`。
      */
     const forcedMap = this.playerCount === 1 && this.mode.lanes > 1 ? this.mode.map : null;
-    this.mapId =
-      this.playerCount > 1
-        ? null
-        : MAP_DEFS[forcedMap]
-          ? forcedMap
-          : MAP_DEFS[opts.map]
-            ? opts.map
-            : this.mode.map;
-    this.map = this.playerCount > 1 ? createMap(coopMapDef(this.playerCount)) : createMap(this.mapId);
+    const wanted = forcedMap || opts.map;
+    const def = resolveMapDef(wanted);
+    this.mapId = def ? def.id : this.mode.map;
+    this.map = createMap(def || this.mode.map);
     /**
-     * 路数（0.22.0）= **地图的路数**。三种情况自然统一：
-     *   · 联机：地图按人数生成 → 路数 = 人数，这是联机的硬规则
-     *   · 单机 Plus：'plus' 地图本身就是 2 路 → 路数 = 2，**1 名玩家守 2 路**
-     *   · 其余单机：1 路
-     * 后面的「经济按路数放大」「基地血按路数放大」都用它而不是人数 —— 这两条本来就是为了
-     * 「每路一份标准资源、每路 20 点容错」，跟一座城由几个玩家操作无关。
+     * 路数 = **地图的路数**（和人数无关了）。
+     *   · 单机：地图就是 1 路（Plus 是 2 路）
+     *   · 联机：常见 1 路（4 个人守同一条路），选了大图就 2–4 路
+     * 「经济按人数放大、基地血按路数放大」——每名玩家一份资源，每条路一份容错。
      */
     this.laneCount = this.map.lanes.length;
 
-    /** 模式覆盖后的经济参数，按**路数**放大。标准局单人单路 = ECON。 */
-    this.econ = scaleEcon({ ...ECON, ...this.mode.econ }, this.laneCount);
+    /**
+     * 联机怪物生命倍率（0.31.0）：按「每人分到几条路」(ratio = 人数 / 路数) 查表插值。
+     * 1 人恒为 1；ratio ≤ 1（人 ≤ 路）也是 1 —— 几何难度写在地图的 hpMul 里。
+     */
+    const ratio = this.playerCount / this.laneCount;
+    this.coopHpMul = this.playerCount <= 1 ? 1 : coopHpFor(ratio);
+
+    /**
+     * 模式覆盖后的经济参数，按「要覆盖几份」放大 = `max(人数, 路数)`（0.31.0）。
+     * 直觉：每个人带一份预算，每条路也需要一份预算，取两者较大值 ——
+     *   · 单机 1 人 1 路 → ×1（标准局基线）
+     *   · 单机 Plus 1 人 2 路 → ×2（一个人要守两条路）
+     *   · 4 人共守 1 路 → ×4（四个人抢同一条路的塔位，钱得够）
+     *   · 2 人各守 1 路（2 路图）→ ×2
+     */
+    this.econ = scaleEcon({ ...ECON, ...this.mode.econ }, Math.max(this.playerCount, this.laneCount));
     // 局外成长：起始金币按「每人一份」加（联机共享池下就是 ×N，但联机目前不传 meta）
     if (this.meta?.startGoldBonus) {
       this.econ.startGold += this.meta.startGoldBonus * this.playerCount;
@@ -493,7 +520,11 @@ export class Game {
         makePlayer(
           i,
           name,
-          i,
+          /**
+           * 0.31.0：路数可能少于人数（4 个人守 1 路），所以「home lane」按取模分配 ——
+           * 只用来决定英雄出生点和界面上的「第几路」，**不再限制建塔位置**。
+           */
+          i % this.laneCount,
           this.map,
           this.econ,
           this.mode,
@@ -511,7 +542,7 @@ export class Game {
     this.wave = 1;
     /** 共享金币池 */
     this.gold = this.econ.startGold;
-    /** 共享基地血量：按人数放大，让每一路的容错与单机等价（见 CHANGELOG 0.7.0） */
+    /** 共享基地血量：按**路数**放大（每条路一份容错，和几个玩家无关；0.31.0 改） */
     this.baseHp = BASE_HP * this.laneCount;
 
     /** 每波词条缓存：wave -> { monsterType: [traitId] }。按波缓存以保证预告与实际一致 */
@@ -585,12 +616,17 @@ export class Game {
     return n;
   }
 
-  /** 该路当前是否处于「掉线补偿」状态：怪物生命 ×0.5 */
-  laneHpMul(lane) {
+  /**
+   * 掉线补偿（0.31.0 改）：共享地图之后没有「某一路的人」了，
+   * 所以改成「**所有人都掉线**超过宽限期」才把怪物生命压到 0.5 ——
+   * 一个人掉线时其他人还能补位，不该因此变简单。
+   */
+  laneHpMul() {
     if (this.playerCount <= 1) return 1;
-    const p = this.players[lane];
-    if (!p || p.online) return 1;
-    return this.time - p.offlineAt >= COOP.offlineGrace ? COOP.offlineHpMul : 1;
+    const anyOnline = this.players.some((p) => p.online);
+    if (anyOnline) return 1;
+    const offSince = Math.min(...this.players.map((p) => (p.offlineAt >= 0 ? p.offlineAt : this.time)));
+    return this.time - offSince >= COOP.offlineGrace ? COOP.offlineHpMul : 1;
   }
 
   // —— 以下是「当前视角玩家」的转发访问器，仅供单机 / 测试 / 渲染 / 界面使用 ——
@@ -834,8 +870,8 @@ export class Game {
     if (!p) return fail('玩家不存在');
     const slot = this.map.slotById(slotId);
     if (!slot) return fail('塔位不存在');
-    // 「一人一路」是**玩家**规则（联机），不是路数规则：单机多路（Plus，0.22.0）一人守所有路
-    if (this.playerCount > 1 && slot.lane !== p.lane) return fail('只能在自己那一路建塔');
+    // 0.31.0：联机改成「共享一张地图」后，**塔位是全队共享的** —— 谁都能在任何空塔位建塔，
+    // 先到先得。以前那条「只能在自己那一路建塔」的规则（会逼玩家各守一条道）已经删掉。
     if (!TOWERS[type]) return fail('未知的塔类型');
     // 解锁塔：没抽到对应的卡就不能建（服务器也会走这条校验，客户端藏按钮只是提前提示）
     if (!this.unlockedTowers(pid).includes(type)) return fail(`还没有解锁「${TOWERS[type].name}」`);
@@ -912,7 +948,6 @@ export class Game {
     if (t.owner !== pid) return fail('不能操作别人的塔');
     const slot = this.map.slotById(slotId);
     if (!slot) return fail('塔位不存在');
-    if (this.playerCount > 1 && slot.lane !== p.lane) return fail('只能挪到自己那一路的塔位');
     if (this.towerAtSlot(slotId)) return fail('该塔位已被占用');
     t.slot = slotId;
     t.lane = slot.lane;
@@ -1834,9 +1869,10 @@ export class Game {
       this.mode.monsterHpMul *
       this.coopHpMul *
       // 地图难度调节器（0.13.0）：几何对通关率的影响是刀刃式的（见 CHANGELOG 0.13.0），
-      // 所以每张地图自己带一个生命倍率把难度拉回目标带。标准局 / 联机地图恒为 1。
+      // 所以每张地图自己带一个生命倍率把难度拉回目标带。
+      // 0.31.0 起联机大图（coop2/3/4）也带 hpMul（它们从 COOP.hpMul 表下沉过来的几何难度）。
       this.map.hpMul *
-      this.laneHpMul(lane);
+      this.laneHpMul();
     const p = this.map.pointAt(lane, dist);
     const m = {
       id: this.nextId++,
@@ -2720,9 +2756,12 @@ export class Game {
         this.baseHp -= m.leak;
         this.waveLeaks += 1;
         this.stats.leaks += 1;
-        // 漏怪：共享基地血量，扣在守这一路的人头上（贡献记账）。
-        // 单机多路（Plus）没有 `players[1]`，所以记在 0 号玩家头上（0.22.0）。
-        const owner = this.players[m.lane] || this.players[0];
+        // 漏怪：共享基地血量，按贡献记账。
+        // 0.31.0：共享地图之后「哪一路漏的」不再对应某一名玩家（4 个人守 1 路），
+        // 所以路数少于人数时按怪物 id 轮流记，避免漏怪全压在 0 号头上（结算星尘按贡献分）。
+        const pin =
+          this.laneCount < this.playerCount ? m.id % this.playerCount : Math.min(m.lane, this.playerCount - 1);
+        const owner = this.players[pin] || this.players[0];
         if (owner) owner.stats.leaks += 1;
         this.emit({ t: 'leak', x: m.x, y: m.y, dmg: m.leak, monsterType: m.type, lane: m.lane });
         if (this.baseHp <= 0) {

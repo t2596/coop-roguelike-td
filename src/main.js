@@ -276,6 +276,13 @@ const actions = {
     sfx.play('click');
   },
 
+  /** 联机：把地图选择发给服务器（0.31.0，开局前有效，所有人共用这张图） */
+  pickRoomMap(id) {
+    if (!session || session.kind !== 'remote') return;
+    session.net.pickMap(id);
+    sfx.play('click');
+  },
+
   /** 打开 / 关闭「成长」面板（局外解锁） */
   openMeta() {
     hud.renderMeta(profile);
@@ -554,13 +561,15 @@ function joinRoom(room, spectate = false) {
       hud.renderRoom(lobby, session?.pid ?? -1, !!session?.spectator);
     },
     onInit(init) {
-      // 按服务器给的参数建一份**副本** Game；它只被快照覆盖，从不 tick
+      // 按服务器给的参数建一份**副本** Game；它只被快照覆盖，从不 tick。
+      // 0.31.0：地图也由服务器给（所有人共用一张图），副本必须用同一张。
       const spectator = init.you < 0;
       const replica = new Game({
         seed: init.seed,
         mode: init.mode,
         players: init.players,
         heroes: init.heroes,
+        map: init.map,
       });
       replica.viewPid = spectator ? 0 : init.you;
       if (!session || session.kind !== 'remote') {
@@ -845,13 +854,8 @@ canvas.addEventListener('click', (ev) => {
       sel.towerId = t.id;
       return;
     }
-    // 只能建自己那路的塔（服务器也会校验，这里只是提前给出提示）。
-    // 单机多路（Plus）是一个人守所有路，所以不提示（0.22.0）。
-    const s = g.map.slotById(slot);
-    if (g.playerCount > 1 && s.lane !== g.me.lane) {
-      hud.showNotice('只能在自己那一路建塔（英雄可以过去支援）');
-      return;
-    }
+    // 「建筑师」：已选中一座塔时，点空塔位 = 把它挪过去。
+    // 0.31.0：塔位全队共享，「只能建自己那路」的提示和拦截都删了（服务器也不再校验这条路）。
     if (sel.towerId && g.mods.build.architect && g.phase === 'prep' && !g.architectUsed) {
       // 「建筑师」：已选中一座塔时，点空塔位 = 把它挪过去
       const id = sel.towerId;

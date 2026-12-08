@@ -395,7 +395,7 @@ section('大招与自动施放（0.14.0）');
   }
 
   // —— 协议 v4：开关要能被客户端发出来、也要能同步回来 ——
-  ok('协议版本 5', PROTOCOL_VERSION === 5, String(PROTOCOL_VERSION));
+  ok('协议版本 6', PROTOCOL_VERSION === 6, String(PROTOCOL_VERSION));
   ok('setAutoCast 在指令白名单里', COMMANDS.setAutoCast === 1);
   {
     const d = new Game({ seed: 1 });
@@ -1804,8 +1804,10 @@ section('地图（数据驱动，CHANGELOG 0.5.0）');
   ok('非法地图 id 退回模式默认地图', new Game({ seed: 1, map: 'nope' }).map.id === 'standard');
   ok('非字符串地图 id 也退回默认', new Game({ seed: 1, map: 42 }).map.id === 'standard');
   ok('没传地图时就是模式默认地图', new Game({ seed: 1 }).map.id === MODES.standard.map);
-  ok('联机忽略地图选择（人数 = 路数）', new Game({ seed: 1, players: 2, map: 'serpent' }).map.id === 'coop2');
-  ok('标准局与联机地图的 hpMul 恒为 1（平衡基线不许动）', createMap('standard').hpMul === 1 && createMap(coopMapDef(4)).hpMul === 1 && new Game({ seed: 1 }).map.hpMul === 1);
+  ok('0.31.0：联机也吃地图选择（共享地图）', new Game({ seed: 1, players: 2, map: 'serpent' }).map.id === 'serpent');
+ok('联机也能选多人专用大图', new Game({ seed: 1, players: 2, map: 'coop3' }).map.id === 'coop3' && new Game({ seed: 1, players: 2, map: 'coop3' }).map.lanes.length === 3);
+  ok('单机图与标准局的 hpMul 恒为 1（平衡基线不许动）', createMap('standard').hpMul === 1 && new Game({ seed: 1 }).map.hpMul === 1);
+ok('多人专用大图自带几何 hpMul（0.31.0 从 COOP.hpMul 下沉）', coopMapDef(2).hpMul === 1.3 && coopMapDef(3).hpMul === 1.74 && coopMapDef(4).hpMul === 1.18);
   {
     // 地图难度倍率真的乘进了怪物生命（不是只写在数据里）
     const hpStd = new Game({ seed: 1 }).spawnMonster('grunt').hp;
@@ -2111,8 +2113,8 @@ section('联机：多玩家 / 分路 / 作用域 / 贡献');
     }
   })());
 
-  // —— 2 人局：2 路、共享池放大 ——
-  const g = new Game({ seed: 1, players: 2 });
+  // —— 2 人局：默认推荐「各守一路」的大图（coop2），共享池按**人数**放大 ——
+  const g = new Game({ seed: 1, players: 2, map: 'coop2' });
   ok('2 人局有 2 名玩家', g.players.length === 2);
   ok('2 人局地图 2 路', g.map.lanes.length === 2);
   ok('2 人局地图 960×1080（纵向堆叠）', g.map.w === 960 && g.map.h === 1080, `${g.map.w}×${g.map.h}`);
@@ -2124,12 +2126,37 @@ section('联机：多玩家 / 分路 / 作用域 / 贡献');
   ok('利息上限 ×2', g.econ.interestCap === ECON.interestCap * 2);
   ok('每波结算基数 ×2', g.econ.waveBase === ECON.waveBase * 2);
   ok('资源卡数值不缩放（池子已 ×N）', g.econDiv(300) === 300);
-  ok('基地血量 ×2（每路容错与单机等价）', g.baseHp === BASE_HP * 2 && g.baseHpMax === BASE_HP * 2, `baseHp=${g.baseHp}`);
-  ok('两名玩家各守一路', g.players[0].lane === 0 && g.players[1].lane === 1);
-  ok('英雄出生在各自那一路', g.players[1].hero.x === g.map.lanes[1].heroSpawn.x);
+  ok('基地血量 ×2（按路数，每路一份容错）', g.baseHp === BASE_HP * 2 && g.baseHpMax === BASE_HP * 2, `baseHp=${g.baseHp}`);
+  ok('两名玩家分到两条路（home lane）', g.players[0].lane === 0 && g.players[1].lane === 1);
+  ok(
+    '英雄出生在各自那一路（多人同路时按 pid 错开，不重叠）',
+    g.players[1].hero.x === g.map.lanes[1].heroSpawn.x + 24 && g.players[1].hero.y === g.map.lanes[1].heroSpawn.y,
+    `${g.players[1].hero.x},${g.players[1].hero.y} vs ${g.map.lanes[1].heroSpawn.x},${g.map.lanes[1].heroSpawn.y}`,
+  );
+  ok('人数 = 路数时不再额外加生命（几何难度已写进地图 hpMul）', g.coopHpMul === 1 && g.map.hpMul === 1.3, `${g.coopHpMul} / ${g.map.hpMul}`);
 
-  // —— 4 人局：2×2，奇数列镜像 ——
-  const g4 = new Game({ seed: 1, players: 4 });
+  // —— 0.31.0 新模型：所有人共守**一张**地图（这里 4 个人守标准局的单路图） ——
+  const shared = new Game({ seed: 1, players: 4, map: 'standard' });
+  ok('共守标准局：地图仍是 1 路', shared.map.lanes.length === 1 && shared.map.id === 'standard');
+  ok('共守：金币按人数 ×4（每人一份资源）', shared.gold === ECON.startGold * 4, `实际 ${shared.gold}`);
+  ok('共守：基地血按路数（不随人数膨胀）', shared.baseHp === BASE_HP, `baseHp=${shared.baseHp}`);
+  near('共守：怪物生命按「每人分到几条路」查表（4 人 1 路 → 3.5）', shared.coopHpMul, COOP.hpByRatio[4], 1e-9);
+  ok('共守：4 名玩家的英雄出生点互不重叠', new Set(shared.players.map((p) => `${p.hero.x},${p.hero.y}`)).size === 4);
+  ok(
+    '共守：塔位共享，谁都能在空位建塔（先到先得）',
+    shared.build(1, 'arrow', 3).ok && shared.towerAtSlot(1).owner === 3,
+  );
+  ok('共守：被别人占了的塔位建不了', !shared.build(1, 'arrow', 0).ok);
+  ok('共守：每个人仍受自己的塔位上限约束', (() => {
+    const c = new Game({ seed: 1, players: 2, map: 'standard' });
+    c.gold = 99999;
+    let n = 0;
+    for (const s of c.map.slots) if (c.build(s.id, 'arrow', 0).ok) n++;
+    return n === Math.min(ECON.baseSlotCap, c.map.slots.length);
+  })());
+
+  // —— 4 人局大图：2×2，奇数列镜像 ——
+  const g4 = new Game({ seed: 1, players: 4, map: 'coop4' });
   ok('4 人局地图 1920×1080', g4.map.w === 1920 && g4.map.h === 1080);
   ok('4 人局 4 路 52 塔位', g4.map.lanes.length === 4 && g4.map.slots.length === 52);
   const l0 = g4.map.lanes[0];
@@ -2137,11 +2164,11 @@ section('联机：多玩家 / 分路 / 作用域 / 贡献');
   ok('奇数列水平镜像（入口在右边缘外）', l1.path[0].x > g4.map.w, `x=${l1.path[0].x}`);
   ok('奇数列出口在地图中间', l1.base.x < g4.map.w / 2 + 60 && l1.base.x > 900, `x=${l1.base.x}`);
   ok('镜像不改变路径长度', Math.abs(l0.pathLen - l1.pathLen) < 0.5);
-  ok('4 人局生命倍率取 COOP.hpMul[4]', g4.coopHpMul === COOP.hpMul[4]);
-  ok('3 人局与 4 人局同尺寸', new Game({ seed: 1, players: 3 }).map.w === 1920);
+  ok('4 人局生命倍率：人数 = 路数 → 1（几何在 map.hpMul）', g4.coopHpMul === 1 && g4.map.hpMul === 1.18, `${g4.coopHpMul} / ${g4.map.hpMul}`);
+  ok('3 人局与 4 人局同尺寸', new Game({ seed: 1, players: 3, map: 'coop3' }).map.w === 1920);
 
   // —— 3 人局：T 形（上左 / 上右 / 下中） ——
-  const g3t = new Game({ seed: 1, players: 3 });
+  const g3t = new Game({ seed: 1, players: 3, map: 'coop3' });
   ok('3 人局 3 路 42 塔位（每路 14）', g3t.map.lanes.length === 3 && g3t.map.slots.length === 42, `${g3t.map.slots.length}`);
   const [tl0, tl1, tl2] = g3t.map.lanes;
   ok('T 形：两个门在上方两侧', tl0.path[0].x < 0 && tl0.path[0].y < 300 && tl1.path[0].x > g3t.map.w && tl1.path[0].y < 300);
@@ -2153,19 +2180,18 @@ section('联机：多玩家 / 分路 / 作用域 / 贡献');
   ok('T 形：三路长度差 < 5%（联机公平性）', Math.max(...g3t.map.lanes.map((l) => l.pathLen)) / Math.min(...g3t.map.lanes.map((l) => l.pathLen)) < 1.05);
   ok('3 人局没有空着的象限（每路 14 塔位）', g3t.map.lanes.every((l) => l.slots.length === 14));
   ok('3 人局地图 1920×1440', g3t.map.w === 1920 && g3t.map.h === 1440);
-  ok('3 人局生命倍率取 COOP.hpMul[3]', g3t.coopHpMul === COOP.hpMul[3]);
+  ok('3 人局生命倍率：人数 = 路数 → 1', g3t.coopHpMul === 1 && g3t.map.hpMul === 1.74, `${g3t.coopHpMul} / ${g3t.map.hpMul}`);
 
-  // —— 只能建自己那路 ——
+  // —— 塔位共享（0.31.0 删掉了「只能建自己那路」） ——
   const lane1Slot = g.map.lanes[1].slots[0].id;
-  ok('不能建别人那路的塔位', !g.build(lane1Slot, 'arrow', 0).ok);
-  ok('可以建自己那路的塔位', g.build(lane1Slot, 'arrow', 1).ok);
-  ok('建塔记在发起者名下', g.towerAtSlot(lane1Slot).owner === 1);
-  ok('不能升级别人的塔', !g.upgrade(g.towerAtSlot(lane1Slot).id, 0).ok);
-  ok('不能卖别人的塔', !g.sell(g.towerAtSlot(lane1Slot).id, 0).ok);
+  ok('0 号可以建到 1 号那一路的塔位（塔位共享）', g.build(lane1Slot, 'arrow', 0).ok);
+  ok('建塔记在发起者名下', g.towerAtSlot(lane1Slot).owner === 0);
+  ok('不能升级别人的塔', !g.upgrade(g.towerAtSlot(lane1Slot).id, 1).ok);
+  ok('不能卖别人的塔', !g.sell(g.towerAtSlot(lane1Slot).id, 1).ok);
   ok('共享金币池：建塔从同一个池子扣', g.gold === ECON.startGold * 2 - TOWERS.arrow.cost, `gold=${g.gold}`);
 
   // 塔位上限按人算
-  const cap = new Game({ seed: 1, players: 2 });
+  const cap = new Game({ seed: 1, players: 2, map: 'coop2' });
   cap.gold = 99999;
   let built0 = 0;
   for (const s of cap.map.lanes[0].slots) if (cap.build(s.id, 'arrow', 0).ok) built0++;
@@ -2174,7 +2200,7 @@ section('联机：多玩家 / 分路 / 作用域 / 贡献');
   ok('塔位上限按人计算（各 8 座）', built0 === ECON.baseSlotCap && built1 === ECON.baseSlotCap, `${built0}/${built1}`);
 
   // —— 卡牌作用域 ——
-  const sc = new Game({ seed: 1, players: 2 });
+  const sc = new Game({ seed: 1, players: 2, map: 'coop2' });
   sc.gold = 99999;
   // 用地图实际的塔位 id，不要写死 0 / 12（0.23.0 起每路 13 个塔位）
   const lane0Slot = sc.map.lanes[0].slots[0].id;
@@ -2214,17 +2240,19 @@ section('联机：多玩家 / 分路 / 作用域 / 贡献');
   // —— 每路都出完整一波 + 生命倍率 ——
   const solo2 = new Game({ seed: 1 });
   solo2.startCombat();
-  const duo = new Game({ seed: 1, players: 2 });
+  const duo = new Game({ seed: 1, players: 2, map: 'coop2' });
   duo.startCombat();
   ok('联机出怪队列 = 路数 × 单机', duo.spawnQueue.length === solo2.spawnQueue.length * 2, `${duo.spawnQueue.length} vs ${solo2.spawnQueue.length}`);
   ok('出怪队列每项都带 lane', duo.spawnQueue.every((s) => s.lane === 0 || s.lane === 1));
   ok('两路出怪数相同', duo.spawnQueue.filter((s) => s.lane === 0).length === duo.spawnQueue.filter((s) => s.lane === 1).length);
-  const mSolo = solo2.spawnMonster('grunt');
-  const mDuo = duo.spawnMonster('grunt');
-  near('联机怪物生命 = 单机 × COOP.hpMul[2]', mDuo.maxHp / mSolo.maxHp, COOP.hpMul[2]);
+  {
+    const mSolo = solo2.spawnMonster('grunt');
+    const mDuo = duo.spawnMonster('grunt');
+    near('联机怪物生命 = 单机 × 人数倍率 × 地图倍率', mDuo.maxHp / mSolo.maxHp, duo.coopHpMul * duo.map.hpMul);
+  }
 
   // —— 索敌按进度归一化（多路长度不同时不能按已走路程比） ——
-  const tg = new Game({ seed: 1, players: 2 });
+  const tg = new Game({ seed: 1, players: 2, map: 'coop2' });
   // 人为把第 1 路改短，模拟「各路长度不同」的地图
   tg.map.lanes[1].pathLen = 1000;
   const a = tg.spawnMonster('grunt', 900, 1, 0); // 进度 900/1770 ≈ 0.51
@@ -2276,7 +2304,7 @@ section('联机：多玩家 / 分路 / 作用域 / 贡献');
   ok('全员就绪立即开战', rd.phaseTimer === 0);
 
   // —— 贡献记账 ——
-  const ct = new Game({ seed: 1, players: 2 });
+  const ct = new Game({ seed: 1, players: 2, map: 'coop2' });
   const v0 = ct.spawnMonster('grunt', 100, 1, 0);
   const v1 = ct.spawnMonster('grunt', 100, 1, 1);
   ct.dealDamage(v0, 9999, 'phys', 'tower', 0);
@@ -2287,28 +2315,30 @@ section('联机：多玩家 / 分路 / 作用域 / 贡献');
   const rep = ct.contribution();
   ok('贡献占比合计为 1', Math.abs(rep.reduce((a, r) => a + r.share, 0) - 1) < 1e-9);
   ok('贡献高的人占比更高', rep[0].share > rep[1].share);
-  const lk = new Game({ seed: 1, players: 2 });
+  const lk = new Game({ seed: 1, players: 2, map: 'coop2' });
   lk.phase = 'combat';
   lk.spawnQueue = [];
   lk.spawnMonster('grunt', lk.map.lanes[1].pathLen - 1, 1, 1);
   lk.tick();
   ok('漏怪记在守那一路的人头上', lk.players[1].stats.leaks === 1 && lk.players[0].stats.leaks === 0);
 
-  // —— 掉线补偿 ——
-  const off = new Game({ seed: 1, players: 2 });
+  // —— 掉线补偿（0.31.0 改）：共享地图后没有「某一路上的人」，所以只有全员掉线才补偿 ——
+  const off = new Game({ seed: 1, players: 2, map: 'coop2' });
   off.setOnline(1, false);
-  ok('掉线宽限期内不补偿', off.laneHpMul(1) === 1);
+  ok('一个人掉线不补偿（其他人还能补位）', off.laneHpMul() === 1);
+  off.setOnline(0, false);
+  ok('全员掉线的宽限期内仍不补偿', off.laneHpMul() === 1);
   off.time = COOP.offlineGrace + 1;
-  ok('掉线超过宽限期后该路怪物生命 ×0.5', off.laneHpMul(1) === COOP.offlineHpMul);
-  ok('其他路不受影响', off.laneHpMul(0) === 1);
+  ok('全员掉线超过宽限期 → 怪物生命 ×0.5', off.laneHpMul() === COOP.offlineHpMul, String(off.laneHpMul()));
   off.setOnline(1, true);
-  ok('重连后补偿取消', off.laneHpMul(1) === 1);
-  const offSpawn = new Game({ seed: 1, players: 2 });
+  ok('有人回来立刻取消补偿', off.laneHpMul() === 1);
+  const offSpawn = new Game({ seed: 1, players: 2, map: 'coop2' });
+  const normal = offSpawn.spawnMonster('grunt', 0, 1, 0);
+  offSpawn.setOnline(0, false);
   offSpawn.setOnline(1, false);
   offSpawn.time = COOP.offlineGrace + 1;
-  const normal = offSpawn.spawnMonster('grunt', 0, 1, 0);
   const halved = offSpawn.spawnMonster('grunt', 0, 1, 1);
-  near('掉线路的怪物生命减半', halved.maxHp / normal.maxHp, COOP.offlineHpMul);
+  near('全员掉线时新刷的怪物生命减半', halved.maxHp / normal.maxHp, COOP.offlineHpMul);
 
   // —— 兼容访问器跟随视角 ——
   const vw = new Game({ seed: 1, players: 2 });

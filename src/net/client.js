@@ -161,6 +161,11 @@ export class NetClient {
     this.send({ t: 'hero', hero });
   }
 
+  /** 选地图（开局前，0.31.0）。服务器校验后广播大厅。 */
+  pickMap(map) {
+    this.send({ t: 'map', map });
+  }
+
   restart() {
     this.send({ t: 'restart' });
   }

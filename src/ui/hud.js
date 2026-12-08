@@ -27,7 +27,7 @@ import {
 } from '../sim/config.js';
 import { nextPrice } from '../meta/profile.js';
 import { CARD_BY_ID, DIR_NAME, SYNERGIES } from '../sim/cards.js';
-import { MAP_DEFS, MAP_ORDER, createMap } from '../sim/map.js';
+import { MAP_DEFS, MAP_ORDER, COOP_MAP_ORDER, resolveMapDef, createMap } from '../sim/map.js';
 // 图标直接用美术库生成真正的 <svg>：和画布上的角色是同一份路径数据
 import { SPRITES, svgMarkup, towerIcon } from '../render/art.js';
 
@@ -228,6 +228,7 @@ export class Hud {
       else if (act === 'pick-mode') a.pickMode(arg);
       else if (act === 'pick-map') a.pickMap(arg);
       else if (act === 'pick-room-hero') a.pickRoomHero(arg);
+      else if (act === 'pick-room-map') a.pickRoomMap(arg);
       else if (act === 'auto-cast') a.toggleAuto();
       else if (act === 'drawer') this.toggleDrawer(arg);
       else if (act === 'ready') a.ready();
@@ -533,7 +534,7 @@ export class Hud {
           <span class="team-dots">${dots}</span>
           <span class="th-chev">⌄</span>
         </button>
-        <p class="team-note">金币共享 · 只能建自己那路的塔</p>
+        <p class="team-note">金币共享 · 塔位共享（先到先得）</p>
         <div class="mate-list">${rows}</div>
       `;
     });
@@ -1284,7 +1285,7 @@ export class Hud {
             <i style="background:${color}"></i>
             <span class="nm">${s.name}${s.pid === myPid ? '（你）' : ''}</span>
             <span class="st ${s.online ? 'ok' : 'off'}">${s.online ? '在线' : '掉线'}</span>
-            <span class="lane">第 ${s.pid + 1} 路 · ${hero.name}</span>
+            <span class="lane">${hero.name}</span>
           </div>`;
       })
       .join('');
@@ -1295,7 +1296,29 @@ export class Hud {
     } else {
       this.el.roomHero.innerHTML = '';
     }
+    this.renderRoomMap(lobby.map || 'standard', lobby.started || spectator);
     $('btn-room-start').disabled = lobby.started || spectator;
+  }
+
+  /**
+   * 房间选地图（0.31.0）：所有人共用一张图，所以开局前谁都能改。
+   * 列表 = 4 张手工图 + 3 张多路大图（`COOP_MAP_ORDER`），后者会同时从多条路来怪。
+   */
+  renderRoomMap(current, locked) {
+    const box = $('room-map');
+    if (!box) return;
+    box.innerHTML = `
+      <span class="rm-label">地图</span>
+      ${COOP_MAP_ORDER.map((id) => {
+        const def = resolveMapDef(id);
+        const big = id.startsWith('coop');
+        const lanes = def ? def.lanes.length : 1;
+        return `<button class="map-chip ${id === current ? 'on' : ''} ${big ? 'big' : ''}"
+                  data-act="pick-room-map" data-arg="${id}" ${locked ? 'disabled' : ''}
+                  title="${big ? `多路大图：${lanes} 条路同时来怪` : '单路图'}">
+                  ${def ? def.name : id}${big ? `<i>${lanes} 路</i>` : ''}
+                </button>`;
+      }).join('')}`;
   }
 
   setSpeedLabel(speed) {

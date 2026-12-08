@@ -185,6 +185,16 @@ async function main() {
     const heroErr = await b.waitFor((m) => m.t === 'error' && m.reason.includes('英雄'), 4000, 'bad hero');
     ok('未知英雄被服务器拒绝', !!heroErr && heroErr.reason.includes('英雄'), JSON.stringify(heroErr));
 
+    // ───────────────────────── 房间选地图（0.31.0） ─────────────────────────
+    section('房间选地图');
+    ok('房间默认地图是标准单路', lobby.map === 'standard', String(lobby.map));
+    b.send({ t: 'map', map: 'coop2' });
+    const lobbyMap = await a.waitNew((m) => m.t === 'lobby' && m.map === 'coop2', 4000, 'lobby map');
+    ok('选地图会广播给整个房间', lobbyMap.map === 'coop2', JSON.stringify(lobbyMap.map));
+    b.send({ t: 'map', map: '不存在的地图' });
+    const mapErr = await b.waitFor((m) => m.t === 'error' && m.reason.includes('地图'), 4000, 'bad map');
+    ok('未知地图被服务器拒绝', !!mapErr && mapErr.reason.includes('地图'), JSON.stringify(mapErr));
+
     // ───────────────────────── 开局与快照 ─────────────────────────
     section('开局与快照');
     a.send({ t: 'start' });
@@ -193,10 +203,11 @@ async function main() {
     ok('双方都收到 init 且座位号正确', initA.you === 0 && initB.you === 1);
     ok('init 带玩家数与种子', initA.players === 2 && Number.isInteger(initA.seed));
     ok('init 带每个人的英雄', initA.heroes[0] === 'pyro' && initA.heroes[1] === 'ranger', JSON.stringify(initA.heroes));
+    ok('init 带上房间选的地图', initA.map === 'coop2' && initB.map === 'coop2', JSON.stringify([initA.map, initB.map]));
 
     // 客户端按 init 建一份**副本** Game，之后只灌快照，从不 tick
     const mkReplica = (init) => {
-      const g = new Game({ seed: init.seed, mode: init.mode, players: init.players });
+      const g = new Game({ seed: init.seed, mode: init.mode, players: init.players, map: init.map });
       g.viewPid = init.you;
       return g;
     };
@@ -228,18 +239,21 @@ async function main() {
     const bad6 = await a.cmd('buyShopItem', []);
     ok('新指令 buyShopItem 也要过参数个数校验', bad6.ok === false, JSON.stringify(bad6));
 
+    // 0.31.0：塔位全队共享 —— 谁都能在任何空塔位建塔（先到先得），不再有「自己那一路」
     const lane1Slot = ra.map.lanes[1].slots[0].id;
     const cross = await a.cmd('build', [lane1Slot, 'arrow']);
-    ok('不能建别人那路的塔（服务器拒绝）', cross.ok === false && cross.reason.includes('自己那一路'), JSON.stringify(cross));
+    ok('塔位共享：0 号也能建到 1 号那一路的塔位', cross.ok === true, JSON.stringify(cross));
 
     const mine = await a.cmd('build', [0, 'arrow']);
-    ok('建自己那路的塔成功', mine.ok === true, JSON.stringify(mine));
-    const theirs = await b.cmd('build', [lane1Slot, 'arrow']);
-    ok('队友建他自己那路成功', theirs.ok === true, JSON.stringify(theirs));
+    ok('建塔成功', mine.ok === true, JSON.stringify(mine));
+    const occupied = await b.cmd('build', [lane1Slot, 'arrow']);
+    ok('同一个塔位不能重复建（先到先得）', occupied.ok === false && occupied.reason.includes('占用'), JSON.stringify(occupied));
+    const theirs = await b.cmd('build', [ra.map.lanes[1].slots[1].id, 'arrow']);
+    ok('队友在别的空位建塔成功', theirs.ok === true, JSON.stringify(theirs));
 
     // 伪造 pid：消息里带 pid 字段不起作用，塔仍然记在发送者名下
     const fakeId = b.nextId++;
-    b.send({ t: 'cmd', id: fakeId, name: 'build', args: [ra.map.lanes[1].slots[1].id, 'arrow'], pid: 0 });
+    b.send({ t: 'cmd', id: fakeId, name: 'build', args: [ra.map.lanes[1].slots[2].id, 'arrow'], pid: 0 });
     await b.waitFor((m) => m.t === 'ack' && m.id === fakeId, 4000, 'fake ack');
 
     const poor = await a.cmd('upgrade', [999]);
@@ -253,7 +267,7 @@ async function main() {
     }
 
     await sleep(300);
-    ok('快照里塔的归属正确', ra.towers.length === 3 && ra.towers.filter((t) => t.owner === 1).length === 2, JSON.stringify(ra.towers.map((t) => [t.id, t.owner])));
+    ok('快照里塔的归属正确', ra.towers.length === 4 && ra.towers.filter((t) => t.owner === 1).length === 2, JSON.stringify(ra.towers.map((t) => [t.id, t.owner])));
     ok('副本上的塔属性读的是塔主的 mods', (() => {
       const t = ra.towers.find((x) => x.owner === 1);
       return ra.towerStats(t).dmg === rb.towerStats(t).dmg;
@@ -300,7 +314,7 @@ async function main() {
     await a.waitNew((m) => m.t === 'snap' && m.monsters.length >= 2, 6000, 'monsters');
     const lanes = new Set(ra.monsters.map((m) => m.lane));
     ok('两路都有怪物', lanes.has(0) && lanes.has(1), JSON.stringify([...lanes]));
-    ok('怪物血量按联机倍率放大', ra.monsters.every((m) => m.maxHp > 40 * (COOP.hpMul[2] - 0.01)), `min=${Math.min(...ra.monsters.map((m) => m.maxHp))}`);
+    ok('怪物血量按联机倍率放大', ra.monsters.every((m) => m.maxHp > 40 * (ra.coopHpMul - 0.01)), `min=${Math.min(...ra.monsters.map((m) => m.maxHp))}`);
     ok('英雄移动指令已生效', Math.abs(ra.hero.tx - 400) < 1 && Math.abs(ra.hero.ty - 200) < 1);
 
     // ───────────────────────── 选卡同步与赠卡 ─────────────────────────

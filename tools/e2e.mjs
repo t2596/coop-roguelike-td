@@ -1204,6 +1204,14 @@ async function main() {
     check('进入房间视图', (await cdp.hidden('#lobby-room-view')) === false);
     await cdp.shot('06-room');
 
+    // 0.31.0：房间选地图（默认标准单路）。这里选 2 路大图 —— 后面的坐标断言都基于它。
+    check('房间里有地图选择（4 张手工图 + 3 张多路大图）', (await cdp.count('#room-map [data-act="pick-room-map"]')) === 7);
+    check('默认选中标准单路', (await cdp.eval(`!!document.querySelector('#room-map [data-arg="standard"].on')`)) === true);
+    await cdp.clickEl('#room-map [data-arg="coop2"]');
+    await sleep(350);
+    check('选地图后高亮切过去', (await cdp.eval(`!!document.querySelector('#room-map [data-arg="coop2"].on')`)) === true);
+    await cdp.shot('06b-room-map');
+
     console.log('\n[8] 队友加入（Node 端 WS 客户端）');
     const mate = await new Peer('队友').connect();
     peers.push(mate);
@@ -1292,15 +1300,20 @@ async function main() {
       await cdp.text('#st-slots'),
     );
 
-    console.log('\n[11] 点别人那路的塔位 → 客户端提前提示');
+    console.log('\n[11] 塔位共享：也能建到另一条路上（0.31.0）');
     // 第 2 路 = 合流图的镜像路（坐标直接问地图生成器，不再按 +540 平移）
     const other = await cdp.toClient(MAP2, LANE2_SLOT1.x, LANE2_SLOT1.y);
     await cdp.click(other.x, other.y);
     await sleep(250);
-    const toast = await cdp.text('#toast');
-    check('提示「只能在自己那一路建塔」', toast.includes('自己那一路'), toast);
+    check('点另一条路的塔位会弹出建塔菜单（不再有「只能建自己那路」的限制）', (await cdp.hidden('#sec-context')) === false);
+    await cdp.clickEl('[data-act="build"][data-arg="arrow"]');
+    await mate.waitFor((m) => m.t === 'snap' && m.towers.length === 2, 5000, 'tower2');
     const snap2 = mate.lastSnap();
-    check('服务器上没有多出塔', snap2.towers.length === 1, `towers=${snap2.towers.length}`);
+    check('塔建在另一条路上、仍然记在 0 号名下', snap2.towers.some((t) => t.owner === 0 && t.lane === 1), JSON.stringify(snap2.towers.map((t) => [t.slot, t.lane, t.owner])));
+    // 先到先得：同一个塔位不能再建一次（塔位 id 从刚建的那座塔上读，不写死）
+    const builtSlot = (snap2.towers.find((t) => t.owner === 0 && t.lane === 1) || {}).slot;
+    const occupied = await mate.cmd('build', [builtSlot, 'arrow']);
+    check('同一个塔位不能重复建', occupied.ok === false && occupied.reason.includes('占用'), JSON.stringify(occupied));
 
     console.log('\n[12] 浏览器移动英雄 → 服务器生效');
     const g2 = await cdp.toClient(MAP2, 600, 300);

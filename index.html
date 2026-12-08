@@ -120,7 +120,7 @@
         <button id="btn-meta" class="btn big">成长</button>
       </div>
       <p class="dust" id="start-dust">星尘 0</p>
-      <p class="hint" style="margin-top:10px">联机地图按人数生成（2–4 人是多门合流图，终点同一座城）；多地图只影响单机。<code>node server/server.mjs</code></p>
+      <p class="hint" style="margin-top:10px">联机 = 所有人<b>共用一张地图</b>：房间里可以选图（4 张手工图 + 3 张多路大图），塔位全队共享。<code>node server/server.mjs</code></p>
     </div>
   </div>
 
@@ -159,6 +159,7 @@
         <div class="room-code">房间号 <b id="room-code">----</b></div>
         <div id="room-seats" class="seat-list"></div>
         <div id="room-hero" class="room-hero"></div>
+        <div id="room-map" class="room-map"></div>
         <p class="hint" id="room-msg">把房间号发给队友，全员到齐后点「开始」。</p>
         <div class="start-actions">
           <button id="btn-room-start" class="btn primary big">开始</button>

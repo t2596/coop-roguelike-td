@@ -12,6 +12,8 @@
 //   node tools/balance.mjs --verbose       # 打印单局过程
 //   node tools/balance.mjs --coop 2        # 联机：2 人合作（1–4），只跑 balanced 策略
 //   node tools/balance.mjs --coop 4 --runs 200
+//   node tools/balance.mjs --coop 4 --map standard --runs 200   # 4 个人一起守单路图
+//   node tools/balance.mjs --coop 2 --map coop3                # 2 个人守三路大图（更难）
 //   node tools/balance.mjs --map serpent   # 换地图（standard / serpent / crossroads / gauntlet）
 //   node tools/balance.mjs --only balanced --runs 150   # 只跑一个策略（调地图几何时快 6 倍）
 
@@ -30,7 +32,10 @@ const SEED0 = Number(arg('seed', 1000));
 const VERBOSE = args.includes('--verbose');
 /** >0 时跑联机合作模拟（人数 = 路数），不走下面的单机流程 */
 const COOP_N = Number(arg('coop', 0));
-/** 扫参用：临时覆盖 COOP.hpMul[n]，不改 config.js。例：--hpmul 1.0 */
+/**
+ * 扫参用：临时覆盖 `COOP.hpByRatio[n]`（「N 人守 1 路」时的生命倍率），不改 config.js。例：--hpmul 2.1
+ * 非整数 ratio（例如 3 人守 2 路 = 1.5）会在相邻两点之间插值，所以改一个点也会影响邻近场景。
+ */
 const HP_MUL_OVERRIDE = arg('hpmul', null);
 /**
  * 用哪个英雄跑（0.11.0 多英雄）。默认 pyro —— 它的数值一行没改，
@@ -440,10 +445,22 @@ function runOne(seed, strategy) {
 //   3. 英雄默认守自己那路（跨路支援是玩家技巧，基线里不假设）
 // 选卡沿用单机策略，只是把视角切到该玩家再调 aiDraft。
 
-function laneFreeSlot(game, lane) {
-  for (const s of slotScores(game.map)) {
+/**
+ * 找一个空塔位：**先自己那一路，再其他路**（0.31.0 塔位全队共享）。
+ *
+ * ⚠️ 以前只在「自己那一路」找。共享地图之后 3/4 个人守 1 路时，多出来的玩家
+ * 拿着钱却找不到空位 → 金币全烂在池子里，模拟出来的难度是假的
+ * （实测同一套数值 3 人 47% / 4 人 69%，就是因为 4 人反而多一个「会升级自己塔」的人）。
+ * 这是测量工具的 bug，不是游戏难度。
+ */
+function freeSlot(game, lane) {
+  const scores = slotScores(game.map);
+  for (const s of scores) {
     const slot = game.map.slotById(s.id);
     if (slot.lane === lane && !game.towerAtSlot(s.id)) return slot;
+  }
+  for (const s of scores) {
+    if (!game.towerAtSlot(s.id)) return game.map.slotById(s.id);
   }
   return null;
 }
@@ -452,14 +469,16 @@ function bestSupportSlotIn(game, pid) {
   const lane = game.players[pid].lane;
   let best = null;
   let bestN = 0;
+  // 配置位时同样允许跨路（0.31.0）；仍然优先自己那一路
   for (const s of game.map.slots) {
-    if (s.lane !== lane || game.towerAtSlot(s.id)) continue;
+    if (game.towerAtSlot(s.id)) continue;
     let n = 0;
     for (const t of game.towers) {
       if (t.owner === pid && Math.hypot(t.x - s.x, t.y - s.y) <= TOWERS.support.range) n += 1;
     }
-    if (n > bestN) {
-      bestN = n;
+    const bonus = s.lane === lane ? 0.25 : 0;
+    if (n + bonus > bestN) {
+      bestN = n + bonus;
       best = s;
     }
   }
@@ -482,7 +501,7 @@ function aiPrepFor(game, pid, strategy = 'balanced') {
   let guard = 0;
   while (game.towerCountOf(pid) < p.mods.build.slotCap && guard++ < 20) {
     const type = order[game.towerCountOf(pid) % order.length];
-    const slot = laneFreeSlot(game, p.lane);
+    const slot = freeSlot(game, p.lane);
     if (!slot) break;
     if (game.gold - game.buildCost(type) < reserve) break;
     if (!game.build(slot.id, type, pid).ok) break;
@@ -524,9 +543,9 @@ function aiHeroFor(game, pid) {
   game.cast('r', pid);
 }
 
-function runCoop(seed, strategy, n) {
+function runCoop(seed, strategy, n, mapId) {
   const names = Array.from({ length: n }, (_, i) => `P${i + 1}`);
-  const game = new Game({ seed, players: names, heroes: names.map(() => HERO_ID), boss: BOSS_ID });
+  const game = new Game({ seed, players: names, heroes: names.map(() => HERO_ID), boss: BOSS_ID, map: mapId });
   let guard = 0;
   while (game.phase !== 'victory' && game.phase !== 'defeat' && guard++ < 400000) {
     if (game.phase === 'prep') {
@@ -558,7 +577,13 @@ function runCoop(seed, strategy, n) {
 function runCoopMain() {
   const n = COOP_N;
   const strategy = 'balanced';
-  if (HP_MUL_OVERRIDE !== null) COOP.hpMul[n] = Number(HP_MUL_OVERRIDE);
+  if (HP_MUL_OVERRIDE !== null) COOP.hpByRatio[COOP_N] = Number(HP_MUL_OVERRIDE);
+  /**
+   * 联机默认用「人数 = 路数」的多人大图（coop2/3/4），这样能和 0.29.0 的旧基线直接对比；
+   * 想测「大家一起守一张单机图」就显式给 `--map standard` 之类。
+   */
+  const mapId = arg('map', `coop${Math.min(4, Math.max(2, n))}`);
+  const probe = new Game({ seed: SEED0, players: Array.from({ length: n }, (_, i) => `P${i + 1}`), map: mapId });
   const t0 = Date.now();
   let wins = 0;
   let waveSum = 0;
@@ -571,7 +596,7 @@ function runCoopMain() {
   const usage = {};
 
   for (let i = 0; i < RUNS; i++) {
-    const g = runCoop(SEED0 + i, strategy, n);
+    const g = runCoop(SEED0 + i, strategy, n, mapId);
     if (g.result === 'victory') wins++;
     waveSum += g.wave;
     hpSum += g.baseHp;
@@ -584,12 +609,13 @@ function runCoopMain() {
   }
 
   console.log(
-    `\n联机模拟：${RUNS} 局 × ${n} 人（${strategy} 策略），英雄 ${HERO_ID}，怪物生命倍率 ×${COOP.hpMul[n]}，` +
-      `基地 ${20 * n} 血，耗时 ${((Date.now() - t0) / 1000).toFixed(1)}s\n`,
+    `\n联机模拟：${RUNS} 局 × ${n} 人（${strategy} 策略），英雄 ${HERO_ID}，地图 ${mapId}（${probe.laneCount} 路），` +
+      `怪物生命 ×${probe.coopHpMul.toFixed(2)}（地图 ×${probe.map.hpMul}），` +
+      `基地 ${probe.baseHp} 血，耗时 ${((Date.now() - t0) / 1000).toFixed(1)}s\n`,
   );
   console.log(`通关率        ${((wins / RUNS) * 100).toFixed(1)}%`);
   console.log(`平均到达波次  ${(waveSum / RUNS).toFixed(2)} / 10`);
-  console.log(`平均剩余基地  ${(hpSum / RUNS).toFixed(1)} / ${20 * n}`);
+  console.log(`平均剩余基地  ${(hpSum / RUNS).toFixed(1)} / ${probe.baseHp}`);
   console.log(`平均时长      ${(timeSum / RUNS / 60).toFixed(1)} min`);
   // 人均指标：判断「资源是否按人数线性放大」最直接的证据。
   // 如果联机设计是对的，这三行在 1/2/3/4 人之间应该基本持平。
@@ -603,7 +629,7 @@ function runCoopMain() {
   }
   console.log('\n参考：单机 balanced 300 局通关率见 --only balanced --runs 300（0.17.0 实测 55.7%）。');
   console.log('联机人数越多每人分到的金币越少，但怪也更多路——目标是各人数通关率都在 45%–75%。');
-  console.log('偏离太多就调 src/sim/config.js 的 COOP.hpMul。\n');
+  console.log('偏离太多就调 src/sim/config.js 的 COOP.hpByRatio（或那张图的 hpMul）。\n');
 }
 
 // ═══════════════════════════ 单机主流程 ═══════════════════════════

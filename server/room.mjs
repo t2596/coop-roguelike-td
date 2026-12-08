@@ -15,6 +15,7 @@
 import { randomBytes } from 'node:crypto';
 import { Game } from '../src/sim/game.js';
 import { DT, HERO_ORDER } from '../src/sim/config.js';
+import { COOP_MAP_ORDER } from '../src/sim/map.js';
 import {
   PROTOCOL_VERSION,
   SNAPSHOT_EVERY,
@@ -39,6 +40,11 @@ export class Room {
   constructor(id, opts = {}) {
     this.id = id;
     this.mode = opts.mode || 'standard';
+    /**
+     * 联机地图（0.31.0）：所有人共用一张图。
+     * 4 张单机手工图 + 3 张多人专用大图（coop2/3/4，多路同时来怪）。
+     */
+    this.map = 'standard';
     this.speed = Number(opts.speed) > 0 ? Number(opts.speed) : 1;
     this.onEmpty = opts.onEmpty || (() => {});
     /** @type {{pid:number,name:string,token:string,conn:any,online:boolean}[]} */
@@ -122,6 +128,8 @@ export class Room {
       t: 'lobby',
       room: this.id,
       mode: this.mode,
+      /** 房主选的地图（0.31.0） */
+      map: this.map,
       started: this.started,
       ended: this.ended,
       seats: this.seats.map((s) => ({ pid: s.pid, name: s.name, online: s.online, hero: s.hero })),
@@ -144,6 +152,7 @@ export class Room {
       mode: this.mode,
       players: this.seats.map((s) => s.name),
       heroes: this.seats.map((s) => s.hero),
+      map: this.map,
     });
     for (const s of this.seats) {
       s.online = !!s.conn;
@@ -155,6 +164,8 @@ export class Room {
       protocol: PROTOCOL_VERSION,
       room: this.id,
       mode: this.mode,
+      /** 这一局的地图（0.31.0）：客户端建副本时必须用同一张，否则塔位 id / 路数全对不上 */
+      map: this.game.mapId,
       players: this.seats.length,
       seed: this.game.seed,
       /** 每名玩家的英雄（客户端建副本时要用它决定造型与技能） */
@@ -246,6 +257,19 @@ export class Room {
     if (this.started && !this.ended) return { ok: false, reason: '对局已经开始，不能换英雄' };
     if (!HERO_ORDER.includes(hero)) return { ok: false, reason: '未知的英雄' };
     seat.hero = hero;
+    this.broadcastLobby();
+    return { ok: true };
+  }
+
+  /**
+   * 选地图（0.31.0）。开局前谁都能改，和选英雄同一套规则。
+   * 只在 `COOP_MAP_ORDER` 里选：4 张手工图 + 3 张多路大图。
+   */
+  pickMap(seat, map) {
+    if (!seat) return { ok: false, reason: '还没有加入房间' };
+    if (this.started && !this.ended) return { ok: false, reason: '对局已经开始，不能换地图' };
+    if (!COOP_MAP_ORDER.includes(map)) return { ok: false, reason: '未知的地图' };
+    this.map = map;
     this.broadcastLobby();
     return { ok: true };
   }

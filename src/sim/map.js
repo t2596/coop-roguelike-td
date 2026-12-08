@@ -449,13 +449,24 @@ const COOP3_STEM_LANE = {
  *
  * 现在所有人数都是**一个门一座城**（`base` 全写成中央坐标，渲染层按坐标去重只画一座城堡）。
  *
- * ⚠️ 塔位覆盖率 / 路径长度都变了，所以 `COOP.hpMul` 必须重扫（CHANGELOG 0.23.0 / 0.24.0 有数据）。
+ * **0.31.0 起这张图不再「按人数生成」**：联机是「所有人在同一张图上」，这几张图变成
+ * 联机房间可以选的「多人专用大图」（`COOP_MAP_ORDER`），2 个人也能选 4 路图（更难）。
+ * 每张图自带 `hpMul`：那是**几何难度**（路越长，每座塔开火时间越长 → 要抬生命）。
+ * 旧的 `COOP.hpMul` 表（1.30 / 1.74 / 1.18）就下沉到这里，所以「人数 = 路数」的满员局
+ * 数值与 0.29.0 完全一致；人数和路数不相等时由 `Game` 的公式补（见 config.js 的 COOP.hpBase / hpExp）。
  *
- * @param {number} n 玩家数（1–4）
+ * @param {number} n 路数（1–4）
  */
 export function coopMapDef(n) {
-  if (n === 1) return { ...MAP_DEFS.standard, id: 'coop1', name: '合作 1 路' };
-  if (n === 2) return { ...MAP_DEFS.plus, id: 'coop2', name: '合作 2 路' };
+  /**
+   * 几何难度（0.31.0 从 `COOP.hpMul` 下沉到这里）。
+   * 2 人图就是 Plus 的合流图（两路 1995px + 合流位，塔能打隔壁路）→ 1.30；
+   * 3 人 T 形每路 3100px（开火时间长了 1.6 倍）→ 1.74；
+   * 4 人四象限每路 1910px、各守一角 → 1.18。
+   */
+  const geoHp = { 1: 1, 2: 1.3, 3: 1.74, 4: 1.18 }[n] ?? 1;
+  if (n === 1) return { ...MAP_DEFS.standard, id: 'coop1', name: '合作 1 路', hpMul: geoHp };
+  if (n === 2) return { ...MAP_DEFS.plus, id: 'coop2', name: '合作 2 路', hpMul: geoHp };
 
   /** 把一个「格子内的路」搬到全局坐标，并按需镜像；出口统一写成中央城堡 */
   const place = (lane, ox, oy, cellW, cellH, cx, cy, mirrorX = false, mirrorY = false) => {
@@ -482,6 +493,7 @@ export function coopMapDef(n) {
       name: '合作 3 路（T 形）',
       w: W,
       h: H,
+      hpMul: geoHp,
       lanes: [
         place(COOP3_ARM_LANE, 0, 0, CW, CH, cx, cy),
         place(COOP3_ARM_LANE, CW, 0, CW, CH, cx, cy, true),
@@ -507,7 +519,23 @@ export function coopMapDef(n) {
     );
   }
 
-  return { id: `coop${n}`, name: `合作 ${n} 路`, w: W, h: H, lanes };
+  return { id: `coop${n}`, name: `合作 ${n} 路`, w: W, h: H, lanes, hpMul: geoHp };
+}
+
+/**
+ * 联机房间可选的地图（0.31.0）：4 张单机手工图 + 3 张多人专用大图。
+ * 单机选图只用 `MAP_ORDER`（4 张），这里多出来的是「多路同时来怪」的大战场。
+ */
+export const COOP_MAP_ORDER = ['standard', 'serpent', 'crossroads', 'gauntlet', 'coop2', 'coop3', 'coop4'];
+
+/**
+ * 按 id 取地图定义（单机图 + 联机大图统一入口）。
+ * `coop2/3/4` 走 `coopMapDef(n)`，其余走 `MAP_DEFS`。未知 id 返回 null（调用方决定怎么兜底）。
+ */
+export function resolveMapDef(id) {
+  const m = /^coop([1-4])$/.exec(String(id || ''));
+  if (m) return coopMapDef(Number(m[1]));
+  return MAP_DEFS[id] || null;
 }
 
 /**

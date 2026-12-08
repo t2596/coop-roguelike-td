@@ -1160,6 +1160,53 @@ html, body {
 .room-hero { margin-top: 10px; }
 .room-hero h3 { margin: 0 0 2px; }
 
+/* ───────── 房间选地图（0.31.0）：所有人共用一张图 ───────── */
+
+.room-map {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 4px;
+}
+.room-map .rm-label {
+  color: var(--text-hint);
+  font-size: 12px;
+  margin-right: 2px;
+}
+.map-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: border-color 0.12s, background 0.12s;
+}
+.map-chip:hover:not(:disabled) { border-color: #b5d4f4; background: #f4f9ff; }
+.map-chip.on { border-color: var(--accent); background: #eaf3fd; box-shadow: 0 0 0 1px var(--accent) inset; }
+/* 多路大图：标一下「几条路同时来怪」，免得有人以为和单路图一样好守 */
+.map-chip.big { border-style: dashed; }
+.map-chip.big.on { border-style: solid; }
+.map-chip i {
+  font-style: normal;
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: #fcebeb;
+  color: #a32d2d;
+}
+.map-chip:disabled { opacity: 0.55; cursor: not-allowed; }
+/* 房间底部那句提示和按钮之间留一点缝（0.31.0 加了地图选择之后变挤了） */
+#room-msg { margin: 6px 0 12px; }
+
 /* ───────── 地图选择（0.13.0） ───────── */
 
 .start-sheet { max-width: 660px; }

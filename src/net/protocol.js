@@ -19,11 +19,13 @@
 // 而不是拿着「少一个字段」的副本继续跑（那种不一致最难查）。
 /**
  * 协议版本。
- * v5（0.30.0）：monsters[] 多了 `bornAt` / `summonTimer` / `blinkTimer` ——
+ * v6（0.31.0）：联机改成「所有人共用一张地图」——`init` 带 `map`，大厅消息也带 `map`；
+ *   客户端建副本时必须用同一张图，否则塔位 id 与路数全对不上。
+ * v5（0.30.0）：monsters[] 多了 `bornAt` / `summonTimer` / `blinkTimer`。
  *   前两个给「出场缩放」「召唤前的卵囊发光」用，后一个给「瞬移前的塌缩预告」用。
  *   都是纯表现/预告字段，服务端仍是唯一权威，客户端只读。
  */
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
 
 /** 服务器逻辑帧率（tick/s），与 sim 的 DT 对应 */
 export const TICK_RATE = 20;

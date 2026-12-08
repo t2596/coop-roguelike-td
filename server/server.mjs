@@ -259,6 +259,16 @@ function handleConn(conn) {
         return;
       }
 
+      case 'map': {
+        if (!ctx.room || !ctx.seat) {
+          send(conn, { t: 'error', reason: '还没有加入房间' });
+          return;
+        }
+        const r = ctx.room.pickMap(ctx.seat, msg.map);
+        if (!r.ok) send(conn, { t: 'error', reason: r.reason });
+        return;
+      }
+
       case 'start': {
         if (!ctx.room || !ctx.seat) {
           send(conn, { t: 'error', reason: '还没有加入房间' });
