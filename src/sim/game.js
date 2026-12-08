@@ -65,6 +65,9 @@ import {
   SHOP_ITEMS,
   SHOP_ORDER,
   MAP_RULES,
+  RECIPES,
+  recipeKey,
+  RECIPE_OPEN,
   BOSS_PHASES,
   ALL_BOSSES,
   NECRO,
@@ -891,9 +894,16 @@ export class Game {
         ? def.aoe * (lv3?.aoeMul ?? 1) * mt.cannonRadiusMul
         : 0,
       slow: def.slow
-        ? Math.min(0.8, def.slow + lv * 0.05 + mt.iceSlowBonus)
+        ? Math.min(
+            // 霜矢塔的「P≥3 减速上限 50%」是**封顶值**（§4.7）：没到 P3 只能到 40%
+            def.id === 'frostarrow' && lv3?.slowCap ? lv3.slowCap : 0.8,
+            def.slow + lv * 0.05 + mt.iceSlowBonus,
+          )
         : 0,
       slowDur: def.slowDur ? def.slowDur + mt.iceSlowDurBonus : 0,
+      /** 对 Boss / 精英的伤害倍率（攻城炮用；其它塔 0 = 没有加成） */
+      bossMul: def.bossMul || 0,
+      eliteMul: def.eliteMul || 0,
       // 毒伤倍率在 applyPoison 里统一乘，这里不要重复乘
       poisonDps: def.poisonDps ? def.poisonDps * TOWER_LEVEL_MUL[lv] : 0,
       poisonStacks: def.poisonStacks
@@ -1098,6 +1108,37 @@ export class Game {
   }
 
   /**
+   * 跨类配方（0.40.0 · §4.7）：两座**不同类型、同等级**的塔能融出哪座配方塔。
+   * 返回 `null` 表示不能配方融合。三条限制：
+   *   · 配方塔**不能再配方**（只能同类融合）—— 否则组合数会爆炸；
+   *   · 配方必须在 `RECIPE_OPEN` 里（其余几条要靠锻造卡的图纸解锁，§6.6）；
+   *   · 两座塔必须同等级（和同类融合一致）。
+   */
+  recipeFor(a, b) {
+    if (!a || !b || a === b) return null;
+    if (TOWERS[a]?.crafted || TOWERS[b]?.crafted) return null;
+    const id = RECIPES[recipeKey(a, b)];
+    return id && RECIPE_OPEN.includes(id) ? id : null;
+  }
+
+  /**
+   * 可以**配方融合**进 `t` 的己方塔（不同类型、同等级、能配对）。
+   * 与 `fusePartners` 分开是因为 UI 要把两类按钮写清楚（一个「同类融合」、一个「配方融合」），
+   * 而且配方融合**不可拆解**，玩家必须知道自己在做哪一种。
+   */
+  recipePartners(t, pid = this.viewPid) {
+    if (!t || t.owner !== pid) return [];
+    const out = [];
+    for (const x of this.towers) {
+      if (x === t || x.owner !== pid) continue;
+      if (x.level !== t.level) continue;
+      const id = this.recipeFor(t.type, x.type);
+      if (id) out.push({ tower: x, recipe: id });
+    }
+    return out;
+  }
+
+  /**
    * 融合预览（UI 与 AI 共用）：融合前的总倍率 → 融合后的倍率、亏损比例、能腾出的塔位、
    * 会不会提前拿到质变。**必须把亏损写出来**（§4.6）：
    * 不写的话玩家会以为融合是纯增益，然后抱怨「我的输出怎么掉了」。
@@ -1146,8 +1187,31 @@ export class Game {
     const s = this.towers.find((x) => x.id === otherId);
     if (!t || !s) return fail('塔不存在');
     if (t.owner !== pid || s.owner !== pid) return fail('只能融合自己的塔');
-    if (t.type !== s.type) return fail('同类融合需要两座同类型的塔');
-    if (t.level !== s.level) return fail('同类融合需要两座同等级的塔');
+    if (t.level !== s.level) return fail('融合需要两座同等级的塔');
+
+    /**
+     * 配方融合（0.40.0 · §4.7）：**不同类型 + 同等级** → 结果塔变成配方塔。
+     * 与同类融合的区别：**不变等级、不加融合层**（配方是换形态，不是升级），而且**不可拆解**。
+     * 两座的投入仍然并到结果塔身上，所以出售不会变亏。
+     */
+    if (t.type !== s.type) {
+      const recipe = this.recipeFor(t.type, s.type);
+      if (!recipe) return fail('这两座塔不能配方融合');
+      const i = this.towers.indexOf(s);
+      const from = [t.type, s.type];
+      t.type = recipe;
+      t.crafted = true;
+      t.invested += s.invested;
+      this.towers.splice(i, 1);
+      this.stats.fuses = (this.stats.fuses || 0) + 1;
+      this.emit({
+        t: 'fuse', x: t.x, y: t.y, x2: s.x, y2: s.y, towerType: t.type,
+        level: t.level, fused: t.fused || 0, tier: this.towerTier(t), pid,
+        crafted: recipe, from,
+      });
+      return ok();
+    }
+
     if (this.fuseResultLevel(t) === 0) return fail('已到阶位上限，不能再融合');
     const i = this.towers.indexOf(s);
     t.level += 1;
@@ -3008,6 +3072,48 @@ export class Game {
   towerAttack(t, st, def, target) {
     const pid = t.owner ?? 0;
     const mt = this.players[pid].mods.tower;
+
+    /**
+     * 配方塔（0.40.0 · §4.7）：每条配方一个**动词**，不是 A + B 的数值相加。
+     * 放在最前面，和上面三座基础塔的分支并列 —— 它们的行为与源塔不同，不能复用分支。
+     */
+    if (t.type === 'frostarrow') {
+      // 霜矢塔：把控制绑在输出上（箭的射速 + 冰的减速）
+      this.emit({ t: 'tracer', x1: t.x, y1: t.y, x2: target.x, y2: target.y, kind: 'ice' });
+      this.dealDamage(target, st.dmg, 'phys', 'tower', pid);
+      if (!target.dead) this.applySlow(target, st.slow, st.slowDur, pid);
+      return;
+    }
+    if (t.type === 'plaguecannon') {
+      // 瘟疫炮：毒从「单体叠层」变「群体」—— 爆炸范围内每只都挂一层
+      this.emit({ t: 'tracer', x1: t.x, y1: t.y, x2: target.x, y2: target.y, kind: 'shell' });
+      this.emit({ t: 'boom', x: target.x, y: target.y, r: st.aoe, kind: 'poison' });
+      const r2 = st.aoe * st.aoe;
+      for (const m of this.monsters) {
+        if (m.dead || m.flying) continue;
+        if (dist2(m.x, m.y, target.x, target.y) > r2) continue;
+        this.dealDamage(m, st.dmg, 'phys', 'tower', pid);
+        if (!m.dead) this.applyPoison(m, st.poisonDps, st.poisonStacks, def.poisonDur, pid);
+      }
+      return;
+    }
+    if (t.type === 'siege') {
+      // 攻城炮：一座塔覆盖两段路（超远单体 + 小范围溅射，对 Boss / 精英加成）
+      const md = MONSTERS[target.type];
+      let dmg = st.dmg;
+      if (md.boss) dmg *= st.bossMul || 1;
+      else if (md.elite) dmg *= st.eliteMul || 1;
+      this.emit({ t: 'tracer', x1: t.x, y1: t.y, x2: target.x, y2: target.y, kind: 'sniper', boss: !!md.boss });
+      this.emit({ t: 'boom', x: target.x, y: target.y, r: st.aoe, kind: 'shell' });
+      const r2 = st.aoe * st.aoe;
+      for (const m of this.monsters) {
+        if (m.dead || m.flying) continue;
+        if (dist2(m.x, m.y, target.x, target.y) > r2) continue;
+        this.dealDamage(m, dmg, 'phys', 'tower', pid);
+      }
+      return;
+    }
+
     if (t.type === 'arrow') {
       const targets = [target];
       if (mt.arrowDouble) {

@@ -15,7 +15,7 @@ import {
   SHOP, SHOP_ITEMS, SHOP_ORDER, META, HEROES, HERO_ORDER, MAP_RULES, MAP_RULE_ORDER,
   HIDDEN_MAX_RANGE, SHIELD, EATER, SILENCER, THIEF,
   EXAMS, EXAM_ORDER, EXAM_WAVES, EXAM_SKELETON, EXAM_COUNT_MUL,
-  MAP_BOSSES, ALL_BOSSES,
+  MAP_BOSSES, ALL_BOSSES, RECIPES, recipeKey, RECIPE_OPEN,
 } from '../src/sim/config.js';
 import {
   emptyProfile, loadProfile, saveProfile, normalizeProfile,
@@ -2311,6 +2311,111 @@ section('结构向敌人与行为词条');
       '四只结构向怪的精灵都在画廊里',
       ['m_eater', 'm_silencer', 'm_thief', 'm_shielded'].every((k) => !!SPRITES[k]),
     );
+  }
+}
+
+// ───────────────────────── 跨类配方（0.40.0 · §4.7） ─────────────────────────
+section('跨类配方融合');
+{
+  ok('配方表：箭 + 冰 → 霜矢塔', RECIPES[recipeKey('arrow', 'ice')] === 'frostarrow');
+  ok('配方表：键与顺序无关', recipeKey('ice', 'arrow') === recipeKey('arrow', 'ice'));
+  ok('配方表：炮 + 毒 → 瘟疫炮', RECIPES[recipeKey('cannon', 'poison')] === 'plaguecannon');
+  ok('配方表：狙击 + 炮 → 攻城炮', RECIPES[recipeKey('cannon', 'sniper')] === 'siege');
+  ok('三座配方塔都在 TOWERS 里且标了 crafted', RECIPE_OPEN.every((id) => TOWERS[id] && TOWERS[id].crafted));
+  ok('配方塔不在建塔菜单里（BASE_TOWER_ORDER 不含它们）', RECIPE_OPEN.every((id) => !BASE_TOWER_ORDER.includes(id)));
+  ok('配方塔也没有解锁卡（TOWER_UNLOCK 不含它们）', RECIPE_OPEN.every((id) => !TOWER_UNLOCK[id]));
+  ok('配方塔都在 TOWER_ORDER 里（美术画廊 / 数值表要遍历到）', RECIPE_OPEN.every((id) => TOWER_ORDER.includes(id)));
+
+  // —— 融合本体 ——
+  const g = new Game({ seed: 1 });
+  g.gold = 99999;
+  g.build(0, 'arrow');
+  g.build(1, 'ice');
+  const a = g.towerAtSlot(0);
+  const b = g.towerAtSlot(1);
+  ok('不同类型的两座塔不能同类融合', g.fusePartners(a).length === 0);
+  ok('不同类型但能配方的塔出现在配方列表里', g.recipePartners(a).some((r) => r.tower === b && r.recipe === 'frostarrow'));
+  const inv = a.invested + b.invested;
+  ok('配方融合成功', g.fuse(a.id, b.id).ok);
+  ok('结果塔变成霜矢塔', a.type === 'frostarrow', a.type);
+  ok('配方融合不改等级（只是换形态）', a.level === 1 && a.fused === 0);
+  ok('结果塔标了 crafted', a.crafted === true);
+  near('两座投入合并到结果塔', a.invested, inv, 0.01);
+  ok('材料塔消失（但**塔位不腾**：这是配方不是同类融合）', g.towers.length === 1);
+  ok('配方融合计入 stats.fuses', g.stats.fuses === 1);
+
+  // —— 配方塔只能同类融合，不能再配方 ——
+  ok('配方塔不能当配方源', g.recipeFor('frostarrow', 'cannon') === null);
+  {
+    const g2 = new Game({ seed: 2 });
+    g2.gold = 99999;
+    g2.build(0, 'arrow');
+    g2.build(1, 'ice');
+    g2.build(2, 'arrow');
+    g2.build(3, 'ice');
+    const t1 = g2.towerAtSlot(0);
+    const t2 = g2.towerAtSlot(1);
+    const t3 = g2.towerAtSlot(2);
+    g2.fuse(t1.id, t2.id);
+    g2.fuse(t3.id, g2.towerAtSlot(3).id);
+    ok('两座霜矢塔可以同类融合', g2.fuse(t1.id, t3.id).ok, '同类融合被拒');
+    ok('霜矢塔同类融合后升到 Lv2', t1.type === 'frostarrow' && t1.level === 2);
+  }
+
+  // —— 不能配对的组合被拒 ——
+  {
+    const g3 = new Game({ seed: 3 });
+    g3.gold = 99999;
+    g3.build(0, 'arrow');
+    g3.build(1, 'cannon');
+    ok('没有配方的两种塔不能融', !g3.fuse(g3.towerAtSlot(0).id, g3.towerAtSlot(1).id).ok);
+    ok('不同等级的塔不能融（配方也要同级）', (() => {
+      const g4 = new Game({ seed: 4 });
+      g4.gold = 99999;
+      g4.build(0, 'arrow');
+      g4.build(1, 'ice');
+      const t = g4.towerAtSlot(0);
+      g4.upgrade(t.id);
+      return !g4.fuse(t.id, g4.towerAtSlot(1).id).ok;
+    })());
+  }
+
+  // —— 三座配方塔的行为 ——
+  {
+    // 霜矢塔：命中减速
+    const g5 = new Game({ seed: 5 });
+    const t = { id: 999, slot: 0, lane: 0, owner: 0, type: 'frostarrow', x: 100, y: 100, level: 2, fused: 1, invested: 100, cd: 0, stunUntil: 0, quakeUntil: 0, quakeRate: 1 };
+    g5.towers.push(t);
+    const m = g5.spawnMonster('grunt', 300);
+    m.x = 150;
+    m.y = 100;
+    g5.towerAttack(t, g5.towerStats(t), TOWERS.frostarrow, m);
+    ok('霜矢塔：命中减速', m.slowFactor > 0, String(m.slowFactor));
+    near('霜矢塔 P3：减速上限提到 50%', g5.towerStats(t).slow, Math.min(0.5, 0.3 + 1 * 0.05), 1e-9);
+  }
+  {
+    // 瘟疫炮：爆炸范围内全体中毒
+    const g6 = new Game({ seed: 6 });
+    const t = { id: 998, slot: 0, lane: 0, owner: 0, type: 'plaguecannon', x: 100, y: 100, level: 1, fused: 0, invested: 100, cd: 0, stunUntil: 0, quakeUntil: 0, quakeRate: 1 };
+    g6.towers.push(t);
+    const a1 = g6.spawnMonster('grunt', 300);
+    a1.x = 120;
+    a1.y = 100;
+    const a2 = g6.spawnMonster('grunt', 300);
+    a2.x = 140;
+    a2.y = 110;
+    g6.towerAttack(t, g6.towerStats(t), TOWERS.plaguecannon, a1);
+    ok('瘟疫炮：主目标中毒', a1.poisonStacks > 0);
+    ok('瘟疫炮：溅射范围内的怪也中毒（这就是「毒从单体变群体」）', a2.poisonStacks > 0);
+  }
+  {
+    // 攻城炮：对 Boss / 精英加成
+    const g7 = new Game({ seed: 7 });
+    const t = { id: 997, slot: 0, lane: 0, owner: 0, type: 'siege', x: 100, y: 100, level: 1, fused: 0, invested: 100, cd: 0, stunUntil: 0, quakeUntil: 0, quakeRate: 1 };
+    g7.towers.push(t);
+    const st = g7.towerStats(t);
+    ok('攻城炮：对 Boss ×1.5 / 对精英 ×1.5', st.bossMul === 1.5 && st.eliteMul === 1.5);
+    ok('攻城炮：射程 300（覆盖两段路）', st.range === TOWERS.siege.range);
   }
 }
 

@@ -415,13 +415,104 @@ export const TOWERS = {
     desc: '每 15s 推回最靠前的 2 个敌人',
     color: '#5DCAA5',
   },
+
+  // ─────────── 跨类配方塔（0.40.0 · §4.7）───────────
+  // 判据：每条配方必须产生**新动词**，不允许是 A + B 的数值相加。
+  // 它们**不进建塔菜单**（不在 BASE_TOWER_ORDER、也没有 TOWER_UNLOCK 卡），只能用两座源塔融出来。
+  // 数值锚点 = 「两座源塔的等效战力之和 × 0.8」——塔从 2 变 1 总输出必然掉，锚点错了玩家就不敢融。
+  /** 霜矢塔（箭 + 冰）：把控制绑在输出上 */
+  frostarrow: {
+    id: 'frostarrow',
+    name: '霜矢塔',
+    cost: 240,
+    dmg: 11,
+    rate: 1.5,
+    range: 165,
+    dmgType: 'phys',
+    canHitFlying: true,
+    /** 命中减速（P≥3 时上限从 40% 提到 50%） */
+    slow: 0.3,
+    slowDur: 1.5,
+    crafted: true,
+    sources: ['arrow', 'ice'],
+    desc: '命中减速 30% × 1.5s · 可对空',
+    color: '#5B8FD6',
+  },
+  /** 瘟疫炮（炮 + 毒）：毒从单体叠层变群体 */
+  plaguecannon: {
+    id: 'plaguecannon',
+    name: '瘟疫炮',
+    cost: 330,
+    dmg: 32,
+    rate: 0.5,
+    range: 150,
+    aoe: 60,
+    dmgType: 'phys',
+    canHitFlying: false,
+    /** 爆炸范围内的怪各叠 1 层毒 */
+    poisonDps: 5,
+    poisonStacks: 3,
+    poisonDur: 4,
+    poisonOnAoe: true,
+    crafted: true,
+    sources: ['cannon', 'poison'],
+    desc: '爆炸范围内全部中毒（5/s × 3 层）',
+    color: '#7FA83A',
+  },
+  /** 攻城炮（狙击 + 炮）：一座塔覆盖两段路 */
+  siege: {
+    id: 'siege',
+    name: '攻城炮',
+    cost: 380,
+    dmg: 45,
+    rate: 0.4,
+    range: 300,
+    aoe: 45,
+    dmgType: 'phys',
+    canHitFlying: false,
+    bossMul: 1.5,
+    eliteMul: 1.5,
+    crafted: true,
+    sources: ['sniper', 'cannon'],
+    desc: '超远射程 + 溅射 · 对 Boss / 精英 ×1.5',
+    color: '#A8763E',
+  },
 };
+
+/**
+ * 跨类配方表（0.40.0 · §4.7）：`源塔A+源塔B → 配方塔`。
+ *
+ * 规则（与 §4.6 合起来只有三句话）：
+ *   1. 同等级 + 同类型 → **同类融合**（可拆解）
+ *   2. 同等级 + 不同类型 → **配方融合**（本节，**不可拆解**）
+ *   3. 配方塔**只能同类融合，不能再配方** → 组合数封顶在 8 基础 + 6 配方 = 14 种塔
+ *
+ * 键的写法：两个源塔 id **按字母序**用 `+` 连起来（`recipeKey()` 会做归一化，
+ * 免得「箭+冰」和「冰+箭」变成两条记录）。
+ */
+export const RECIPES = {
+  'arrow+ice': 'frostarrow',
+  'cannon+poison': 'plaguecannon',
+  'cannon+sniper': 'siege',
+};
+
+/** 配方表归一化的键：两个塔 id 排序后拼接 */
+export function recipeKey(a, b) {
+  return [a, b].sort().join('+');
+}
+
+/** 开局就有的配方（另外几条要靠锻造卡的图纸解锁，见 §6.6） */
+export const RECIPE_OPEN = ['frostarrow', 'plaguecannon', 'siege'];
 
 /** 开局就能建的基础塔（显示顺序 = 建塔菜单顺序） */
 export const BASE_TOWER_ORDER = ['arrow', 'cannon', 'ice', 'poison', 'support'];
 
 /** 全部塔（含卡牌解锁的）。美术画廊 / 数值表用这个，**建塔菜单不要直接用它**。 */
-export const TOWER_ORDER = [...BASE_TOWER_ORDER, 'sniper', 'emp', 'trap'];
+export const TOWER_ORDER = [
+  ...BASE_TOWER_ORDER, 'sniper', 'emp', 'trap',
+  // 配方塔（0.40.0）：只能融出来，不能建 —— 放在这里是为了美术画廊与数值表能遍历到
+  'frostarrow', 'plaguecannon', 'siege',
+];
 
 /**
  * 卡牌解锁的塔 → 解锁它的卡 id。
@@ -507,6 +598,10 @@ export const TOWER_LV3 = {
   sniper: { pierce: true, desc: '穿甲弹：无视护甲与魔抗' },
   emp: { chainExtra: 2, desc: '电弧额外跳 2 个目标' },
   trap: { cdMul: 0.75, desc: '充能时间 -25%' },
+  // 配方塔的 3 级质变（0.40.0，按有效阶位 P≥3 生效）
+  frostarrow: { slowCap: 0.5, desc: '减速上限 30% → 50%' },
+  plaguecannon: { extraStacks: 1, desc: '毒层上限 +1' },
+  siege: { aoeMul: 1.3, desc: '爆炸范围 +30%' },
 };
 
 /**

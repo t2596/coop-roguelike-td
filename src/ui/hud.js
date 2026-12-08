@@ -683,10 +683,12 @@ export class Hud {
     // 融合（0.33.0）：只在「自己的塔」上出按钮，且材料塔的集合要进签名——
     // 不然队友新盖/卖掉一座同型塔之后，弹窗里的融合按钮不会刷新。
     const partners = tower && tower.owner === g.viewPid ? g.fusePartners(tower, g.viewPid) : [];
-    // 建塔菜单的条目数会随「解锁卡」变化，所以要进签名，不然抽到卡后菜单不刷新（0.17.0）
+    // 配方融合（0.40.0）：不同类型、同等级的己方塔 —— 和同类融合分开列，因为它不可拆解
+    const recipePartners =
+      tower && tower.owner === g.viewPid && g.recipePartners ? g.recipePartners(tower, g.viewPid) : [];
     const unlocked = g.unlockedTowers(g.viewPid).join(',');
     const sig = tower
-      ? `T|${tower.id}|${tower.level}|${tower.fused ?? 0}|${g.gold}|${g.canBuild}|${g.architectUsed}|${g.phase}|${tower.owner}|${myTowers}|${unlocked}|${partners.map((p) => p.id).join(',')}`
+      ? `T|${tower.id}|${tower.level}|${tower.fused ?? 0}|${g.gold}|${g.canBuild}|${g.architectUsed}|${g.phase}|${tower.owner}|${myTowers}|${unlocked}|${partners.map((p) => p.id).join(",")}|${recipePartners.map((r) => r.tower.id).join(",")}`
       : slot >= 0
         ? `S|${slot}|${g.gold}|${g.canBuild}|${myTowers}|${g.mods.build.slotCap}|${g.mods.build.costMul}|${unlocked}|${g.isRock(slot) ? g.excavateCost(slot) : ''}`
         : 'N';
@@ -737,22 +739,24 @@ export class Hud {
             return `第 ${slot.lane + 1} 路 ${inLane} 号`;
           }
           return `${idx + 1} 号`;
-        };        // ── 融合（0.33.0，设计文档 §4.6）──
-        // 有材料塔才出现；预览**必须写出亏损**，否则玩家会以为融合是纯增益。
+        };        // ── 融合（0.33.0 / 0.40.0）──
+        // 两类按钮分开列：**同类融合**（腾塔位、可拆解）与**配方融合**（换形态、不可拆解）。
+        // 预览**必须写出亏损**，否则玩家会以为融合是纯增益。
         const tier = g.towerTier(tower);
-        const fuseHtml = partners.length
-          ? (() => {
-              const pv = g.fusePreview(tower);
-              const loss = Math.round(pv.loss * 100);
-              // 辅助塔没有伤害，用光环数值来写预览
-              const math = pv.support
-                ? `光环 ${Math.round(pv.support.before * 100)}% → ${Math.round(pv.support.after * 100)}%`
-                : `${pv.before.toFixed(1)}× → ${pv.after.toFixed(1)}×`;
-              const perks = [];
-              if (pv.perkUp) perks.push('3 级质变提前');
-              return `
+        const fuseHtml = (() => {
+          const blocks = [];
+          if (partners.length) {
+            const pv = g.fusePreview(tower);
+            const loss = Math.round(pv.loss * 100);
+            // 辅助塔没有伤害，用光环数值来写预览
+            const math = pv.support
+              ? `光环 ${Math.round(pv.support.before * 100)}% → ${Math.round(pv.support.after * 100)}%`
+              : `${pv.before.toFixed(1)}× → ${pv.after.toFixed(1)}×`;
+            const perks = [];
+            if (pv.perkUp) perks.push('3 级质变提前');
+            blocks.push(`
                 <div class="fuse-box">
-                  <div class="fuse-head">融合 <em>免费 · 腾 1 塔位</em></div>
+                  <div class="fuse-head">同类融合 <em>免费 · 腾 1 塔位</em></div>
                   <p class="hint">${math}，单体输出亏 ${Math.abs(loss)}%${perks.length ? ` · 换到：${perks.join(' / ')}` : ''}</p>
                   <div class="fuse-list">
                     ${partners.map((p) => {
@@ -763,9 +767,27 @@ export class Hud {
                       </button>`;
                     }).join('')}
                   </div>
-                </div>`;
-            })()
-          : '';
+                </div>`);
+          }
+          if (recipePartners.length) {
+            blocks.push(`
+                <div class="fuse-box recipe">
+                  <div class="fuse-head">配方融合 <em>换形态 · 不可拆解</em></div>
+                  <p class="hint">两座塔合成一座<b>新动词</b>的塔：等级不变、塔位不腾，但这座塔整局都在。</p>
+                  <div class="fuse-list">
+                    ${recipePartners.map((r) => {
+                      const rd = TOWERS[r.recipe];
+                      return `<button class="btn fuse-item" data-act="fuse" data-arg="${tower.id}" data-arg2="${r.tower.id}" ${!mine || !g.canBuild ? 'disabled' : ''}>
+                        <span class="ico">${towerIcon(r.recipe, 24, tower.level)}</span>
+                        <span class="info">加上${slotLabel(r.tower.slot)}<small>→ ${rd.name}：${rd.desc}</small></span>
+                        <span class="key">配方</span>
+                      </button>`;
+                    }).join('')}
+                  </div>
+                </div>`);
+          }
+          return blocks.join('');
+        })();
         this.el.context.innerHTML = `
           <div class="ctx-head">
             <span class="ico">${towerIcon(tower.type, 32, tower.level)}</span>

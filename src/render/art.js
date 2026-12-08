@@ -837,6 +837,89 @@ export const SPRITES = {
   // ═════════════ 塔：炮台（箭塔 / 炮塔会转向目标） ═════════════
 
   /** 箭塔：弩炮，+x 是射击方向 */
+  // ─────────── 配方塔（0.40.0 · §4.7）───────────
+  /** 霜矢塔：木台 + 冰晶底座 */
+  t_frostarrow_base: {
+    box: [-24, -12, 48, 34],
+    palette: { stone: '#CFDCE8', stoneDark: '#3F5566', stoneShade: '#9FB6C6', ice: '#B5D8F7' },
+    layers: [
+      { d: ell(0, 9, 21, 8), fill: SHADOW },
+      { d: ell(0, 5, 19, 8.4), fill: '@stoneShade', stroke: '@stoneDark', sw: 1.2 },
+      { d: ell(0, 2, 19, 8.4), fill: '@stone', stroke: '@stoneDark', sw: 1.2 },
+      { d: ell(0, 2, 13.5, 5.6), fill: '@ice', stroke: '@stoneDark', sw: 0.9 },
+      { lv: 2, d: ell(0, 2, 19, 8.4), stroke: '@ice', sw: 1.8 },
+      { lv: 3, d: star(0, 2, 5, 2.2, 4), fill: '#E6F1FB', stroke: '#378ADD', sw: 0.8 },
+    ],
+  },
+  /** 霜矢塔：结霜的弓 + 冰箭 */
+  t_frostarrow_top: {
+    box: [-20, -18, 40, 36],
+    palette: { wood: '#7E93A8', woodDark: '#33475A', string: '#E6F1FB', ice: '#B5D8F7', gold: '#FAC775' },
+    layers: [
+      { d: rrect(-10, -3, 20, 6, 2), fill: '@wood', stroke: '@woodDark', sw: 1.1 },
+      { d: 'M3,-12Q12,0 3,12', stroke: '@woodDark', sw: 2.4 },
+      { d: 'M3,-12L-4,0L3,12', stroke: '@string', sw: 0.9 },
+      { d: 'M-4,-14L6,-14L2,-8L-2,-8Z', fill: '@ice', stroke: '@woodDark', sw: 0.7 },
+      { d: poly([[5, -2.6], [17, 0], [5, 2.6]]), fill: '@ice', stroke: '@woodDark', sw: 0.8 },
+      { d: rrect(-12, -5, 4, 10, 1.2), fill: '@woodDark' },
+      { lv: 2, d: rrect(-3, -4.2, 4, 8.4, 1.2), fill: '@gold', stroke: '#854F0B', sw: 0.7 },
+      { lv: 3, d: poly([[11, -3.4], [20, 0], [11, 3.4]]), fill: '@gold', stroke: '#854F0B', sw: 0.8 },
+    ],
+  },
+  /** 瘟疫炮：石头台 + 绿色药槽 */
+  t_plaguecannon_base: {
+    box: [-24, -12, 48, 34],
+    palette: { stone: '#B4BCA6', stoneDark: '#3E4436', stoneShade: '#8A947C', vial: '#7FA83A' },
+    layers: [
+      { d: ell(0, 9, 21, 8), fill: SHADOW },
+      { d: ell(0, 5, 19, 8.4), fill: '@stoneShade', stroke: '@stoneDark', sw: 1.2 },
+      { d: ell(0, 2, 19, 8.4), fill: '@stone', stroke: '@stoneDark', sw: 1.2 },
+      { d: ell(-9, 3, 5, 3.4), fill: '@vial', stroke: '@stoneDark', sw: 0.8 },
+      { lv: 2, d: ell(0, 2, 19, 8.4), stroke: '#C9E27A', sw: 1.8 },
+      { lv: 3, d: star(0, 2, 5, 2.2, 4), fill: '#D8F08A', stroke: '#4F7A1A', sw: 0.8 },
+    ],
+  },
+  /** 瘟疫炮：粗炮管 + 滴落的毒液 */
+  t_plaguecannon_top: {
+    box: [-20, -18, 40, 36],
+    palette: { iron: '#6E7A5E', ironDark: '#333A28', brass: '#C9A227', goo: '#8FC93A' },
+    layers: [
+      { d: rrect(-12, -5, 24, 10, 3), fill: '@iron', stroke: '@ironDark', sw: 1.2 },
+      { d: rrect(4, -4, 13, 8, 2.4), fill: '@ironDark' },
+      { d: circ(-6, 0, 4.4), fill: '@brass', stroke: '@ironDark', sw: 0.8 },
+      { d: 'M14,-3Q18,0 14,3' , stroke: '@goo', sw: 2.2 },
+      { d: circ(6, 4, 2.2), fill: '@goo', anim: 'bob', amp: 1.4, spd: 3 },
+      { lv: 2, d: rrect(-14, -6, 3, 12, 1.2), fill: '@brass', stroke: '#6B5410', sw: 0.7 },
+      { lv: 3, d: circ(-6, 0, 6.4), stroke: '#D8F08A', sw: 1.4 },
+    ],
+  },
+  /** 攻城炮：加固石台 */
+  t_siege_base: {
+    box: [-24, -12, 48, 34],
+    palette: { stone: '#C4B49A', stoneDark: '#4A4034', stoneShade: '#9C8C74', iron: '#6B6154' },
+    layers: [
+      { d: ell(0, 9, 21, 8), fill: SHADOW },
+      { d: ell(0, 5, 19, 8.4), fill: '@stoneShade', stroke: '@stoneDark', sw: 1.2 },
+      { d: ell(0, 2, 19, 8.4), fill: '@stone', stroke: '@stoneDark', sw: 1.2 },
+      { d: bars(-16, 0, 2, 3, 5, 29), fill: '@iron' },
+      { lv: 2, d: ell(0, 2, 19, 8.4), stroke: '#FAC775', sw: 1.8 },
+      { lv: 3, d: star(0, 2, 5, 2.2, 4), fill: '#FAC775', stroke: '#854F0B', sw: 0.8 },
+    ],
+  },
+  /** 攻城炮：超长炮管 + 金环 */
+  t_siege_top: {
+    box: [-22, -18, 46, 36],
+    palette: { iron: '#7A6E5A', ironDark: '#3A332A', brass: '#C99A2E', gold: '#FAC775' },
+    layers: [
+      { d: rrect(-13, -5, 26, 10, 3), fill: '@iron', stroke: '@ironDark', sw: 1.2 },
+      { d: rrect(6, -3.4, 16, 6.8, 2), fill: '@ironDark' },
+      { d: rrect(10, -4.4, 3, 8.8, 1), fill: '@brass' },
+      { d: rrect(-2, -4.4, 3, 8.8, 1), fill: '@brass' },
+      { d: circ(-8, 0, 4.6), fill: '@brass', stroke: '@ironDark', sw: 0.8 },
+      { lv: 2, d: rrect(6, -6, 16, 2, 1), fill: '@gold' },
+      { lv: 3, d: circ(-8, 0, 6.6), stroke: '@gold', sw: 1.4 },
+    ],
+  },
   t_arrow_top: {
     box: [-20, -18, 40, 36],
     palette: { wood: '#A0703F', woodDark: '#5A3E22', string: '#EFE9D6', steel: '#D3D1C7', gold: '#FAC775' },
@@ -1425,7 +1508,8 @@ export function svgMarkup(def, o = {}) {
 export const SPRITE_GROUPS = [
   { name: '怪物', keys: ['m_grunt', 'm_runner', 'm_armored', 'm_resist', 'm_flyer', 'm_healer', 'm_splitter', 'm_bomber', 'm_elite', 'm_spawn', 'm_skeleton', 'm_eater', 'm_silencer', 'm_thief', 'm_shielded', 'm_void_decoy', 'm_necromancer', 'm_bogbeast', 'm_burrower', 'm_taxman', 'm_shadow', 'm_warper', 'm_boss', 'm_brood', 'm_void'] },
   { name: '英雄 / 基地', keys: ['hero', 'hero_ranger', 'hero_guardian', 'hero_dead', 'clone', 'keep', 'gate'] },
-  { name: '塔（1–3 级）', keys: ['t_arrow_base', 't_arrow_top', 't_cannon_base', 't_cannon_top', 't_ice_base', 't_ice_top', 't_poison_base', 't_poison_top', 't_support_base', 't_support_top', 't_sniper_base', 't_sniper_top', 't_emp_base', 't_emp_top', 't_trap_base', 't_trap_top'] },
+  { name: '塔（1–3 级）', keys: ['t_arrow_base', 't_arrow_top', 't_cannon_base', 't_cannon_top', 't_ice_base', 't_ice_top', 't_poison_base', 't_poison_top', 't_support_base', 't_support_top', 't_sniper_base', 't_sniper_top', 't_emp_base', 't_emp_top', 't_trap_base', 't_trap_top',
+    't_frostarrow_base', 't_frostarrow_top', 't_plaguecannon_base', 't_plaguecannon_top', 't_siege_base', 't_siege_top'] },
   { name: '地图装饰', keys: ['d_tree', 'd_pine', 'd_rock', 'd_bush', 'd_grass', 'd_flower', 'd_shroom', 'd_crystal', 'd_stump'] },
   { name: '弹道 / 特效', keys: ['p_arrow', 'p_ball', 'p_ice', 'p_glob', 'p_fire', 'fx_coin', 'fx_snow', 'fx_star', 'fx_flame', 'fx_bubble', 'fx_shard', 'fx_ember', 'fx_leaf', 'fx_wisp'] },
   { name: '商店图标', keys: ['i_scroll', 'i_gear', 'i_deed', 'i_reroll', 'i_relic'] },
