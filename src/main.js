@@ -435,6 +435,11 @@ const actions = {
     dispatch('fuse', [id, other]);
   },
 
+  /** 矿坑规则（0.34.0）：花金币把岩壁塔位开凿出来 */
+  excavate(slot) {
+    dispatch('excavate', [slot]);
+  },
+
   cast(id) {
     dispatch('cast', [id]);
   },

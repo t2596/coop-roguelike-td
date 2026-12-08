@@ -127,9 +127,33 @@ function slotScores(map) {
 
 function bestFreeSlot(game) {
   for (const s of slotScores(game.map)) {
+    // 矿坑规则（0.34.0）：岩壁不是「空塔位」，要先开凿 —— 找不到就把它们跳过
+    if (game.isRock && game.isRock(s.id)) continue;
     if (!game.towerAtSlot(s.id)) return game.map.slotById(s.id);
   }
   return null;
+}
+
+/**
+ * 矿坑规则（0.34.0）的 AI：天然塔位用完之后，花钱开凿最便宜的一处岩壁。
+ *
+ * 时机是**刻意的**：只在「想建但没位置」时才挖，因为开凿（300–800）比一座塔还贵，
+ * 早早挖出来只会拖慢发育。这也正好对应融合的反面 —— 一个花钱买位子、一个用输出换位子。
+ */
+function cheapestRock(game) {
+  if (!game.isRock) return null;
+  const rocks = game.map.slots.filter((s) => game.isRock(s.id));
+  if (!rocks.length) return null;
+  let best = null;
+  for (const r of rocks) {
+    const c = game.excavateCost(r.id);
+    if (c !== null && (!best || c < best.cost)) best = { slot: r, cost: c };
+  }
+  return best;
+}
+
+function naturalSlots(game) {
+  return game.map.slots.filter((s) => !s.rock).length;
 }
 
 /**
@@ -141,6 +165,7 @@ function bestSupportSlot(game) {
   let bestN = 0;
   for (const s of game.map.slots) {
     if (game.towerAtSlot(s.id)) continue;
+    if (game.isRock && game.isRock(s.id)) continue;
     let n = 0;
     for (const t of game.towers) {
       if (Math.hypot(t.x - s.x, t.y - s.y) <= TOWERS.support.range) n += 1;
@@ -244,6 +269,13 @@ function aiPrep(game, strategy = 'balanced') {
     }
   };
   buildToCap();
+  // 矿坑（0.34.0）：天然塔位用完了、钱也够，就开凿一处岩壁再建
+  if (game.hasRule && game.hasRule('mine') && game.towers.length >= naturalSlots(game)) {
+    const rock = cheapestRock(game);
+    if (rock && game.gold - rock.cost >= reserve + 100) {
+      if (game.excavate(rock.slot.id).ok) buildToCap();
+    }
+  }
   if (FUSE_MODE === 'late' && game.towers.length >= game.mods.build.slotCap) {
     const nextType = order[game.towers.length % order.length];
     if (game.gold - game.buildCost(nextType) >= reserve) {
@@ -453,6 +485,17 @@ if (MAP_HP !== null) {
   MAP_DEFS[target].hpMul = Number(MAP_HP);
 }
 
+/**
+ * 摘掉地图规则再跑（0.34.0，§10.6 的验收方法：「新图先摘掉规则跑一遍，
+ * 确认难度变化确实来自规则」）。
+ * 只影响本次进程内的地图定义，不改 src/。
+ */
+const NO_RULES = args.includes('--norules');
+if (NO_RULES) {
+  for (const id of Object.keys(MAP_DEFS)) delete MAP_DEFS[id].rules;
+  console.log('（--norules：已摘掉所有地图规则）');
+}
+
 const MAP_RUN = MAPDEF_FILE ? 'custom' : MAP_ID;
 
 function runOne(seed, strategy) {
@@ -529,9 +572,11 @@ function freeSlot(game, lane) {
   const scores = slotScores(game.map);
   for (const s of scores) {
     const slot = game.map.slotById(s.id);
+    if (game.isRock && game.isRock(s.id)) continue;
     if (slot.lane === lane && !game.towerAtSlot(s.id)) return slot;
   }
   for (const s of scores) {
+    if (game.isRock && game.isRock(s.id)) continue;
     if (!game.towerAtSlot(s.id)) return game.map.slotById(s.id);
   }
   return null;
@@ -544,6 +589,7 @@ function bestSupportSlotIn(game, pid) {
   // 配置位时同样允许跨路（0.31.0）；仍然优先自己那一路
   for (const s of game.map.slots) {
     if (game.towerAtSlot(s.id)) continue;
+    if (game.isRock && game.isRock(s.id)) continue;
     let n = 0;
     for (const t of game.towers) {
       if (t.owner === pid && Math.hypot(t.x - s.x, t.y - s.y) <= TOWERS.support.range) n += 1;
@@ -585,6 +631,13 @@ function aiPrepFor(game, pid, strategy = 'balanced') {
     }
   };
   buildToCap();
+  // 矿坑（0.34.0）：与单机同一条规则（天然塔位用完再挖）
+  if (game.hasRule && game.hasRule('mine') && game.towerCountOf(pid) >= naturalSlots(game)) {
+    const rock = cheapestRock(game);
+    if (rock && game.gold - rock.cost >= reserve + 100) {
+      if (game.excavate(rock.slot.id, pid).ok) buildToCap();
+    }
+  }
   // ⚠️ 联机的「满」和单机不是同一件事：单机自己的 8 座上限 = 唯一的紧约束，
   // 而联机的地图有 12 路 × N 张塔位（coop2 = 24 个位子），自己的 8 座上限先撞上。
   // 这时融合只能把两座换成一座 + 再建一座（同样的金币、少 20% 输出），对**团队**是纯亏。

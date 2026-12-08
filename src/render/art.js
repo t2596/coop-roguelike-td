@@ -320,6 +320,22 @@ export const SPRITES = {
     ],
   },
 
+  /** 骷髅（0.34.0 墓园规则）：被击杀的地面怪复活出来的残兵。骨架高光 + 两个黑眼窝 */
+  m_skeleton: {
+    box: [-13, -17, 26, 31],
+    layers: [
+      { d: ell(0, 11, 8, 2.6), fill: SHADOW },
+      { d: rrect(-4.6, 4, 2.6, 7, 1.2), fill: '@main', stroke: '@dark', sw: 0.9, anim: 'walk', amp: 0.55, pivot: [-3.3, 4], spd: 11 },
+      { d: rrect(2, 4, 2.6, 7, 1.2), fill: '@main', stroke: '@dark', sw: 0.9, anim: 'walk', amp: -0.55, pivot: [3.3, 4], spd: 11 },
+      { d: 'M0,-1L0,-9', stroke: '@dark', sw: 1.6 },
+      { d: 'M-5.5,-1.6Q0,-3.2 5.5,-1.6M-5,-4.2Q0,-5.8 5,-4.2M-4,-6.6Q0,-8.2 4,-6.6', stroke: '@main', sw: 2.1 },
+      { d: 'M6,-4L9.6,-8.2', stroke: '@main', sw: 2, anim: 'sway', amp: 0.3, pivot: [6, -4], spd: 8 },
+      { d: ell(0, -12.5, 5.2, 4.8), fill: '@light', stroke: '@dark', sw: 1 },
+      { d: circ(-2, -13, 1.5), fill: '#2C2C2A' },
+      { d: circ(2, -13, 1.5), fill: '#2C2C2A' },
+    ],
+  },
+
   /** Boss 巨像：熔岩石人 */
   m_boss: {
     box: [-32, -36, 64, 60],
@@ -1231,7 +1247,7 @@ export function svgMarkup(def, o = {}) {
 
 /** 精灵分组，画廊与界面按这个顺序展示 */
 export const SPRITE_GROUPS = [
-  { name: '怪物', keys: ['m_grunt', 'm_runner', 'm_armored', 'm_resist', 'm_flyer', 'm_healer', 'm_splitter', 'm_bomber', 'm_elite', 'm_spawn', 'm_boss', 'm_brood', 'm_void'] },
+  { name: '怪物', keys: ['m_grunt', 'm_runner', 'm_armored', 'm_resist', 'm_flyer', 'm_healer', 'm_splitter', 'm_bomber', 'm_elite', 'm_spawn', 'm_skeleton', 'm_boss', 'm_brood', 'm_void'] },
   { name: '英雄 / 基地', keys: ['hero', 'hero_ranger', 'hero_guardian', 'hero_dead', 'clone', 'keep', 'gate'] },
   { name: '塔（1–3 级）', keys: ['t_arrow_base', 't_arrow_top', 't_cannon_base', 't_cannon_top', 't_ice_base', 't_ice_top', 't_poison_base', 't_poison_top', 't_support_base', 't_support_top', 't_sniper_base', 't_sniper_top', 't_emp_base', 't_emp_top', 't_trap_base', 't_trap_top'] },
   { name: '地图装饰', keys: ['d_tree', 'd_pine', 'd_rock', 'd_bush', 'd_grass', 'd_flower', 'd_shroom', 'd_crystal', 'd_stump'] },

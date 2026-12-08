@@ -19,6 +19,9 @@
 // 而不是拿着「少一个字段」的副本继续跑（那种不一致最难查）。
 /**
  * 协议版本。
+ * v9（0.34.0）：地图规则（§10.6）——快照新增 `excavated`（矿坑规则已开凿的岩壁塔位 id）。
+ *   岩壁**位置**是地图定义的属性（两边同一份 map.js），所以不用同步；只有「挖了几个」
+ *   是运行时状态，必须同步，否则客户端会把已开凿的塔位画成石头、点上去报错。
  * v8（0.33.0）：同类融合（§4.6）——`towers[]` 多了 `fused`（融合层数）。
  *   这个字段不是纯表现：有效阶位 P = 等级 + 层数决定 3 级质变是否生效，
  *   副本必须拿到它，否则客户端算出来的塔属性会和服务器不一致（界面会撒谎）。
@@ -30,7 +33,7 @@
  *   前两个给「出场缩放」「召唤前的卵囊发光」用，后一个给「瞬移前的塌缩预告」用。
  *   都是纯表现/预告字段，服务端仍是唯一权威，客户端只读。
  */
-export const PROTOCOL_VERSION = 8;
+export const PROTOCOL_VERSION = 9;
 
 /** 服务器逻辑帧率（tick/s），与 sim 的 DT 对应 */
 export const TICK_RATE = 20;
@@ -49,6 +52,8 @@ export const COMMANDS = {
   sell: 1, //       [towerId]
   /** 同类融合（0.33.0）：[结果塔 id, 材料塔 id] */
   fuse: 2,
+  /** 矿坑规则（0.34.0）：[岩壁塔位 id] */
+  excavate: 1,
   moveTower: 2, //  [towerId, slotId]
   moveHero: 2, //   [x, y]
   readyUp: 0,
@@ -180,6 +185,8 @@ export function buildSnapshot(game, events = []) {
     econMods: game.econMods,
     stats: game.stats,
     nextId: game.nextId,
+    /** 矿坑规则（0.34.0）：已开凿的岩壁塔位 id（岩壁位置是地图定义的属性，不用同步） */
+    excavated: game.excavated || [],
     players: game.players.map(packPlayer),
     towers: game.towers.map(packTower),
     monsters: game.monsters.map(packMonster),
@@ -223,6 +230,8 @@ export function applySnapshot(replica, snap) {
   replica.result = snap.result;
   replica.lastSettle = snap.lastSettle;
   replica.nextId = snap.nextId;
+  /** 矿坑规则（0.34.0）：已开凿的岩壁；老快照没有这条时按「一个都没挖」处理 */
+  replica.excavated = Array.isArray(snap.excavated) ? [...snap.excavated] : [];
   // 商店货架：整体替换即可（没有别处持有它的引用）
   if (snap.shop) replica.shop = snap.shop;
 

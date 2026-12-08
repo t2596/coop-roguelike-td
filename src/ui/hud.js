@@ -24,6 +24,7 @@ import {
   HERO_ORDER,
   MODES,
   MODE_ORDER,
+  MAP_RULES,
 } from '../sim/config.js';
 import { nextPrice } from '../meta/profile.js';
 import { CARD_BY_ID, DIR_NAME, SYNERGIES } from '../sim/cards.js';
@@ -217,6 +218,8 @@ export class Hud {
       if (act === 'build') a.build(arg);
       else if (act === 'upgrade') a.upgrade(Number(arg));
       else if (act === 'sell') a.sell(Number(arg));
+      // 矿坑规则（0.34.0）：花金币把岩壁塔位开凿出来
+      else if (act === 'excavate') a.excavate(Number(arg));
       // 融合（0.33.0）：arg = 结果塔，arg2 = 材料塔（会被吞掉的那座）
       else if (act === 'fuse') a.fuse(Number(arg), Number(btn.dataset.arg2));
       else if (act === 'cast') a.cast(arg);
@@ -680,7 +683,7 @@ export class Hud {
     const sig = tower
       ? `T|${tower.id}|${tower.level}|${tower.fused ?? 0}|${g.gold}|${g.canBuild}|${g.architectUsed}|${g.phase}|${tower.owner}|${myTowers}|${unlocked}|${partners.map((p) => p.id).join(',')}`
       : slot >= 0
-        ? `S|${slot}|${g.gold}|${g.canBuild}|${myTowers}|${g.mods.build.slotCap}|${g.mods.build.costMul}|${unlocked}`
+        ? `S|${slot}|${g.gold}|${g.canBuild}|${myTowers}|${g.mods.build.slotCap}|${g.mods.build.costMul}|${unlocked}|${g.isRock(slot) ? g.excavateCost(slot) : ''}`
         : 'N';
 
     this.put('context', sig, () => {
@@ -784,6 +787,21 @@ export class Hud {
         const full = myTowers >= cap;
         // 塔卡会把造价压下来（0.21.0 的「工程折扣」），压了就明说一句，否则玩家只会觉得「价格怎么变了」
         const costMul = g.mods.build.costMul;
+        const rockCost = g.isRock(slot) ? g.excavateCost(slot) : null;
+        if (rockCost !== null) {
+          // 岩壁（0.34.0 矿坑规则）：这里不是「不能建」，而是「先花钱买下来」
+          const left = g.rocksLeft;
+          this.el.context.innerHTML = `
+            <h3>岩壁 <em>塔位 ${slot + 1}</em></h3>
+            <p class="hint" style="margin-bottom:8px">
+              这张图是矿坑：开局只给 6 个塔位，剩下的要花金币开凿。
+              现在还有 <b>${left}</b> 处岩壁，越晚挖越贵。
+            </p>
+            <div class="ctx-foot">
+              <button class="btn primary" data-act="excavate" data-arg="${slot}" ${!g.canBuild || g.gold < rockCost ? 'disabled' : ''}>开凿（${rockCost} 金币）</button>
+            </div>
+          `;
+        } else {
         this.el.context.innerHTML = `
           <h3>建塔 <em>塔位 ${slot + 1}</em></h3>
           ${full ? `<p class="hint" style="margin-bottom:6px">塔位已达上限（${cap}）。「扩建」卡可提高上限。</p>` : ''}
@@ -803,6 +821,7 @@ export class Hud {
             }).join('')}
           </div>
         `;
+        }
       }
       // 什么都没选中：弹窗整个收掉
       const show = !!tower || slot >= 0;
@@ -960,11 +979,18 @@ export class Hud {
       const meta = map.lanes.length > 1
         ? `${map.lanes.length} 路 · ${map.slots.length} 塔位`
         : `路径 ${Math.round(lane.pathLen)} · ${map.slots.length} 塔位`;
+      // 地图规则（0.34.0）：卡片上必须写清「这张图和别的图不一样在哪」，
+      // 否则玩家只会觉得莫名其妙被削弱（§10.6 的硬要求）
+      const rules = (def.rules || []).map((r) => MAP_RULES[r]).filter(Boolean);
+      const ruleLine = rules.length
+        ? `<small class="map-rule" title="${rules.map((r) => r.desc).join(' / ')}">规则 · ${rules.map((r) => r.name).join(' + ')}</small>`
+        : '';
       return `
         <button class="map-pick ${id === current ? 'on' : ''}" data-act="pick-map" data-arg="${id}" title="${def.blurb || ''}">
           ${mapThumb(def)}
           <span class="map-name">${def.name}<i style="color:${diff.color}">${diff.name}</i></span>
           <small>${meta}</small>
+          ${ruleLine}
         </button>`;
     }).join('');
   }
@@ -1016,7 +1042,7 @@ export class Hud {
 
   renderWave(g) {
     const me = g.me;
-    const sig = `${g.wave}|${g.phase}|${me.ready}|${Math.ceil(g.phaseTimer)}|${this.spectator}`;
+    const sig = `${g.mapId}|${g.wave}|${g.phase}|${me.ready}|${Math.ceil(g.phaseTimer)}|${this.spectator}`;
     this.put('wave', sig, () => {
       // 备战：看本波。战斗 / 结算 / 选卡：看下一波，方便提前调整塔阵。
       const upcoming = g.phase !== 'prep';
@@ -1040,6 +1066,23 @@ export class Hud {
         })
         .join('');
       const label = upcoming ? '下一波预告' : '本波敌人';
+      /**
+       * 本图规则（0.34.0）：写在这里，因为「这一波该怎么打」是玩家每波都要看的地方。
+       * 标准局没有规则 → 这段整个不出现（不占高度）。
+       * 矿坑的说明要**按这张图实际的岩壁数**算：规则表里写的是「每路 4 个」的默认值，
+       * 蛇径只有 8 个塔位 → 只有 2 处岩壁，直接把规则表的文案贴上去会骗人。
+       */
+      const rules = (g.map.rules || []).map((r) => MAP_RULES[r]).filter(Boolean);
+      const ruleText = (r) => {
+        if (r.id === 'mine') {
+          const rocks = g.map.slots.filter((s) => s.rock).length;
+          return `初始 ${g.map.slots.length - rocks} 个塔位，另有 ${rocks} 处岩壁要花金币开凿`;
+        }
+        return r.desc;
+      };
+      const ruleLine = rules.length
+        ? `<p class="wave-rule">${rules.map((r) => `<b>${r.name}</b> ${ruleText(r)}`).join('；')}</p>`
+        : '';
       // 开战按钮属于「这一波」，所以就放在这块预告里，而不是另找地方。
       // 文案拆成两段（0.28.0）：紧凑档上面板只有 ~150px 宽，整句会折在「（空格）」中间。
       const canReady = g.phase === 'prep' && !me.ready && !this.spectator;
@@ -1054,6 +1097,7 @@ export class Hud {
       this.el.waveInfo.innerHTML = `
         <h3>${label} <em>第 ${showWave} 波</em></h3>
         <div class="wave-tags">${tags}</div>
+        ${ruleLine}
         ${readyBtn}
       `;
     });

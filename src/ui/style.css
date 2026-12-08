@@ -1305,6 +1305,27 @@ html, body {
   opacity: 0.85;
 }
 .map-pick small { font-size: 10px; color: var(--text-hint); font-variant-numeric: tabular-nums; }
+/* 地图规则（0.34.0）：金色小标 —— 「这张图和别的图不一样」，不能和「路径 / 塔位」那行混在一起 */
+.map-pick .map-rule {
+  color: #854f0b;
+  background: #faeeda;
+  border: 1px solid #fac775;
+  border-radius: 4px;
+  padding: 1px 4px;
+  font-weight: 600;
+}
+/* 波次预告里的「本图规则」：一行小字，标准局没有规则所以不会占位 */
+.wave-rule {
+  margin: 6px 0 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #854f0b;
+  background: #fbf3e2;
+  border: 1px solid #f0dcb4;
+  border-radius: 6px;
+  padding: 4px 6px;
+}
+.wave-rule b { font-weight: 600; }
 
 /* ───────── 模式选择（0.16.0）：标准局 / 无尽 ───────── */
 

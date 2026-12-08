@@ -196,18 +196,33 @@ export const MAP_DEFS = {
    * 但可用塔位只有 8 个（正好等于 `ECON.baseSlotCap`），没得挑：
    * 想多上塔也没位置，只能把每座塔升级。
    *
-   * 难度定位：**偏轻松**（AI 300 局 78.7%，标准局 70.3%）。
+   * 难度定位：**偏轻松**（0.13.0 的 AI 300 局 78.7%，标准局 70.3%）。
    * 路径长度 2840（标准局 1770 的 1.6 倍），怪物在一座塔的射程里停留更久，
-   * 所以同样一座塔能打出更多伤害。hpMul 1.41 是把这份天然优势压回
-   * 「比标准局容易一点」的位置；不压的话它是 90%+（0.14.0 加大招后重调，
-   * 之前 1.34 对应 77%；大招让英雄整体变强，地图倍率必须跟着往上抬）。
+   * 所以同样一座塔能打出更多伤害。
+   * **hpMul 现在挂在下面的矿坑规则上**（1.41 → 1.25）：0.34.0 给它加了规则之后，
+   * 这两个数字是**一起扫出来的**，只改一个必然翻车。
    */
   serpent: {
     id: 'serpent',
     name: '蛇径',
-    diff: 'easy',
+    /**
+     * 难度标签（0.34.0 按实测重填）：原来是 `easy`（78.7%），挂上矿坑规则并重扫 hpMul 之后
+     * 是 65.3%，与其余四张图同一档 —— 标签必须跟着实测走（§10.5），不能留着旧印象。
+     */
+    diff: 'normal',
     blurb: '三层蛇形长路，塔位能同时罩住两条道，但只有 8 个位置',
-    hpMul: 1.41,
+    /**
+     * 地图规则（0.34.0，§10.6）：**矿坑** —— 塔位最少的一张图，把 2 个塔位变成岩壁最对口。
+     * 8 个塔位里保留 6 个、藏起 2 个（`rockPerLane: 6`），逼玩家在「开凿」和「升塔」之间选。
+     */
+    rules: ['mine'],
+    rockPerLane: 6,
+    /**
+     * 0.34.0：**1.41 → 1.25**。矿坑规则拿走了 2/8 个塔位（−25% 产能）并要花 300/450 开凿，
+     * 实测同一 hpMul 下 73.3% → **20.7%**（150 局）。扫参到 1.25 才回到 62.0%。
+     * 这条曲线照旧极陡：1.20 → 77.3 / 1.25 → 62.0 / 1.30 → 48.0。
+     */
+    hpMul: 1.25,
     w: 960,
     h: 540,
     lanes: [
@@ -253,7 +268,19 @@ export const MAP_DEFS = {
     name: '交叉口',
     diff: 'normal',
     blurb: '路径自交一次，路口附近的塔位能对同一只怪输出两遍',
-    hpMul: 1.47,
+    /**
+     * 地图规则（0.34.0）：**税关** —— 路径自交，收费站放在路口最自然：
+     * 怪在路口被收一次费、同时挨两遍打，这张图的「钱与输出」是绑在一起的。
+     */
+    rules: ['toll'],
+    /**
+     * 0.34.0：**1.47 → 0.70**。税关的「漏怪扣双倍血」是这张图的身份，但它极狠 ——
+     * 同 hpMul 下 45.3% → **0.7%**（150 局），因为单机本身就是「经常只剩 3 点基地血」的形状，
+     * 把失败阈值砍半等于直接判负。所以这张图改成「怪更脆、但漏一只等于漏两只」：
+     * 扫参 0.90 → 34.7 / 0.75 → 59.3 / 0.70 → 65.3 / 0.60 → 66.7。
+     * 副作用是它成了「平均剩余基地血最高」（12.8）的一张图 —— 要么全守住，要么很快死。
+     */
+    hpMul: 0.7,
     w: 960,
     h: 540,
     lanes: [
@@ -301,9 +328,20 @@ export const MAP_DEFS = {
   gauntlet: {
     id: 'gauntlet',
     name: '隘口',
-    diff: 'hard',
+    /** 难度标签（0.34.0）：原来是 `hard`（46.3%），挂上墓园并重扫 hpMul 后是 65.7% → 同档 */
+    diff: 'normal',
     blurb: '最短的路径 + 只有 7 个塔位，没时间给你慢慢发育',
-    hpMul: 0.8,
+    /**
+     * 地图规则（0.34.0）：**墓园** —— 路径最短，后段复活最狠：「杀得快」在这张图上吃亏，
+     * 考验的是节奏控制而不是纯输出。
+     */
+    rules: ['graveyard'],
+    /**
+     * 0.34.0：**0.80 → 0.62**。墓园让「杀得快」反而吃亏：30% 的击杀会在 85% 处复活一只
+     * 40% 血的骷髅，等于把这一波的有效生命放大约 12%。同 hpMul 下 70.0% → **8.7%**（150 局）。
+     * 扫参 0.65 → 56.0 / 0.70 → 38.7 / 0.75 → 23.3，定在 0.62（≈62%）。
+     */
+    hpMul: 0.62,
     w: 960,
     h: 540,
     lanes: [
@@ -324,6 +362,61 @@ export const MAP_DEFS = {
           { x: 760, y: 20 },
           { x: 700, y: 210 },
           { x: 900, y: 210 },
+        ],
+      },
+    ],
+  },
+
+  /**
+   * 沼泽（0.34.0）：**第一条带规则的新图**。
+   *
+   * 规则 = `swamp`（减速 / 冻结 / 瘫痪 ×0.5、毒伤 +50%），所以它的打法与前四张图完全不同：
+   * 冰塔在这张图上几乎废掉，毒塔 + 炮塔才是主力。几何本身是「一块湿地两条浅滩」，
+   * 路径 2020px（标准局 1770 的 1.14 倍），12 个塔位，`hpMul` 先给 1、落地后按实测扫。
+   */
+  swamp: {
+    id: 'swamp',
+    name: '沼泽',
+    diff: 'normal',
+    blurb: '控制效果减半、毒伤 +50%：冰塔在这张图上不好使',
+    rules: ['swamp'],
+    /**
+     * 0.34.0：hpMul **1 → 1.08**。沼泽的几何本身很舒服（2020px、12 塔位、单路），
+     * 控制减半只值 2 个点（84.7% → 82.7%）：AI 的打法本来就不靠控制。
+     * 扫参 1.05 → 72.0 / 1.08 → 64.0 / 1.12 → 43.3，定在 1.08。
+     */
+    hpMul: 1.08,
+    w: 960,
+    h: 540,
+    lanes: [
+      {
+        path: [
+          { x: -20, y: 100 },
+          { x: 300, y: 100 },
+          { x: 300, y: 300 },
+          { x: 120, y: 300 },
+          { x: 120, y: 460 },
+          { x: 620, y: 460 },
+          { x: 620, y: 260 },
+          { x: 860, y: 260 },
+          { x: 860, y: 120 },
+          { x: 940, y: 120 },
+        ],
+        base: { x: 930, y: 120 },
+        heroSpawn: { x: 220, y: 200 },
+        slots: [
+          { x: 180, y: 40 },
+          { x: 180, y: 190 },
+          { x: 380, y: 190 },
+          { x: 230, y: 380 },
+          { x: 400, y: 380 },
+          { x: 540, y: 380 },
+          { x: 500, y: 190 },
+          { x: 720, y: 190 },
+          { x: 760, y: 370 },
+          { x: 915, y: 210 },
+          { x: 60, y: 240 },
+          { x: 700, y: 45 },
         ],
       },
     ],
@@ -355,7 +448,7 @@ export const MAP_DEFS = {
  * 单机可选地图的顺序（界面按这个顺序列）。
  * 联机**不用**这张表：联机地图由 coopMapDef(n) 按人数算出来（见下）。
  */
-export const MAP_ORDER = ['standard', 'serpent', 'crossroads', 'gauntlet'];
+export const MAP_ORDER = ['standard', 'serpent', 'crossroads', 'gauntlet', 'swamp'];
 // ⚠️ plus 故意不在里面：它是**模式专用地图**（选 Plus 才用），不能出现在单机选图列表里。
 
 /**
@@ -540,8 +633,12 @@ export function resolveMapDef(id) {
 
 /**
  * 把一条路的定义编译成运行时结构：算路径长度、每段起点累计距离、分配塔位 id。
+ *
+ * `rockFrom`（0.34.0）：从第几个塔位起算「岩壁」（矿坑规则）。岩壁塔位仍然有 id
+ * 和坐标，只是 `build()` 会拒绝、要花金币 `excavate()` 之后才能用 ——
+ * 「初始只有 6 个塔位」是这么实现的，不改任何一张地图的几何。
  */
-function buildLane(laneDef, laneId, slotOffset) {
+function buildLane(laneDef, laneId, slotOffset, rockFrom = Infinity) {
   const path = laneDef.path.map((p) => ({ x: p.x, y: p.y }));
   if (path.length < 2) throw new Error(`地图路 ${laneId} 的路径至少需要 2 个拐点`);
 
@@ -556,6 +653,8 @@ function buildLane(laneDef, laneId, slotOffset) {
     lane: laneId,
     x: s.x,
     y: s.y,
+    /** 岩壁（矿坑规则）：开凿前不能建塔 */
+    ...(i >= rockFrom ? { rock: true } : {}),
   }));
 
   return {
@@ -583,8 +682,11 @@ export function createMap(defOrId) {
   const lanes = [];
   const slots = [];
   let offset = 0;
+  /** 矿坑规则：每路前 `rockPerLane` 个是天然塔位，其余是岩壁 */
+  const hasMine = Array.isArray(def.rules) && def.rules.includes('mine');
+  const rockFrom = hasMine ? (def.rockPerLane ?? 6) : Infinity;
   def.lanes.forEach((laneDef, i) => {
-    const lane = buildLane(laneDef, i, offset);
+    const lane = buildLane(laneDef, i, offset, rockFrom);
     lanes.push(lane);
     slots.push(...lane.slots);
     offset += lane.slots.length;
@@ -604,6 +706,13 @@ export function createMap(defOrId) {
      * 这个倍率决定**难度**，两者分开调。
      */
     hpMul: Number(def.hpMul) > 0 ? Number(def.hpMul) : 1,
+    /**
+     * 地图规则 id 列表（0.34.0，§10.6）。
+     * **规则是地图的属性、不进快照字段**：客户端和服务器用同一份地图定义，
+     * 所以规则天然一致（联机零协议改动）。至于「岩壁挖了几个」这种**运行时状态**
+     * 才需要进快照（`game.excavated`）。
+     */
+    rules: Array.isArray(def.rules) ? [...def.rules] : [],
     lanes,
     /** 全部塔位，id 全局唯一且连续（0..n-1），按路顺序排列 */
     slots,

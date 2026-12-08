@@ -64,6 +64,7 @@ import {
   SHOP,
   SHOP_ITEMS,
   SHOP_ORDER,
+  MAP_RULES,
 } from './config.js';
 import { createMap, coopMapDef, resolveMapDef, dist2, MAP_DEFS } from './map.js';
 import { CARDS, CARD_BY_ID, DIR_ORDER, SYNERGIES } from './cards.js';
@@ -208,6 +209,12 @@ function makePlayerMods(econ) {
       /** 「超载」：辅助塔光环倍率与是否作用于英雄 */
       supportAuraMul: 1,
       supportAuraHero: false,
+      // —— 0.34.0 地图规则（§10.6）——
+      /**
+       * 控制强度倍率：乘在**减速比例**与**眩晕 / 冻结时长**上（沼泽 = 0.5）。
+       * 走 mods 而不是写死在地图里，是为了让将来的遗物能「让本图规则失效」。
+       */
+      controlMul: 1,
     },
     build: {
       slotCap: econ.baseSlotCap,
@@ -540,6 +547,12 @@ export class Game {
     this.tickCount = 0;
     this.time = 0;
 
+    /**
+     * 地图规则（0.34.0，§10.6）：`map.rules` 里的 id → `MAP_RULES` 的条目。
+     * **标准局没有规则**（`rules: []`），所以它的数值与旧版逐位相同。
+     */
+    this.applyMapRules();
+
     this.phase = 'prep';
     this.phaseTimer = PHASE_TIME.prep;
     this.wave = 1;
@@ -591,6 +604,70 @@ export class Game {
 
   emit(e) {
     this.events.push(e);
+  }
+
+  // ═══════════════════════════ 地图规则（0.34.0 · §10.6） ═══════════════════════════
+
+  /** 这张图有没有某条规则 */
+  hasRule(id) {
+    return this.map.rules.includes(id);
+  }
+
+  /**
+   * 把 `map.rules` 落到状态上。**只调一次**（reset 里，玩家建好之后——规则可能改 mods）。
+   *
+   * 两条纪律：
+   *   · 规则改 `mods`（而不是写死分支）→ 遗物「本图规则失效」将来能直接反转它；
+   *   · 规则不改几何、不改 hpMul → 难度仍然只由 `hpMul` 负责调（§10.6 第 4 条）。
+   */
+  applyMapRules() {
+    this.rules = this.map.rules
+      .map((id) => MAP_RULES[id])
+      .filter(Boolean);
+    /** 已开凿的岩壁塔位 id（矿坑规则）。**这是运行时状态，必须进快照** */
+    this.excavated = [];
+    for (const r of this.rules) r.apply?.(this);
+  }
+
+  /** 这个塔位是不是还没开凿的岩壁 */
+  isRock(slotId) {
+    const slot = this.map.slotById(slotId);
+    return !!(slot && slot.rock && !this.excavated.includes(slotId));
+  }
+
+  /** 开凿某个岩壁塔位的费用（按它是本张图的第几个岩壁递增）；不是岩壁返回 null */
+  excavateCost(slotId) {
+    const rule = MAP_RULES.mine;
+    const rocks = this.map.slots.filter((s) => s.rock).map((s) => s.id);
+    const i = rocks.indexOf(slotId);
+    if (i < 0) return null;
+    if (this.excavated.includes(slotId)) return null;
+    return rule.costs[Math.min(i, rule.costs.length - 1)];
+  }
+
+  /** 还有几个岩壁没开凿（界面用） */
+  get rocksLeft() {
+    return this.map.slots.filter((s) => s.rock && !this.excavated.includes(s.id)).length;
+  }
+
+  /**
+   * 开凿一个岩壁塔位（矿坑规则）：花金币把它变成可用塔位。
+   * 和建塔同一个阶段限制（备战 / 战斗），并且钱从共享池出。
+   */
+  excavate(slotId, pid = this.viewPid) {
+    if (!this.hasRule('mine')) return fail('这张图没有矿坑规则');
+    if (!this.canBuild) return fail('当前阶段不能开凿');
+    if (!this.isRock(slotId)) return fail('这个塔位不是岩壁');
+    const p = this.players[pid];
+    if (!p) return fail('玩家不存在');
+    const cost = this.excavateCost(slotId);
+    if (this.gold < cost) return fail('金币不足');
+    this.gold -= cost;
+    p.stats.goldSpent += cost;
+    this.excavated.push(slotId);
+    const slot = this.map.slotById(slotId);
+    this.emit({ t: 'excavate', x: slot.x, y: slot.y, cost, pid });
+    return ok();
   }
 
   // ═══════════════════════════ 玩家与兼容访问器 ═══════════════════════════
@@ -899,6 +976,8 @@ export class Game {
     // 解锁塔：没抽到对应的卡就不能建（服务器也会走这条校验，客户端藏按钮只是提前提示）
     if (!this.unlockedTowers(pid).includes(type)) return fail(`还没有解锁「${TOWERS[type].name}」`);
     if (this.towerAtSlot(slotId)) return fail('该塔位已被占用');
+    // 矿坑规则（0.34.0）：岩壁塔位要先花金币开凿
+    if (this.isRock(slotId)) return fail('这个塔位是岩壁，要先开凿');
     if (this.towerCountOf(pid) >= p.mods.build.slotCap) {
       return fail(`塔位已达上限（${p.mods.build.slotCap}）`);
     }
@@ -1065,6 +1144,7 @@ export class Game {
     const slot = this.map.slotById(slotId);
     if (!slot) return fail('塔位不存在');
     if (this.towerAtSlot(slotId)) return fail('该塔位已被占用');
+    if (this.isRock(slotId)) return fail('这个塔位是岩壁，要先开凿');
     t.slot = slotId;
     t.lane = slot.lane;
     t.x = slot.x;
@@ -2035,6 +2115,8 @@ export class Game {
       regen: def.regen || 0,
       split: def.split || 0,
       controlImmune: false,
+      /** 税关规则（0.34.0）：这只怪是否已经交过路费（每只只收一次） */
+      tollPaid: false,
       /** 传送陷阱的免疫到期时间（0.17.0）：见 fireTrap 的防锁怪注释 */
       warpImmuneUntil: 0,
       traits: traits ? [...traits] : [],
@@ -2200,7 +2282,7 @@ export class Game {
       for (const o of this.monsters) {
         if (o.dead || o === m || o.controlImmune) continue;
         if (dist2(o.x, o.y, m.x, m.y) > r2) continue;
-        this.applyStun(o, fx.dur, 'ice');
+        this.applyStun(o, fx.dur, 'ice', pid);
       }
     }
 
@@ -2230,6 +2312,26 @@ export class Game {
       }
     }
 
+    /**
+     * 墓园（0.34.0，§10.6）：被击杀的**地面**怪有 30% 概率在路径 85% 处复活成骷髅。
+     *
+     * 三个必须写死的细节：
+     *   · 骷髅**不能再复活**（否则 A 死变 B、B 死变 A，无限循环）；
+     *   · 血量 = 原怪的 40% 最大生命、**赏金 0**（有赏金就是刷钱机）；
+     *   · 飞行怪不复活（墓园埋的是地面上的东西，而且飞行怪本来就绕过地形）。
+     * 骷髅立刻进场，所以「杀得快」在后段反而会堆出一小波 —— 这是这张图的考题。
+     */
+    if (this.hasRule('graveyard') && !m.flying && !def.boss) {
+      const gy = MAP_RULES.graveyard;
+      if (m.type !== gy.monster && this.rng.chance(gy.chance)) {
+        const lane = this.map.lanes[m.lane];
+        const sk = this.spawnMonster(gy.monster, lane.pathLen * gy.at, 1, m.lane);
+        sk.hp = sk.maxHp = Math.max(1, m.maxHp * gy.hpFrac);
+        sk.bounty = 0;
+        this.emit({ t: 'raise', x: sk.x, y: sk.y });
+      }
+    }
+
     this.emit({ t: 'death', x: m.x, y: m.y, r: m.r, monsterType: m.type, boss: !!def.boss });
   }
 
@@ -2243,8 +2345,11 @@ export class Game {
    *   'bash'  英雄震地 / 重锤
    * 规则：**新到期时间不早于旧的才覆盖来源**，否则短眩晕会把长冰冻的外观改掉。
    */
-  applyStun(m, dur, kind) {
-    const until = this.time + dur;
+  applyStun(m, dur, kind, pid = this.viewPid) {
+    // 沼泽规则（0.34.0）：冻结 / 瘫痪时长减半。**英雄的震地（bash）不算**——
+    // 规则针对的是塔的控制流，英雄技能不该被地图砍。
+    const scale = kind === 'bash' ? 1 : (this.players[pid]?.mods.tower.controlMul ?? 1);
+    const until = this.time + dur * scale;
     if (until >= m.stunUntil) {
       m.stunUntil = until;
       m.stunKind = kind;
@@ -2256,7 +2361,10 @@ export class Game {
     // 虚空行者免疫减速（0.29.0）：「用冰塔把它磨死」这条解法对它无效
     if (m.slowImmune) return;
     // 「霜冻」羁绊 I：所有减速效果额外加成（封顶 80%）
-    const f = Math.min(0.8, factor + this.players[pid].mods.tower.slowBonus);
+    // 沼泽规则（0.34.0）：减速**比例**再乘 controlMul（0.5）——注意先加羁绊再乘规则，
+    // 这样「霜冻 + 沼泽」仍然是「沼泽里控制弱」，而不是被羁绊抵消掉。
+    const mt = this.players[pid].mods.tower;
+    const f = Math.min(0.8, (factor + mt.slowBonus) * mt.controlMul);
     if (this.time >= m.slowUntil || f >= m.slowFactor) {
       m.slowFactor = f;
       m.slowUntil = this.time + dur;
@@ -2547,7 +2655,7 @@ export class Game {
         this.dealDamage(m, st.dmg, 'magic', 'tower', pid);
         // 瘫痪 = 停移动，与冰塔冻结完全同义（不打断近战），见 config.js 的 emp.stun
         if (!m.dead && !m.controlImmune) {
-          this.applyStun(m, st.stun, 'shock');
+          this.applyStun(m, st.stun, 'shock', pid);
           this.emit({ t: 'stun', kind: 'shock', x: m.x, y: m.y });
         }
         fx = m.x;
@@ -2584,7 +2692,7 @@ export class Game {
         !target.controlImmune &&
         this.rng.chance(TOWER_LV3.ice.freezeChance)
       ) {
-        this.applyStun(target, TOWER_LV3.ice.freezeDur, 'ice');
+        this.applyStun(target, TOWER_LV3.ice.freezeDur, 'ice', pid);
         this.emit({ t: 'freeze', x: target.x, y: target.y });
       }
       return;
@@ -2881,6 +2989,22 @@ export class Game {
         m.dist += m.speed * f * DT;
       }
       const lane = this.map.lanes[m.lane];
+      /**
+       * 税关（0.34.0，§10.6）：路径中段收一次费。
+       *
+       * **每只怪只收一次**（`m.tollPaid` 写死）：否则传送陷阱把怪推回去、
+       * 或者墓园把它复活，都会变成无限刷钱机。
+       */
+      if (this.hasRule('toll') && !m.tollPaid && m.dist >= lane.pathLen * MAP_RULES.toll.at) {
+        m.tollPaid = true;
+        const td = MONSTERS[m.type];
+        const toll = td.boss ? MAP_RULES.toll.boss : td.elite ? MAP_RULES.toll.elite : MAP_RULES.toll.normal;
+        if (toll > 0) {
+          this.gold += toll;
+          this.stats.goldEarned += toll;
+          this.emit({ t: 'gold', x: m.x, y: m.y, amount: toll });
+        }
+      }
       const p = this.map.pointAt(m.lane, m.dist);
       m.x = p.x;
       m.y = p.y;
@@ -2890,7 +3014,9 @@ export class Game {
       // 漏怪：共享基地血量，扣在守这一路的人头上（贡献记账）
       if (m.dist >= lane.pathLen) {
         m.dead = true;
-        this.baseHp -= m.leak;
+        // 税关（0.34.0）：漏怪扣双倍血 —— 这张图的取舍是「放行换钱，还是死守」
+        const leakDmg = m.leak * (this.hasRule('toll') ? MAP_RULES.toll.leakMul : 1);
+        this.baseHp -= leakDmg;
         this.waveLeaks += 1;
         this.stats.leaks += 1;
         // 漏怪：共享基地血量，按贡献记账。
@@ -2900,7 +3026,7 @@ export class Game {
           this.laneCount < this.playerCount ? m.id % this.playerCount : Math.min(m.lane, this.playerCount - 1);
         const owner = this.players[pin] || this.players[0];
         if (owner) owner.stats.leaks += 1;
-        this.emit({ t: 'leak', x: m.x, y: m.y, dmg: m.leak, monsterType: m.type, lane: m.lane });
+        this.emit({ t: 'leak', x: m.x, y: m.y, dmg: leakDmg, monsterType: m.type, lane: m.lane });
         if (this.baseHp <= 0) {
           this.baseHp = 0;
           this.phase = 'defeat';

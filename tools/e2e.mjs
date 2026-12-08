@@ -449,13 +449,14 @@ async function main() {
     console.log('\n[1c] 地图选择（0.13.0）');
     {
       const mapBtns = await cdp.count('#map-pick [data-act="pick-map"]');
-      check('开始界面列出 4 张地图', mapBtns === 4, String(mapBtns));
-      check('每张地图都有按真实几何画的缩略图', (await cdp.count('#map-pick svg.map-thumb')) === 4);
-      check('每张地图都标了难度', (await cdp.count('#map-pick .map-name i')) === 4);
+      check('开始界面列出 5 张地图', mapBtns === 5, String(mapBtns));
+      check('每张地图都有按真实几何画的缩略图', (await cdp.count('#map-pick svg.map-thumb')) === 5);
+      check('每张地图都标了难度', (await cdp.count('#map-pick .map-name i')) === 5);
+      check('有规则的地图在卡片上标出规则名', (await cdp.count('#map-pick .map-rule')) === 4, String(await cdp.count('#map-pick .map-rule')));
       check('默认选中标准单路', (await cdp.eval(`!!document.querySelector('#map-pick [data-arg="standard"].on')`)) === true);
-      // 缩略图的路是两笔描边（路肩 + 路面），4 张图就是 8 条折线
+      // 缩略图的路是两笔描边（路肩 + 路面），5 张图就是 10 条折线
       const pts = await cdp.count('#map-pick svg.map-thumb polyline');
-      check('四张缩略图都画出了路径', pts === 8, String(pts));
+      check('五张缩略图都画出了路径', pts === 10, String(pts));
       await cdp.clickEl('#map-pick [data-arg="serpent"]');
       await sleep(220);
       check('点「蛇径」后选中态切过去', (await cdp.eval(`!!document.querySelector('#map-pick [data-arg="serpent"].on')`)) === true);
@@ -470,6 +471,19 @@ async function main() {
       await sleep(160);
       const ctx = await cdp.text('#sec-context');
       check('蛇径开局后蛇径专属塔位可点开建塔菜单', ctx.includes('建塔') && ctx.includes('塔位 1'), ctx.slice(0, 40));
+
+      // 矿坑规则（0.34.0）：蛇径的第 7 个塔位（170,40）是岩壁，点它出「开凿」而不是建塔菜单
+      const rk = await cdp.toClient(MAP1, 170, 40);
+      await cdp.click(rk.x, rk.y);
+      await sleep(180);
+      const rockCtx = await cdp.text('#sec-context');
+      check('蛇径的第 7 个塔位是岩壁（矿坑规则）', rockCtx.includes('岩壁') && rockCtx.includes('开凿'), rockCtx.slice(0, 60));
+      check('岩壁面板写明开凿价 300', rockCtx.includes('300'), rockCtx.slice(0, 90));
+      await cdp.clickEl('[data-act="excavate"]');
+      await sleep(260);
+      const afterExc = await cdp.text('#sec-context');
+      check('开凿后这个塔位变成普通建塔菜单', afterExc.includes('建塔'), afterExc.slice(0, 60));
+      check('开凿扣了 300 金币（300 → 0）', (await cdp.text('#st-gold')) === '0', await cdp.text('#st-gold'));
 
       // 刷新页面：地图选择应该还在（存档），再切回标准局跑后面的标准局流程
       await cdp.send('Page.navigate', { url: PAGE });
@@ -1461,7 +1475,7 @@ async function main() {
       check(
         '回主菜单后能重新选英雄 / 地图 / 模式',
         (await cdp.count('#hero-pick [data-act="pick-hero"]')) === 3 &&
-          (await cdp.count('#map-pick [data-act="pick-map"]')) === 4 &&
+          (await cdp.count('#map-pick [data-act="pick-map"]')) === 5 &&
           (await cdp.count('#mode-pick [data-act="pick-mode"]')) === 3,
       );
       // 换图 + 换英雄再开一局：证明「回主菜单」不是只把浮层关掉而已

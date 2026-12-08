@@ -434,6 +434,26 @@ export class Renderer {
           this.ring(e.x, e.y, 10, 32, '#1D9E75', 2, 0.4);
           this.smoke(e.x, e.y + 6, 4, 'rgba(180,170,150,0.5)', 26, 5, 0.4);
           break;
+        case 'excavate':
+          // 矿坑（0.34.0）：石头碎开 —— 烟 + 碎块 + 一圈金环（这是花钱换来的位子）
+          this.smoke(e.x, e.y + 4, 8, 'rgba(141,139,131,0.75)', 42, 7, 0.6);
+          this.sparks(e.x, e.y, 7, '#B8B4A8', 130, 2.2, 0.4);
+          this.ring(e.x, e.y, 26, 6, '#C99A2E', 2.4, 0.45);
+          for (let i = 0; i < 4; i++) {
+            this.add({
+              kind: 'sprite', name: 'fx_shard', x: e.x, y: e.y,
+              vx: rnd(-70, 70), vy: rnd(-110, -40), grav: 240, rot: rnd(0, 3), vr: rnd(-8, 8),
+              scale: rnd(0.6, 0.95), dur: 0.5, fade: true,
+              palette: { main: '#C9C5B8', dark: '#6B6862' },
+            });
+          }
+          break;
+        case 'raise':
+          // 墓园（0.34.0）：从土里爬起来 —— 暗绿烟 + 地面裂开一圈
+          this.smoke(e.x, e.y + 6, 6, 'rgba(84,122,56,0.55)', 30, 6, 0.6);
+          this.ring(e.x, e.y + 4, 4, 26, '#547A38', 2.2, 0.45);
+          this.sparks(e.x, e.y, 4, '#E6E0CC', 80, 1.8, 0.35);
+          break;
         case 'freeze':
           // 冰冻（0.32.0 加强）：冰环 + 闪白 + 雪花 + 冰碴
           this.ring(e.x, e.y, 4, (e.r ?? 16) + 10, COL.ice, 2.6, 0.36);
@@ -1134,6 +1154,47 @@ export class Renderer {
       const selected = this.view.selectedSlot === s.id;
       const active = selected || hover;
       ctx.globalAlpha = mine ? 1 : 0.5;
+
+      /**
+       * 岩壁（0.34.0 矿坑规则）：还没开凿的塔位画成一块石头 + 开凿价。
+       * 它是「可投资资源」而不是「不存在的格子」——玩家必须一眼看出「这里能挖」，
+       * 所以石头比普通塔位更实（有体积），价格直接标在下面。
+       */
+      if (s.rock && !(game.excavated || []).includes(s.id)) {
+        ctx.beginPath();
+        ctx.ellipse(s.x, s.y + 5, 16, 7, 0, 0, TAU);
+        ctx.fillStyle = 'rgba(90,86,78,0.28)';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(s.x - 13, s.y + 6);
+        ctx.lineTo(s.x - 9, s.y - 7);
+        ctx.lineTo(s.x - 1, s.y - 13);
+        ctx.lineTo(s.x + 9, s.y - 6);
+        ctx.lineTo(s.x + 13, s.y + 5);
+        ctx.closePath();
+        ctx.fillStyle = active ? 'rgba(160,157,148,0.98)' : 'rgba(141,139,131,0.88)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(66,64,58,0.9)';
+        ctx.lineWidth = active ? 1.8 : 1.3;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(s.x - 5, s.y - 9);
+        ctx.lineTo(s.x + 1, s.y - 1);
+        ctx.lineTo(s.x - 2, s.y + 4);
+        ctx.strokeStyle = 'rgba(66,64,58,0.5)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        const cost = game.excavateCost ? game.excavateCost(s.id) : null;
+        if (cost) {
+          ctx.fillStyle = active ? COL.slotHover : '#5A5850';
+          ctx.font = '600 10px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(String(cost), s.x, s.y + 17);
+        }
+        ctx.globalAlpha = 1;
+        continue;
+      }
 
       // 石台
       ctx.beginPath();

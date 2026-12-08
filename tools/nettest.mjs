@@ -288,6 +288,15 @@ async function main() {
     ok('快照：材料塔消失（塔位腾出来）', ra.towers.length === 3, String(ra.towers.length));
     ok('副本上的 towerTier 也一致（fused 确实进了协议 v8）', ft && ra.towerTier(ft) === 3 && rb.towerTier(ft) === 3);
 
+    // ───────────────────────── 地图规则（0.34.0，协议 v9） ─────────────────────────
+    section('地图规则：矿坑开凿走服务器');
+    ok('快照带 excavated 字段', Array.isArray(ra.excavated), JSON.stringify(ra.excavated));
+    ok('联机地图（coop2）没有规则', (ra.map.rules || []).length === 0, JSON.stringify(ra.map.rules));
+    const excNoRule = await a.cmd('excavate', [0]);
+    ok('非矿坑图上开凿被拒（指令通路是通的）', excNoRule.ok === false && excNoRule.reason.includes('矿坑'), JSON.stringify(excNoRule));
+    const excBadArgs = await a.cmd('excavate', [0, 1]);
+    ok('excavate 也要过参数个数校验', excBadArgs.ok === false, JSON.stringify(excBadArgs));
+
     // 客户端改副本骗不了服务器
     ra.gold = 999999;
     ra.players[0].mods.hero.atkMul = 100;

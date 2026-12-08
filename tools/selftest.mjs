@@ -12,7 +12,7 @@ import {
   TOWER_TIER_MAX, FUSE_TIER,
   TOWER_CARD_COST_MUL, DT, BOSS_ORDER,
   ARROW_BURN, KILLSTREAK, SNOWBALL, SACRIFICE, AFTERIMAGE, OVERLOAD_MUL, COOP, BASE_HP,
-  SHOP, SHOP_ITEMS, SHOP_ORDER, META, HEROES, HERO_ORDER,
+  SHOP, SHOP_ITEMS, SHOP_ORDER, META, HEROES, HERO_ORDER, MAP_RULES, MAP_RULE_ORDER,
 } from '../src/sim/config.js';
 import {
   emptyProfile, loadProfile, saveProfile, normalizeProfile,
@@ -476,7 +476,7 @@ section('大招与自动施放（0.14.0）');
   }
 
   // —— 协议 v4：开关要能被客户端发出来、也要能同步回来 ——
-  ok('协议版本 8', PROTOCOL_VERSION === 8, String(PROTOCOL_VERSION));
+  ok('协议版本 9', PROTOCOL_VERSION === 9, String(PROTOCOL_VERSION));
   ok('setAutoCast 在指令白名单里', COMMANDS.setAutoCast === 1);
   {
     const d = new Game({ seed: 1 });
@@ -1682,7 +1682,7 @@ section('地图（数据驱动，CHANGELOG 0.5.0）');
   ok('塔位与路径最小间距 > 40', minD > 40, `最小间距 ${minD.toFixed(1)}`);
 
   // —— 多地图（0.13.0）：每张可选地图都要过同一套几何体检 ——
-  ok('可选地图顺序：标准 → 蛇径 → 交叉口 → 隘口', MAP_ORDER.join(',') === 'standard,serpent,crossroads,gauntlet', MAP_ORDER.join(','));
+  ok('可选地图顺序：标准 → 蛇径 → 交叉口 → 隘口 → 沼泽', MAP_ORDER.join(',') === 'standard,serpent,crossroads,gauntlet,swamp', MAP_ORDER.join(','));
   ok('MAP_ORDER 只列可选地图（plus 是模式专用，不算）', MAP_ORDER.length === Object.keys(MAP_DEFS).length - 1 && !MAP_ORDER.includes('plus'));
   ok('Plus 有专用「两路合流」地图', !!MAP_DEFS.plus && MAP_DEFS.plus.lanes.length === 2);
   ok('每张可选地图都有名字 / 难度 / 一句话卖点', MAP_ORDER.every((id) => {
@@ -1743,13 +1743,13 @@ section('地图（数据驱动，CHANGELOG 0.5.0）');
   const SERP = createMap('serpent');
   near('蛇径路径 2840（标准局的 1.6 倍）', SERP.lanes[0].pathLen, 2840, 1);
   ok('蛇径 8 个塔位（正好 = 基础上限，没得挑）', SERP.slots.length === 8 && SERP.slots.length === ECON.baseSlotCap);
-  near('蛇径 hpMul 1.41', SERP.hpMul, 1.41);
+  near('蛇径 hpMul 1.25（0.34.0 挂上矿坑规则后重扫）', SERP.hpMul, 1.25);
   ok('蛇径单塔覆盖率明显高于标准局（夹在两条道之间）', avgCoverage(SERP) > avgCoverage(MAP) * 1.2, `${avgCoverage(SERP).toFixed(0)} vs ${avgCoverage(MAP).toFixed(0)}`);
 
   const CROSS = createMap('crossroads');
   near('交叉口路径 2260', CROSS.lanes[0].pathLen, 2260, 1);
   ok('交叉口 10 个塔位', CROSS.slots.length === 10);
-  near('交叉口 hpMul 1.47', CROSS.hpMul, 1.47);
+  near('交叉口 hpMul 0.70（0.34.0 挂上税关规则后重扫）', CROSS.hpMul, 0.7);
   {
     // 自交：路径上存在两个「弧长相差 ≥ 400」却几乎重合的采样点
     const pts = [];
@@ -1790,6 +1790,122 @@ section('地图（数据驱动，CHANGELOG 0.5.0）');
     }
   })());
   ok('两次 createMap 返回独立实例', createMap('standard') !== createMap('standard'));
+
+  // ───────────────────────── 地图规则（0.34.0 · §10.6） ─────────────────────────
+  section('地图规则：矿坑 / 税关 / 沼泽 / 墓园');
+  {
+    // 哪张图挂哪条规则（改挂法之前先看这段）
+    ok('标准局不加规则（它是唯一的平衡基线）', createMap('standard').rules.length === 0);
+    ok('蛇径 = 矿坑', createMap('serpent').rules.join(',') === 'mine');
+    ok('交叉口 = 税关', createMap('crossroads').rules.join(',') === 'toll');
+    ok('隘口 = 墓园', createMap('gauntlet').rules.join(',') === 'graveyard');
+    ok('沼泽图 = 沼泽规则', createMap('swamp').rules.join(',') === 'swamp');
+    ok('规则 id 都在 MAP_RULES 里', MAP_RULE_ORDER.every((id) => !!MAP_RULES[id]));
+
+    // —— 矿坑：岩壁 → 开凿 ——
+    const serp = new Game({ seed: 1, map: 'serpent' });
+    serp.gold = 5000;
+    const rocks = serp.map.slots.filter((s) => s.rock);
+    ok('矿坑图有 2 处岩壁（蛇径 8 塔位里藏 2 个）', rocks.length === 2, String(rocks.length));
+    ok('岩壁也是塔位（有 id / 坐标，只是没开凿）', rocks.every((s) => Number.isInteger(s.id) && Number.isFinite(s.x)));
+    ok('岩壁上建塔被拒', !serp.build(rocks[0].id, 'arrow').ok);
+    ok('rocksLeft 初始 = 岩壁数', serp.rocksLeft === 2, String(serp.rocksLeft));
+    const rock0 = rocks[0];
+    near('第 1 处岩壁开凿价 = 300', serp.excavateCost(rock0.id), 300);
+    const goldBefore = serp.gold;
+    ok('开凿成功', serp.excavate(rock0.id).ok);
+    near('开凿扣款', goldBefore - serp.gold, 300);
+    ok('开凿后不再算岩壁', !serp.isRock(rock0.id));
+    ok('开凿后可以建塔', serp.build(rock0.id, 'arrow').ok);
+    ok('同一处不能重复开凿', !serp.excavate(rock0.id).ok);
+    near('第 2 处岩壁更贵（450）', serp.excavateCost(rocks[1].id), 450);
+    ok('非矿坑图不能开凿', !new Game({ seed: 1 }).excavate(0).ok);
+
+    // —— 沼泽：控制减半、毒伤 +50% ——
+    const sw = new Game({ seed: 1, map: 'swamp' });
+    near('沼泽：控制倍率 0.5', sw.mods.tower.controlMul, 0.5);
+    near('沼泽：毒伤倍率 ×1.5', sw.mods.tower.poisonDmgMul, 1.5);
+    {
+      const m = sw.spawnMonster('grunt', 100);
+      sw.applySlow(m, 0.4, 2);
+      near('沼泽：40% 减速只剩 20%', m.slowFactor, 0.2);
+      sw.applyStun(m, 1, 'ice');
+      near('沼泽：1 秒冻结只剩 0.5 秒', m.stunUntil - sw.time, 0.5);
+      // 英雄的震地不受沼泽影响（规则针对的是塔的控制流）
+      const m2 = sw.spawnMonster('grunt', 100);
+      sw.applyStun(m2, 1, 'bash');
+      near('沼泽：英雄震地不被砍', m2.stunUntil - sw.time, 1);
+    }
+    const std = new Game({ seed: 1 });
+    near('标准局控制倍率仍是 1', std.mods.tower.controlMul, 1);
+
+    // —— 税关：中段收费 + 漏怪双倍 ——
+    const t = new Game({ seed: 1, map: 'crossroads' });
+    t.wave = 1;
+    t.phase = 'combat';
+    t.spawnQueue = [];
+    {
+      const m = t.spawnMonster('grunt', 0);
+      const g0 = t.gold;
+      // 手动推进到刚过收费站（at = 50%）
+      m.dist = t.map.lanes[0].pathLen * 0.51;
+      t.tick();
+      near('过收费站收 2 金币', t.gold - g0, 2);
+      ok('标记为已收费', m.tollPaid === true);
+      const g1 = t.gold;
+      m.dist = t.map.lanes[0].pathLen * 0.6;
+      t.tick();
+      near('同一只怪不会重复收费', t.gold - g1, 0);
+    }
+    {
+      const t2 = new Game({ seed: 1, map: 'crossroads' });
+      t2.wave = 1;
+      t2.phase = 'combat';
+      t2.spawnQueue = [];
+      const hp0 = t2.baseHp;
+      const m = t2.spawnMonster('grunt', t2.map.lanes[0].pathLen - 1);
+      t2.tick();
+      near('税关漏怪扣 2 倍血（1 → 2）', hp0 - t2.baseHp, 2);
+      ok('怪物已漏掉', m.dead === true);
+    }
+
+    // —— 墓园：击杀后 30% 复活成骷髅 ——
+    const gy = new Game({ seed: 7, map: 'gauntlet' });
+    gy.wave = 1;
+    let killed = 0;
+    for (let i = 0; i < 40; i++) {
+      const m = gy.spawnMonster('grunt', 300);
+      const maxHp = m.maxHp;
+      gy.dealDamage(m, 1e6, 'phys', 'tower', 0);
+      killed++;
+      if (gy.monsters.some((x) => x.type === 'skeleton')) {
+        const sk = gy.monsters.find((x) => x.type === 'skeleton');
+        near('骷髅血量 = 原怪 40%', sk.maxHp, maxHp * 0.4, 0.01);
+        ok('骷髅没有赏金（否则是刷钱机）', sk.bounty === 0);
+        ok('骷髅在路径 85% 处复活', Math.abs(sk.dist - gy.map.lanes[0].pathLen * 0.85) < 1);
+        break;
+      }
+    }
+    ok('墓园：杀 40 只至少复活出一只骷髅', killed > 0 && gy.monsters.some((x) => x.type === 'skeleton'));
+    // 骷髅自己死了不会再复活（否则无限循环）
+    const sk0 = gy.monsters.find((x) => x.type === 'skeleton');
+    const before = gy.monsters.filter((x) => x.type === 'skeleton').length;
+    gy.dealDamage(sk0, 1e6, 'phys', 'tower', 0);
+    ok('骷髅死亡不会再复活', gy.monsters.filter((x) => x.type === 'skeleton').length <= before);
+    // 飞行怪不复活
+    const gy2 = new Game({ seed: 7, map: 'gauntlet' });
+    gy2.wave = 1;
+    for (let i = 0; i < 20; i++) gy2.dealDamage(gy2.spawnMonster('flyer', 300), 1e6, 'phys', 'tower', 0);
+    ok('墓园：飞行怪不复活', !gy2.monsters.some((x) => x.type === 'skeleton'));
+
+    // —— 快照必须带 excavated（协议 v9）——
+    const snap = buildSnapshot(serp, []);
+    ok('快照带 excavated', Array.isArray(snap.excavated) && snap.excavated.includes(rock0.id));
+    const rep = new Game({ seed: 1, map: 'serpent' });
+    applySnapshot(rep, snap);
+    ok('副本收到 excavated', rep.excavated.includes(rock0.id) && !rep.isRock(rock0.id));
+    ok('excavate 在指令白名单里', COMMANDS.excavate === 1);
+  }
 
   // —— Game 与地图 / 模式的接线 ——
   const g = new Game({ seed: 1 });
@@ -1894,9 +2010,9 @@ ok('多人专用大图自带几何 hpMul（0.31.0 从 COOP.hpMul 下沉）', coo
     // 地图难度倍率真的乘进了怪物生命（不是只写在数据里）
     const hpStd = new Game({ seed: 1 }).spawnMonster('grunt').hp;
     const hpSerp = new Game({ seed: 1, map: 'serpent' }).spawnMonster('grunt').hp;
-    near('蛇径怪物生命 = 标准局 × hpMul', hpSerp / hpStd, 1.41, 1e-9);
+    near('蛇径怪物生命 = 标准局 × hpMul', hpSerp / hpStd, 1.25, 1e-9);
     const hpGaunt = new Game({ seed: 1, map: 'gauntlet' }).spawnMonster('grunt').hp;
-    near('隘口怪物生命 = 标准局 × hpMul', hpGaunt / hpStd, 0.8, 1e-9);
+    near('隘口怪物生命 = 标准局 × hpMul', hpGaunt / hpStd, 0.62, 1e-9);
   }
 }
 

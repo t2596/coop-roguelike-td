@@ -247,6 +247,9 @@ export class Sfx {
         // 所以两段音高先并到一起，再一起往上走一格。
         case 'fuse': this.play('fuse', pan); break;
         case 'move': this.play('move', pan); break;
+        // 地图规则（0.34.0）：开凿岩壁 = 镐头砸石头；墓园复活 = 低沉的地面翻动
+        case 'excavate': this.play('build', pan); break;
+        case 'raise': this.play('summon', pan); break;
         case 'freeze': this.play('freeze', pan); break;
         case 'totem': this.play('totem', pan); break;
         case 'quake': this.play('quake', pan); break;
