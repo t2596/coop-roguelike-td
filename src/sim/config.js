@@ -643,13 +643,9 @@ export const MAX_TOWER_LEVEL = 4;
  * 塔的**有效阶位上限**（0.33.0 融合，设计文档 §4.6）。
  *
  * 两套等级必须分开：
- *   · `MAX_TOWER_LEVEL`（4）= **金币升级**的上限，钱能买到的东西。
- *   · `TOWER_TIER_MAX`（当前也是 4）= **融合**能到的上限。
- * 0.33.0 只开「Lv1→Lv4 的同类融合」（§4.6 的 ①-a），所以两个数暂时相等；
- * ①-b 把 Lv5 / Lv6 接上时只提 `TOWER_TIER_MAX`，**不动金币上限**——
- * 「超阶只能融出来」这条规则就是靠这两个数字分家实现的。
+ * `MAX_TOWER_LEVEL`（4）是金币升级上限，`TOWER_TIER_MAX`（6）是融合上限。
  */
-export const TOWER_TIER_MAX = 4;
+export const TOWER_TIER_MAX = 6;
 
 /**
  * 各（有效）等级伤害 / 毒伤倍率。1–4 级是金币升级用的，
@@ -670,6 +666,73 @@ export const TOWER_LEVEL_RANGE = [1, 1.08, 1.16, 1.22, 1.28, 1.34];
 export const FUSE_TIER = { lv3: 3, super: 5, ult: 6 };
 /** P 的上限：等级 + 层数不可能超过它 */
 export const FUSE_TIER_MAX = 6;
+
+// ───────────────────────── 超阶 / 终极质变（0.44.0 · §4.6 的 ①-b） ─────────────────────────
+//
+// P≥5 = **超阶**、P=6 = **终极**。表里的字段名与 `towerStats()` 的输出同名 ——
+// `towerStats` 在算完基础值之后按 P 覆盖一遍，所以「质变」不需要在每个攻击分支里写 if，
+// 而是**变成一项数值**（暴击率、范围、冻结时长……）。只有真正的新行为（穿透 / 连射 / 光环增伤）
+// 才额外给一个布尔标记，由攻击分支读。
+//
+// 数值来自 §4.6 的设计表（初始值），落地后由 `balance.mjs` 扫参。
+export const TOWER_SUPER = {
+  arrow: {
+    p5: { critChance: 0.35, desc: '暴击率 20% → 35%' },
+    p6: { critPierce: 1, desc: '暴击额外穿透 1 个目标' },
+  },
+  cannon: {
+    p5: { aoeMul: 1.6, burnGround: true, desc: '爆炸范围 +60%，留 2 秒灼烧地面' },
+    p6: { noFalloff: true, desc: '爆炸不衰减（边缘不再减半）' },
+  },
+  ice: {
+    p5: { freezeChance: 0.4, desc: '冻结几率 25% → 40%' },
+    p6: { freezeDur: 1.5, desc: '冻结时长 1 → 1.5 秒' },
+  },
+  poison: {
+    p5: { extraStacks: 3, desc: '毒层上限 +3' },
+    p6: { poisonBossFull: true, desc: '毒对 Boss 不再衰减' },
+  },
+  support: {
+    p5: { aura: 0.75, desc: '光环 55% → 75%' },
+    p6: { auraDmg: 0.1, desc: '光环内的塔伤害 +10%' },
+  },
+  sniper: {
+    p5: { eliteMul: 1.5, pierce: true, desc: '穿甲 + 对精英 ×1.5' },
+    p6: { quickShot: true, desc: '击杀后立刻再开一枪' },
+  },
+  emp: {
+    p5: { chain: 6, desc: '连锁 4 → 6' },
+    p6: { stun: 0.45, desc: '瘫痪 0.3 → 0.45 秒' },
+  },
+  trap: {
+    p5: { rechargeMul: 0.6, desc: '充能 −40%' },
+    p6: { pushTargets: 3, desc: '推回目标 2 → 3 个' },
+  },
+  // 配方塔（0.40 / 0.42 的五座）
+  frostarrow: {
+    p5: { freezeChance: 0.2, freezeDur: 0.8, desc: '命中 20% 几率冻结 0.8 秒' },
+    p6: { critFreeze: true, desc: '暴击必定冻结' },
+  },
+  plaguecannon: {
+    p5: { poisonCloud: 2, desc: '爆炸留 2 秒毒雾' },
+    p6: { poisonOnShield: true, desc: '毒伤对护盾有效' },
+  },
+  siege: {
+    p5: { aoeMul: 1.3, pierce: true, desc: '爆炸范围 +30% + 穿甲' },
+    p6: { quickShot: true, desc: '击杀后 2 秒内攻速翻倍' },
+  },
+  superconductor: {
+    p5: { vuln: 0.35, desc: '易伤 20% → 35%' },
+    p6: { freezeNova: true, desc: '被冻结的敌人死亡时再冻结周围' },
+  },
+  magtrap: {
+    p5: { rechargeMul: 0.75, pushTargets: 3, desc: '充能 −25% + 推 3 个' },
+    p6: { pushDamage: 40, desc: '推回时对路径上的怪造成 40 魔法伤害' },
+  },
+};
+
+/** 融合核心：Lv6 融合的材料（§4.6）。商店 / Boss 掉落 / 幕间整备 */
+export const FUSION_CORE = { shopPrice: 520, name: '融合核心' };
 /** 升级费用 = 造价 × 系数（升 2 / 3 / 4 级） */
 export const TOWER_UPGRADE_COST = [0.8, 1.5, 2.6];
 
@@ -1950,6 +2013,24 @@ export const SHOP_ITEMS = {
     icon: 'i_gear',
     color: '#EF9F27',
     desc: '所有塔攻速 +8%（永久，不占塔位；可重复购买，越买越贵）',
+  },
+  /**
+   * 融合核心（0.44.0 · §4.6 的 ①-b）：Lv6 融合的唯一材料。
+   * 价格对标「一张史诗卡 + 一次升级」：Lv6 是整局最强的一格，不能便宜。
+   */
+  fusion_core: {
+    id: 'fusion_core',
+    name: '融合核心',
+    kind: 'core',
+    effect: 'core',
+    add: 1,
+    price: 520,
+    premium: false,
+    runLimit: 2,
+    w: 4,
+    icon: 'i_gear',
+    color: '#7F77DD',
+    desc: 'Lv6 融合的材料',
   },
   slot_deed: {
     id: 'slot_deed',

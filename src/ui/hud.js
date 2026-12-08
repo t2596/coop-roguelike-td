@@ -744,6 +744,8 @@ export class Hud {
         // 两类按钮分开列：**同类融合**（腾塔位、可拆解）与**配方融合**（换形态、不可拆解）。
         // 预览**必须写出亏损**，否则玩家会以为融合是纯增益。
         const tier = g.towerTier(tower);
+    /** 超阶 / 终极质变（0.44.0）：塔面板要写清「这一座塔现在强在哪」 */
+    const perks = g.towerTierPerks ? g.towerTierPerks(tower) : { p5: null, p6: null };
         const fuseHtml = (() => {
           const blocks = [];
           if (partners.length) {
@@ -798,6 +800,8 @@ export class Hud {
             ${rows.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('')}
             <div><span>特性</span><b>${def.desc}</b></div>
             ${tier >= 3 ? `<div><span>3 级质变</span><b>${TOWER_LV3[tower.type].desc}</b></div>` : ''}
+            ${perks.p5 ? `<div><span>超阶（P5）</span><b>${perks.p5.desc}</b></div>` : ''}
+            ${perks.p6 ? `<div><span>终极（P6）</span><b>${perks.p6.desc}</b></div>` : ''}
             ${tower.fused ? `<div><span>有效阶位</span><b>P${tier}（等级 ${tower.level} + 融合 ${tower.fused}）</b></div>` : ''}
             ${tower.level >= MAX_TOWER_LEVEL ? '<div><span>等级</span><b>已满级（传奇）</b></div>' : ''}
           </div>

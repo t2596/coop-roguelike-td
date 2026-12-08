@@ -15,7 +15,7 @@ import {
   SHOP, SHOP_ITEMS, SHOP_ORDER, META, HEROES, HERO_ORDER, MAP_RULES, MAP_RULE_ORDER,
   HIDDEN_MAX_RANGE, SHIELD, EATER, SILENCER, THIEF,
   EXAMS, EXAM_ORDER, EXAM_WAVES, EXAM_SKELETON, EXAM_COUNT_MUL,
-  MAP_BOSSES, ALL_BOSSES, RECIPES, recipeKey, RECIPE_OPEN, BLUEPRINTS,
+  MAP_BOSSES, ALL_BOSSES, RECIPES, recipeKey, RECIPE_OPEN, BLUEPRINTS, TOWER_SUPER, FUSION_CORE,
   ACTS, actOf, INTERMISSION,
 } from '../src/sim/config.js';
 import {
@@ -183,11 +183,46 @@ section('塔的融合（同类 / 同等级 / 同主人）');
   g3.build(0, 'ice');
   g3.build(1, 'ice');
   const i3 = g3.towerAtSlot(0);
-  for (let k = 1; k < TOWER_TIER_MAX; k++) g3.upgrade(i3.id);
+  for (let k = 1; k < MAX_TOWER_LEVEL; k++) g3.upgrade(i3.id);
   const i4 = g3.towerAtSlot(1);
-  for (let k = 1; k < TOWER_TIER_MAX; k++) g3.upgrade(i4.id);
-  ok('两座满级塔：融合结果会超过阶位上限，被拒', !g3.fuse(i3.id, i4.id).ok, `level=${i3.level}`);
-  ok('满级塔的有效阶位 = 4（没融合过就没有质变加成）', g3.towerTier(i3) === 4);
+  for (let k = 1; k < MAX_TOWER_LEVEL; k++) g3.upgrade(i4.id);
+  /**
+   * 0.44.0（①-b）：金币到 Lv4 封顶，但**融合能到 Lv6** —— 所以两座 Lv4 现在可以融成 Lv5（P5，超阶）。
+   * Lv6 才需要「融合核心」。
+   */
+  ok('两座 Lv4：融合成 Lv5（超阶）', g3.fuse(i3.id, i4.id).ok, `level=${i3.level}`);
+  ok('满级塔融合后是 Lv5', i3.level === 5, String(i3.level));
+  /**
+   * ⚠️ 有效阶位是 `level + fused`（§4.6 的 ①-a 定义）：Lv4（金币升满）+ 1 层融合 = **P6**，
+   * 也就是说「Lv4 融一次」直接到终极，越过了 P5。这条在 ①-b 里没有改 ——
+   * 它是 ①-a 就定下的规则（`Lv1+Lv1 → Lv2` 的 P3 就是同一个算式），改它会让 P3 那套全部失准。
+   */
+  ok('Lv4 融一次 → P6（level 5 + fused 1）', g3.towerTier(i3) === 6, String(g3.towerTier(i3)));
+  ok('P6 拿到终极质变（箭塔：暴击穿透）', !!g3.towerTierPerks(i3).p6);
+  {
+    // 两座 Lv5（各由两座 Lv4 融出）才能试 Lv6
+    const gCore = new Game({ seed: 77 });
+    gCore.gold = 9999999;
+    for (let slot = 0; slot < 4; slot++) {
+      gCore.build(slot, 'arrow');
+      const tw = gCore.towerAtSlot(slot);
+      for (let k = 1; k < MAX_TOWER_LEVEL; k++) gCore.upgrade(tw.id);
+    }
+    const a1 = gCore.towerAtSlot(0);
+    const a2 = gCore.towerAtSlot(1);
+    const a3 = gCore.towerAtSlot(2);
+    const a4 = gCore.towerAtSlot(3);
+    gCore.fuse(a1.id, a2.id); // a1 → Lv5
+    gCore.fuse(a3.id, a4.id); // a3 → Lv5
+    ok('两座 Lv5 就位', a1.level === 5 && a3.level === 5, `${a1.level}/${a3.level}`);
+    const noCore = gCore.fuse(a1.id, a3.id);
+    ok('没有融合核心时不能融 Lv6', !noCore.ok, noCore.msg || noCore.reason || '');
+    gCore.players[0].fusionCores = 1;
+    const withCore = gCore.fuse(a1.id, a3.id);
+    ok('有融合核心时可以融 Lv6', withCore.ok, withCore.msg || withCore.reason || '');
+    ok('融合核心被消耗', (gCore.players[0].fusionCores || 0) === 0, String(gCore.players[0].fusionCores));
+    ok('结果塔到 Lv6', a1.level === 6, String(a1.level));
+  }
   ok('满级塔没有融合材料（UI 不会画出必失败的按钮）', g3.fusePartners(i3).length === 0);
 
   // 辅助塔：融合后 P3 给「光环范围 +30%」
@@ -2313,6 +2348,72 @@ section('结构向敌人与行为词条');
       '四只结构向怪的精灵都在画廊里',
       ['m_eater', 'm_silencer', 'm_thief', 'm_shielded'].every((k) => !!SPRITES[k]),
     );
+  }
+}
+
+// ───────────────────────── 超阶 / 终极质变（0.44.0 · §4.6 的 ①-b） ─────────────────────────
+section('超阶 / 终极质变');
+{
+  ok('TOWER_SUPER 覆盖 8 基础 + 5 配方塔', Object.keys(TOWER_SUPER).length === 13, String(Object.keys(TOWER_SUPER).length));
+  ok('每个塔都有 p5 与 p6', Object.values(TOWER_SUPER).every((x) => x.p5 && x.p6));
+
+  // 箭塔：P5 暴击率 35%，P6 暴击穿透
+  {
+    const g = new Game({ seed: 1 });
+    g.gold = 999999;
+    g.build(0, 'arrow');
+    const a = g.towerAtSlot(0);
+    const st0 = g.towerStats(a);
+    near('Lv1 没有暴击', st0.critChance, 0, 1e-9);
+    for (let k = 1; k < 3; k++) g.upgrade(a.id); // → Lv3（P3）
+    near('Lv3（P3）暴击率 20%', g.towerStats(a).critChance, 0.2, 1e-9);
+    a.fused = 2; // 手动拉 P 到 5
+    near('P5 暴击率 35%', g.towerStats(a).critChance, 0.35, 1e-9);
+    a.fused = 3; // P6
+    ok('P6 拿到暴击穿透', !!g.towerStats(a).critPierce);
+  }
+  // forge「神铸」（4 张）把超阶门槛降到 P4
+  {
+    const g = new Game({ seed: 2 });
+    g.gold = 999999;
+    g.build(0, 'arrow');
+    const a = g.towerAtSlot(0);
+    a.level = 4;
+    a.fused = 0; // P4
+    ok('P4 默认没有超阶', !g.towerTierPerks(a).p5);
+    g.players[0].synergyTier.forge = 4;
+    ok('神铸（forge 4）：P4 就有超阶', !!g.towerTierPerks(a).p5);
+  }
+  // 融合核心：Lv6 的硬门槛
+  {
+    ok('融合核心在商店有价格', FUSION_CORE.shopPrice > 0);
+    const g = new Game({ seed: 3 });
+    ok('开局没有融合核心', (g.players[0].fusionCores || 0) === 0);
+  }
+  // 每种塔的超阶参数都能落到 stats 上（不报错、字段存在）
+  {
+    const g = new Game({ seed: 4 });
+    g.gold = 9999999;
+    const bad = [];
+    for (const type of Object.keys(TOWER_SUPER)) {
+      const slot = g.map.slots.findIndex((s) => !g.towerAtSlot(s.id) && !g.isRock(s.id));
+      if (slot < 0) break;
+      const r = g.build(slot, type);
+      if (!r.ok) {
+        // 配方塔不能直接建：手动塞一座
+        g.towers.push({ id: 9000 + slot, slot, lane: 0, owner: 0, type, x: 100, y: 100, level: 4, fused: 2, invested: 100, cd: 0, stunUntil: 0, quakeUntil: 0, quakeRate: 1 });
+      }
+      const t = g.towers.find((x) => x.type === type);
+      if (!t) {
+        bad.push(`${type}:missing`);
+        continue;
+      }
+      t.level = 4;
+      t.fused = 2;
+      const st = g.towerStats(t);
+      if (!Number.isFinite(st.dmg) || !Number.isFinite(st.rate)) bad.push(`${type}:nan`);
+    }
+    ok('13 座塔在 P5 都能算出合法 stats', bad.length === 0, bad.join(','));
   }
 }
 

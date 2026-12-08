@@ -37,6 +37,8 @@ import {
   MAX_TOWER_LEVEL,
   TOWER_TIER_MAX,
   FUSE_TIER,
+  TOWER_SUPER,
+  FUSION_CORE,
   FUSE_TIER_MAX,
   TOWER_CARD_COST_MUL,
   TOWER_LV3,
@@ -930,6 +932,28 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
     return this.towerTier(t) >= FUSE_TIER.lv3 ? TOWER_LV3[t.type] || null : null;
   }
 
+  /**
+   * 超阶质变的门槛（§4.6）：默认 P≥5，**forge 羁绊「神铸」（4 张）把它降到 P≥4**。
+   * 这是 forge 4 档的全部意义 —— 它让「两座 Lv3 融出的 Lv4（P4）」也能拿到超阶质变。
+   */
+  superTierNeed(t) {
+    const pid = t.owner ?? 0;
+    const forge = this.players[pid]?.synergyTier?.forge ?? 0;
+    return forge >= 4 ? FUSE_TIER.super - 1 : FUSE_TIER.super;
+  }
+
+  /** 当前生效的超阶（P≥5）/ 终极（P=6）参数；没有就返回空对象 */
+  towerTierPerks(t) {
+    const need = this.superTierNeed(t);
+    const p = this.towerTier(t);
+    const cfg = TOWER_SUPER[t.type];
+    if (!cfg) return { p5: null, p6: null };
+    return {
+      p5: p >= need ? cfg.p5 : null,
+      p6: p >= FUSE_TIER.ult ? cfg.p6 : null,
+    };
+  }
+
   /** 塔的属性读**塔主**的 mods —— 塔卡只强化自己那路的塔（设计文档 §8.2） */
   towerStats(t) {
     const def = TOWERS[t.type];
@@ -1000,6 +1024,14 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       /** 磁暴陷阱（0.42.0）：被推回的怪瘫痪多久、一次推几个 */
       pushStun: def.pushStun ?? 0,
       pushTargets: def.maxTargets ?? 0,
+      /**
+       * 质变参数（3 级就位，超阶 / 终极在函数末尾覆盖）。
+       * **攻击分支统一读 `st.*`，不要再直接读 `TOWER_LV3`** —— 否则超阶改不动它们。
+       */
+      critChance: lv3?.critChance ?? 0,
+      critMul: lv3?.critMul ?? TOWER_LV3.arrow.critMul,
+      freezeChance: lv3?.freezeChance ?? 0,
+      freezeDur: lv3?.freezeDur ?? 0,
     };
     if (t.type === 'support') {
       // 辅助塔的光环表只有 4 档（1–4 级），融合把 P 顶到 5/6 时取最后一档，
@@ -1016,6 +1048,35 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
         st.aura = 0.6;
         st.goldPerWave = 20;
         st.range = 120 * mt.rangeMul;
+      }
+    }
+
+    /**
+     * 超阶（P≥5）/ 终极（P=6）质变（0.44.0 · §4.6 的 ①-b）。
+     *
+     * 表里的字段名与 `st` 同名 → **直接覆盖**，所以「质变」不需要在每个攻击分支里写 if。
+     * 少数真正的新行为（穿透、连射、光环增伤、毒雾……）只是给个布尔标记，由攻击分支读。
+     * 注意 `aoeMul` / `rechargeMul` / `aura` 这类**乘法项**要单独处理，不能直接覆盖。
+     */
+    const perks = this.towerTierPerks(t);
+    for (const p of [perks.p5, perks.p6]) {
+      if (!p) continue;
+      if (p.aoeMul) st.aoe = (def.aoe || 0) * p.aoeMul * mt.cannonRadiusMul;
+      if (p.rechargeMul) st.recharge *= p.rechargeMul;
+      if (p.aura !== undefined) st.aura = p.aura;
+      if (p.critChance !== undefined) st.critChance = p.critChance;
+      if (p.freezeChance !== undefined) st.freezeChance = p.freezeChance;
+      if (p.freezeDur !== undefined) st.freezeDur = p.freezeDur;
+      if (p.extraStacks !== undefined) st.poisonStacks = def.poisonStacks + p.extraStacks + mt.poisonMaxStacks;
+      if (p.chain !== undefined) st.chain = p.chain;
+      if (p.stun !== undefined) st.stun = p.stun;
+      if (p.pushTargets !== undefined) st.pushTargets = p.pushTargets;
+      if (p.eliteMul !== undefined) st.eliteMul = Math.max(st.eliteMul || 0, p.eliteMul);
+      if (p.vuln !== undefined) st.vuln = p.vuln;
+      if (p.pierce) st.pierce = true;
+      // 布尔 / 新行为标记：原样带上，攻击分支按需读
+      for (const k of ['critPierce', 'burnGround', 'noFalloff', 'poisonBossFull', 'auraDmg', 'quickShot', 'critFreeze', 'poisonCloud', 'poisonOnShield', 'freezeNova', 'pushDamage']) {
+        if (p[k]) st[k] = p[k];
       }
     }
     return st;
@@ -1377,6 +1438,14 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
     }
 
     if (this.fuseResultLevel(t) === 0) return fail('已到阶位上限，不能再融合');
+    /**
+     * Lv6 需要**融合核心**（§4.6 的 ①-b）：它是「超阶链的最后一格」，不能只靠钱和塔位堆出来。
+     * 来源：商店（`FUSION_CORE.shopPrice`）/ 幕间整备。
+     */
+    if (Math.max(t.level, s.level) + 1 >= FUSE_TIER.ult) {
+      if ((p.fusionCores || 0) <= 0) return fail('Lv6 融合需要「融合核心」');
+      p.fusionCores -= 1;
+    }
     const i = this.towers.indexOf(s);
     t.level = Math.min(MAX_TOWER_LEVEL + 2, Math.max(t.level, s.level) + 1);
     t.fused = (t.fused || 0) + 1;
@@ -1953,6 +2022,10 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
         p.mods.hero.hpMul *= item.hpMul;
         p.mods.hero.atkMul *= item.atkMul;
         if (!p.hero.dead) p.hero.hp = this.heroMaxHp(pid);
+        break;
+      /** 融合核心（0.44.0 · §4.6 的 ①-b）：Lv6 融合的材料 */
+      case 'core':
+        p.fusionCores = (p.fusionCores || 0) + (item.add || 1);
         break;
       default:
         break;
@@ -3482,8 +3555,8 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       for (const tg of targets) {
         let dmg = st.dmg;
         // 质变按有效阶位判定（0.33.0：融合出来的 Lv2 也能暴击）
-        const crit = this.towerTier(t) >= FUSE_TIER.lv3 && this.rng.chance(TOWER_LV3.arrow.critChance);
-        if (crit) dmg *= TOWER_LV3.arrow.critMul;
+        const crit = this.rng.chance(st.critChance || 0);
+        if (crit) dmg *= st.critMul;
         this.emit({ t: 'tracer', x1: t.x, y1: t.y, x2: tg.x, y2: tg.y, kind: 'arrow', crit });
         this.dealDamage(tg, dmg, 'phys', 'tower', pid);
         if (mt.arrowBurn) {
@@ -3565,12 +3638,12 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
         this.applyPoison(target, VENOM_ICE.dps, cap, VENOM_ICE.dur, pid);
       }
       if (
-        this.towerTier(t) >= FUSE_TIER.lv3 &&
+        (st.freezeChance || 0) > 0 &&
         !target.dead &&
         !target.controlImmune &&
-        this.rng.chance(TOWER_LV3.ice.freezeChance)
+        this.rng.chance(st.freezeChance)
       ) {
-        this.applyStun(target, TOWER_LV3.ice.freezeDur, 'ice', pid);
+        this.applyStun(target, st.freezeDur || 1, 'ice', pid);
         this.emit({ t: 'freeze', x: target.x, y: target.y });
       }
       return;
@@ -3728,6 +3801,18 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
           if (m.dead) continue;
           if (dist2(m.x, m.y, z.x, z.y) > r2) continue;
           this.applySlow(m, z.slow.factor, z.slow.dur, pid);
+        }
+      } else if (z.kind === 'field') {
+        /**
+         * 通用伤害区域（0.44.0 的超阶质变）：灼烧地面 / 毒雾都走这一条。
+         * `poison` 为真时改叠毒（而不是直接扣血），这样「瘟疫炮 P5 的毒雾」不用再写一套。
+         */
+        const r2 = z.radius * z.radius;
+        for (const m of this.monsters) {
+          if (m.dead) continue;
+          if (dist2(m.x, m.y, z.x, z.y) > r2) continue;
+          if (z.poison) this.applyPoison(m, z.dps, z.stacks || 1, z.poisonDur || 1, pid);
+          else this.dealDamage(m, z.dps * DT, z.dmgType || 'magic', 'tower', pid);
         }
       }
       // roar 没有每帧效果：它是「范围内自己的塔攻速 ×rateMul」，由 updateTowers 读
