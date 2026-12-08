@@ -2630,18 +2630,18 @@ section('超阶 / 终极质变');
 // ───────────────────────── 两幕结构（0.41.0 · §10.7） ─────────────────────────
 section('两幕结构：20 波 + 幕间整备');
 {
-  ok('第一幕是 1–10 波', ACTS[0].from === 1 && ACTS[0].to === 10 && ACTS[0].hpGrowth === 1.38);
+  ok('第一幕是 1–10 波', ACTS[0].from === 1 && ACTS[0].to === 10 && ACTS[0].hpGrowth === 1.37);
   ok('第二幕是 11–20 波', ACTS[1].from === 11 && ACTS[1].to === 20);
   ok('actOf 分幕正确', actOf(1).id === 1 && actOf(10).id === 1 && actOf(11).id === 2 && actOf(20).id === 2);
 
   const g = new Game({ seed: 1 });
   ok('标准局一共 20 波', g.waveMax === 20, String(g.waveMax));
-  near('第一幕曲线与旧版逐位相同（第 10 波 = 1.38^9）', g.waveHpMul(10), Math.pow(1.38, 9), 1e-9);
+  near('第一幕曲线（第 10 波 = 1.37^9，0.47.0 从 1.38 微调）', g.waveHpMul(10), Math.pow(1.37, 9), 1e-9);
   near('第 1 波 = 1', g.waveHpMul(1), 1, 1e-9);
-  near('第二幕起点 = 第一幕末波 × 幕间台阶', g.waveHpMul(11), Math.pow(1.38, 9) * 0.36, 1e-9);
-  near('第二幕幕内用 1.07', g.waveHpMul(12) / g.waveHpMul(11), 1.07, 1e-9);
+  near('第二幕起点 = 第一幕末波 × 幕间台阶', g.waveHpMul(11), Math.pow(1.37, 9) * 0.43, 1e-9);
+  near('第二幕幕内用 1.09', g.waveHpMul(12) / g.waveHpMul(11), 1.09, 1e-9);
   // 直拉到 20 波是 455 倍、玩家同期只成长约 8.5 倍；两幕曲线把它压到 206 倍
-  ok('第二幕比「直拉 1.38」平缓得多（约 206 倍 vs 455 倍）', g.waveHpMul(20) < Math.pow(1.38, 19) * 0.5, `${g.waveHpMul(20).toFixed(0)} vs ${Math.pow(1.38, 19).toFixed(0)}`);
+  ok('第二幕比「直拉 1.38」平缓得多（约 206 倍 vs 455 倍）', g.waveHpMul(20) < Math.pow(1.37, 19) * 0.5, `${g.waveHpMul(20).toFixed(0)} vs ${Math.pow(1.37, 19).toFixed(0)}`);
   // 第二幕也有考题，而且顺序和第一幕不同（换了一条洗牌）
   {
     const ids1 = [];
@@ -3217,7 +3217,7 @@ section('无尽模式（0.16.0）');
     const e = new Game({ seed: 1, mode: 'endless' });
     e.wave = 11;
     const m = e.spawnMonster('grunt');
-    near('第 11 波生命 = 第一幕末波 × 幕间台阶', m.maxHp, MONSTERS.grunt.hp * Math.pow(1.38, 9) * 0.36, 1e-6);
+    near('第 11 波生命 = 第一幕末波 × 幕间台阶', m.maxHp, MONSTERS.grunt.hp * Math.pow(1.37, 9) * 0.43, 1e-6);
   }
 
   // 结算：无尽模式永远不判胜利，第 10 波之后继续选卡

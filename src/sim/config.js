@@ -1091,16 +1091,16 @@ export const MELEE_RADIUS = 24;
 //   · 英雄等级上限 15 在 10 波里只用得到 10 级，后 5 级是死代码；
 //   · 58 张卡的池子 9 次选卡只用 1/6。
 //
-// **第一幕的曲线完全不动（1.38）** —— 它是唯一的平衡基线，第二幕是**新的平衡区域**。
-// 第二幕用「幕间台阶 + 幕内 1.22」：直接沿用 1.38 到第 20 波是第 1 波的 454 倍，谁都打不动。
+// **第一幕的曲线 = 旧的 `HP_GROWTH`（0.47.0 从 1.38 调到 1.37，见 CHANGELOG ⑤-c）** —— 它是唯一的平衡基线。
+// 第二幕用「幕间台阶 + 幕内 1.09」：直接沿用第一幕的 1.37 到第 20 波是第 1 波的数百倍，谁都打不动。
 export const ACTS = [
   {
     id: 1,
     name: '第一幕',
     from: 1,
     to: 10,
-    /** 幕内生命增长（= 旧的 HP_GROWTH，一字不改） */
-    hpGrowth: 1.38,
+    /** 幕内生命增长（= 旧的 HP_GROWTH；0.47.0 从 1.38 调到 1.37） */
+    hpGrowth: 1.37,
   },
   {
     id: 2,
@@ -1108,12 +1108,12 @@ export const ACTS = [
     from: 11,
     to: 20,
     /** 幕内生命增长：初值 1.22（§10.7 给的区间 1.18–1.26，落地后扫参） */
-    hpGrowth: 1.07,
+    hpGrowth: 1.09,
     /**
      * 幕间台阶：第 11 波的生命 = 第 10 波 × 这个倍率。
      * 它同时承担「两幕之间难度跳一下」和「第二幕起点不至于比第一幕终点还软」。
      */
-    stepMul: 0.36,
+    stepMul: 0.43,
     /** 第二幕赏金 ×1.5（§10.7）：生命涨了，钱必须跟着涨，否则「打不动」= 「买不起」 */
     bountyMul: 1.5,
   },
@@ -1502,7 +1502,7 @@ export const EXAMS = {
       { type: 'resist', count: 3, interval: 2.2, delay: 5 },
     ],
     aiOrder: ['poison', 'sniper'],
-    hpCoef: 2.4,
+    hpCoef: 2.24,
   },
   air: {
     id: 'air',
@@ -1513,7 +1513,7 @@ export const EXAMS = {
       { type: 'runner', count: 5, interval: 0.7, delay: 6 },
     ],
     aiOrder: ['arrow'],
-    hpCoef: 1.4,
+    hpCoef: 1.33,
   },
   swarm: {
     id: 'swarm',
@@ -1521,7 +1521,7 @@ export const EXAMS = {
     tip: '一次涌上一大群：单体塔会被淹，AOE / 炮塔是解',
     groups: [{ type: 'grunt', count: 24, interval: 0.32, delay: 0 }],
     aiOrder: ['cannon'],
-    hpCoef: 2.6,
+    hpCoef: 2.44,
   },
   control: {
     id: 'control',
@@ -1529,7 +1529,7 @@ export const EXAMS = {
     tip: '疾行快兵：没有减速 / 眩晕就会被一路冲到底',
     groups: [{ type: 'runner', count: 12, interval: 0.55, delay: 0 }],
     aiOrder: ['ice'],
-    hpCoef: 1.55,
+    hpCoef: 1.45,
   },
   structure: {
     id: 'structure',
@@ -1541,7 +1541,7 @@ export const EXAMS = {
       { type: 'eater', count: 1, interval: 0, delay: 9 },
     ],
     aiOrder: ['sniper', 'arrow'],
-    hpCoef: 2.0,
+    hpCoef: 1.88,
   },
   econ: {
     id: 'econ',
@@ -1552,7 +1552,7 @@ export const EXAMS = {
       { type: 'grunt', count: 10, interval: 0.9, delay: 4 },
     ],
     aiOrder: ['arrow', 'sniper'],
-    hpCoef: 1.95,
+    hpCoef: 1.84,
   },
 };
 
@@ -1652,7 +1652,7 @@ export const THIEF = {
  * 平衡点由 tools/balance.mjs 扫参确定，见 docs/CHANGELOG.md 的「平衡扫描」记录。
  * 这条曲线很陡：1.36 时各策略 86%–99%，1.40 时降到 0%–49%，所以改动务必重跑模拟器。
  */
-export const HP_GROWTH = 1.38;
+export const HP_GROWTH = 1.37;
 
 /**
  * 10 波（第 1 章）：8 波普通 + 1 波精英 + 1 波 Boss。

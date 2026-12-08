@@ -584,9 +584,10 @@ function runOne(seed, strategy) {
       );
     }
   }
+  /** 两幕诊断（0.47.0 · ⑤-c）：这一局有没有活过第一幕（第 10 波） */
+  game.reachedAct2 = game.wave > 10 || game.result === 'victory' && game.wave >= 10;
   return game;
 }
-
 // ═══════════════════════════ 联机合作模拟（--coop N） ═══════════════════════════
 //
 // 联机和单机的差别只有三处，AI 相应调整：
@@ -838,6 +839,10 @@ for (const strategy of STRATEGIES) {
   let hpSum = 0;
   let timeSum = 0;
   let killsSum = 0;
+  /** 两幕诊断（0.47.0 · ⑤-c）：活过第一幕的局数 / 其中的通关数 / 第二幕平均多走几波 */
+  let reachedAct2 = 0;
+  let wonAfterAct2 = 0;
+  let act2Waves = 0;
   /** 诊断用（--stats）：钱到底赚了多少、花到哪去了、塔堆到什么程度 */
   const st = {
     earned: 0, spent: 0, towers: 0, levels: 0, shop: 0, leaks: 0, cards: 0, heroLv: 0, fuses: 0, shopItems: {},
@@ -861,6 +866,13 @@ for (const strategy of STRATEGIES) {
   for (let i = 0; i < RUNS; i++) {
     const g = runOne(SEED0 + i, strategy);
     if (g.result === 'victory') wins++;
+    /**
+     * 两幕诊断（0.47.0 · §10.7 的 ⑤-c）：记录「有多少局活过了第一幕」以及
+     * **第二幕的条件通关率** —— 第二幕太软 / 太硬，只有这个数看得出来。
+     */
+    if (g.reachedAct2) reachedAct2++;
+    if (g.reachedAct2 && g.result === 'victory') wonAfterAct2++;
+    act2Waves += Math.max(0, g.wave - 10);
     waveSum += g.wave;
     hpSum += g.baseHp;
     timeSum += g.time;
@@ -892,6 +904,10 @@ for (const strategy of STRATEGIES) {
   summary.push({
     strategy,
     winRate: (wins / RUNS) * 100,
+    /** 两幕诊断（0.47.0 · ⑤-c）：过了第一幕的比例 / 过一幕之后的通关率 / 第二幕平均多走几波 */
+    act2Rate: (reachedAct2 / RUNS) * 100,
+    act2Win: reachedAct2 > 0 ? (wonAfterAct2 / reachedAct2) * 100 : 0,
+    act2Waves: reachedAct2 > 0 ? act2Waves / reachedAct2 : 0,
     avgWave: waveSum / RUNS,
     midWave: waves[Math.floor(waves.length / 2)] ?? 0,
     bestWave: waves[waves.length - 1] ?? 0,
@@ -935,6 +951,19 @@ if (ENDLESS) {
   }
   console.log('\n参考区间：balanced 应该在 40%–75% 之间；单一极端策略明显更低。');
   console.log('全部为 0% 或全部为 100% 都说明数值失衡，先调 src/sim/config.js。\n');
+  /**
+   * 两幕诊断（0.47.0 · ⑤-c）：`通关率` 是「20 波全过」，它混了第一幕和第二幕两件事。
+   * 这里把它拆开：**过了第 10 波的局里有多少通关** —— 这才是第二幕曲线的体检指标。
+   */
+  if (MODE_ID === 'standard' || MODE_ID === 'plus') {
+    console.log('两幕诊断     过第一幕   过一幕后的通关率   第二幕平均多走');
+    for (const s of summary) {
+      console.log(
+        `${s.strategy.padEnd(11)} ${s.act2Rate.toFixed(1).padStart(6)}%   ${s.act2Win.toFixed(1).padStart(13)}%   ${s.act2Waves.toFixed(2).padStart(10)} 波`,
+      );
+    }
+    console.log('参考：过一幕后的通关率 55%–75% 算「第二幕有存在感但不劝退」；>85% 说明第二幕太软。\n');
+  }
 }
 
 // --stats：资源流向诊断（0.18.0 审基线漂移时加的）。
