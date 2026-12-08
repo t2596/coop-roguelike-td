@@ -25,6 +25,7 @@ import {
   MODES,
   MODE_ORDER,
   MAP_RULES,
+  actOf,
 } from '../sim/config.js';
 import { nextPrice } from '../meta/profile.js';
 import { CARD_BY_ID, DIR_NAME, SYNERGIES } from '../sim/cards.js';
@@ -1129,9 +1130,19 @@ export class Hud {
              ${readyText}
            </button>`
         : '';
+      /**
+       * 两幕结构（0.41.0）：第二幕的波次标出来，第 11 波额外提一句「幕间整备给了什么」——
+       * 玩家在那一刻一次拿到三样东西（塔位 / 英雄上限 / 融合核心），不说清就只会觉得「界面变了」。
+       */
+      const act = actOf(showWave);
+      const actTag = act.id === 2 ? ' · 第二幕' : '';
+      const actLine = showWave === act.from && act.id === 2
+        ? `<p class="wave-act"><b>幕间整备</b> 塔位上限 +2 · 英雄等级上限 +5 · 融合核心 ×1</p>`
+        : '';
       this.el.waveInfo.innerHTML = `
-        <h3>${label} <em>第 ${showWave} 波</em></h3>
+        <h3>${label} <em>第 ${showWave} 波${actTag}</em></h3>
         <div class="wave-tags">${tags}</div>
+        ${actLine}
         ${examLine}
         ${ruleLine}
         ${readyBtn}

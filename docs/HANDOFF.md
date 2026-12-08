@@ -275,6 +275,9 @@ docs/CHANGELOG.md       改动记录（append-only）
 | 有效阶位 P | `game.towerTier(t) = min(6, level + fused)`。**P≥3 才给 3 级质变**（`game.towerLv3Perk(t)`）——所以「Lv1+Lv1 → Lv2（P3）」会**提前**拿到质变，而金币升满的 Lv4（没融合过，P4）不会。**新加任何「3 级质变」判定都必须读 `towerTier` / `towerLv3Perk`，不要写 `t.level >= 3`** |
 | 融合预览 | `game.fusePreview(t)` → `{ before, after, loss, perkUp, tierBefore, tierAfter, support }`。UI 与 AI 共用。**必须把亏损写给玩家看**（§4.6），否则玩家会以为融合是纯增益 |
 | 跨类配方 RECIPES（0.40.0） | `RECIPES`（`recipeKey(a,b) → 配方塔 id`）、`RECIPE_OPEN`（开了哪几条）。`game.recipeFor(a,b)` 判定；`recipePartners(t,pid)` 给 UI 列「配方融合」按钮。**配方融合 = 换类型、不变等级、不腾塔位、不可拆解**，且配方塔**不能再配方**（只能同类融合） |
+| 两幕结构 ACTS（0.41.0） | `ACTS`（第一幕 1–10 / `hpGrowth 1.38`；第二幕 11–20 / `hpGrowth 1.07` + `stepMul 0.36` + `bountyMul 1.5`）、`actOf(n)`、`INTERMISSION`。**血量走 `game.waveHpMul(n)`**（`spawnMonster` 里用它，不要再写 `HP_GROWTH^wave`）；赏金走 `waveBountyMul(n)` |
+| 幕间整备 | `game.applyIntermission()`：第 10 波打完、`endWave()` 之前触发一次（`intermissionDone` 守）。塔位 +2 / 英雄上限 +5 / 融合核心 ×1 / 利息上限 120 / 商店免费刷新 |
+| 第二幕波次 | `waveGroups(n)` 的 11–20 分支：`ACT2_BOSS_WAVES = [15, 20]` 是 Boss 波，其余走**第二套考题洗牌**（`examOrder2()`）；`bossForWave()` 在 11–20 按 `bossType` 顺延取另外两只 → **一局见三只 Boss** |
 | 配方塔（3 座） | `TOWERS.frostarrow / plaguecannon / siege`（都带 `crafted: true` + `sources`）。**不在 `BASE_TOWER_ORDER`、也没有 `TOWER_UNLOCK` 卡** → 建塔菜单永远不出现；但要在 `TOWER_ORDER` 里（美术画廊 / 数值表遍历）。新的攻击分支在 `towerAttack()` 的最前面 |
 | 地图规则 MAP_RULES（0.34.0） | `config.js` 的 `MAP_RULES`（id / name / desc / `apply(g)` / 自己的数值），地图定义写 `rules: ['mine']`，`createMap` 复制到 `map.rules`。`game.applyMapRules()` 在 reset 里跑一次，**只改 `players[i].mods`**；运行时用 `game.hasRule(id)` 分支。**标准局 `rules: []`** —— 它是唯一的平衡基线。规则是**地图的属性、不进快照**（两边同一份 map.js）；只有运行时状态（矿坑的 `excavated`）要进快照 |
 | 矿坑 mine | 每路前 `rockPerLane`（默认 6）个是天然塔位，其余 `slot.rock = true`；`game.isRock / excavateCost（按第几个岩壁 300/450/600/800）/ excavate / rocksLeft`。`build` / `moveTower` 都拒绝岩壁。界面把岩壁画成石头 + 开凿价，点它出「开凿」面板 |
@@ -525,7 +528,13 @@ git push origin main
 另外三条（超导 / 磁暴 / 增幅形态）与锻造卡的图纸一起做。
 ⚠️ **AI 不会配方融合**（它只看总 DPS，判断不了「30% 减速」值多少），所以配方塔的价值没被测量到。
 
-下一步：**④-c 锻造卡 + forge 羁绊 + 另外 3 条配方**（与 ⑤-b 的卡池扩充合并做），然后 ⑤-a 20 波两幕。
+**20 波两幕（0.41.0，第⑤步 ⑤-a）**：标准局从 10 波变 20 波 —— 第一幕 1–10（曲线一字不改）、
+**幕间整备**（塔位 +2 / 英雄上限 +5 / 融合核心 / 利息上限 120）、第二幕 11–20（另一条考题洗牌 + 第 15/20 两场 Boss，
+**一局见三只 Boss**）、赏金 ×1.5。200 局 **60.0%**（10 波时代 63.7%，长度翻倍难度持平）。
+⚠️ **第二幕的 `stepMul` 是 0.36（不是 1.9）**：考题系数 0.85–2.4 让「预算」和「实际生命」差一档，
+第一版 1.9 直接 0%（全场死在第 11 波）。**①-b 超阶落地后这两个数必须重扫。**
+
+下一步：**⑤-b 卡池扩到 90+**（20 波有 19 次选卡，58 张会抽干 —— 这是 ⑤-a 直接暴露出来的缺口），与 ④-c 锻造卡合并做。
 
 **地图规则（0.34.0 / 0.35.0，深度扩展第②步 —— 已做完）**：`MAP_RULES` 表 + **6 条规则 / 7 张图** ——
 **矿坑**（蛇径：6 个天然塔位，其余岩壁花金币开凿，协议 v9 带 `excavated`）、**税关**（交叉口：中段收费 +
@@ -545,7 +554,13 @@ git push origin main
 **吞噬者的第一版把 balanced 打到 21.3%**（冷却 1.2 秒、不限次数 → 一次穿图吃掉半个塔阵）：
 「路过就吞」必须加次数上限，这条写进了 config 的注释。
 
-**验证状态**（2026-12-08，CHANGELOG 0.40.0）：
+**验证状态**（2026-12-08，CHANGELOG 0.41.0）：
+- `selftest.mjs` **927 项**全过（908 → +19：20 波 / actOf / 两幕曲线 / 第二幕考题与洗牌 / 一局三 Boss / 幕间整备只给一次）
+- `nettest.mjs` **84 项**全过（协议 v10 不变 —— 波次结构由 seed 派生）
+- `e2e.mjs` **226 项**全过（Plus 模式仍是 10 波）
+- `balance.mjs --runs 200 --fuse late`：混搭 **60.0%** / 英雄 44.0 / 塔防 47.5 / 随机 41.5 / 羁绊 38.5 / 经济 25.5
+
+**验证状态（0.40.0 的历史记录）**：
 - `selftest.mjs` **908 项**全过（880 → +28：配方表 / 键归一化 / 配方融合改类型不改等级 / 投入合并 / 配方塔不能再配方 / 霜矢减速 / 瘟疫群体中毒 / 攻城炮对 Boss 加成）
 - `nettest.mjs` **84 项**全过（协议 v10 不变 —— 配方塔只是 `towers[].type` 换了值）
 - `e2e.mjs` **226 项**全过（塔面板多了一块紫色的「配方融合」按钮组；11 座塔 × 3 级都有图标）

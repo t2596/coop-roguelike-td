@@ -65,6 +65,11 @@ import {
   SHOP_ITEMS,
   SHOP_ORDER,
   MAP_RULES,
+  ACTS,
+  actOf,
+  INTERMISSION,
+  ACT2_EXAM_WAVES,
+  ACT2_BOSS_WAVES,
   RECIPES,
   recipeKey,
   RECIPE_OPEN,
@@ -598,6 +603,8 @@ export class Game {
      * 只留最近 12 条 —— 它是给 Boss 找材料的，不是一局的击杀日志。
      */
     this.corpses = [];
+    /** 幕间整备只给一次（0.41.0） */
+    this.intermissionDone = false;
     /** 「滚雪球」连续达标波数 */
     this.snowballStreak = 0;
     /** 「完美主义」每局只能用一次 */
@@ -1852,6 +1859,15 @@ export class Game {
         this.updateZones();
         this.updateMonsters();
         if (this.phase === 'combat' && this.spawnQueue.length === 0 && this.monsters.length === 0) {
+          /**
+           * 幕间整备（0.41.0）：第 10 波（第一幕 Boss）打完、结算之前给一次。
+           * 放在 `endWave` 之前，是因为它送的塔位 / 英雄上限要立刻体现在这次结算的数值里
+           * （辅助塔产金按新塔位算、下一波的备战也按新上限）。
+           */
+          if (this.wave === ACTS[0].to && !this.intermissionDone) {
+            this.intermissionDone = true;
+            this.applyIntermission();
+          }
           this.endWave();
         }
         break;
@@ -1917,10 +1933,40 @@ export class Game {
   /** 第 n 波考什么；不在考题区间 / 非标准局返回 null（副本用同一个 seed，算出来一定一致） */
   examFor(n) {
     if (this._forceExam) return EXAMS[this._forceExam] || null;
-    if (n < EXAM_WAVES.from || n > EXAM_WAVES.to) return null;
-    const order = this.examOrder();
-    const id = order[n - EXAM_WAVES.from];
-    return id ? EXAMS[id] || null : null;
+    // 第一幕（3–8 波）用洗牌 A
+    if (n >= EXAM_WAVES.from && n <= EXAM_WAVES.to) {
+      const order = this.examOrder();
+      const id = order[n - EXAM_WAVES.from];
+      return id ? EXAMS[id] || null : null;
+    }
+    // 第二幕（11–19 波）：**换一条洗牌**（另一段随机流），所以两幕的考题顺序不同
+    if (n >= ACT2_EXAM_WAVES.from && n <= ACT2_EXAM_WAVES.to) {
+      const order = this.examOrder2();
+      const id = order[(n - ACT2_EXAM_WAVES.from) % order.length];
+      return id ? EXAMS[id] || null : null;
+    }
+    // 无尽模式打到 20 波以后：继续按第二幕的洗牌循环
+    if (this.mode.endless && n > ACTS[ACTS.length - 1].to) {
+      const order = this.examOrder2();
+      const id = order[(n - ACT2_EXAM_WAVES.from) % order.length];
+      return id ? EXAMS[id] || null : null;
+    }
+    return null;
+  }
+
+  /** 第二幕的洗牌（和第一幕用不同的盐，避免两幕顺序一样） */
+  examOrder2() {
+    if (this._examOrder2) return this._examOrder2;
+    const r = makeRng((this.seed ^ 0x27d4eb2f) >>> 0);
+    const pool = [...EXAM_ORDER];
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(r.next() * (i + 1));
+      const t = pool[i];
+      pool[i] = pool[j];
+      pool[j] = t;
+    }
+    this._examOrder2 = pool;
+    return pool;
   }
 
   /**
@@ -1984,21 +2030,35 @@ export class Game {
       const base = exam ? this.examGroups(exam) : WAVES[n - 1] || [];
       return withBoss(base, this.bossForWave(n));
     }
-    if (!this.mode.endless) return [];
-    const extra = n - WAVES.length; //  11 → 1, 12 → 2 …
-    const template = WAVES[(n - 1) % WAVES.length];
-    const grow = 1 + extra * 0.1;
-    const out = template.map((g) => ({ ...g, count: Math.max(1, Math.round(g.count * grow)) }));
-    const hasBoss = out.some((g) => MONSTERS[g.type].boss);
-    const every = this.mode.bossEvery || 5;
-    if (hasBoss) {
-      // 模板自带 Boss（第 10 / 20 / 30 … 波）：只把数量随波次抬上去，别再加一只
-      const n2 = Math.max(1, Math.floor(n / 10));
-      for (const grp of out) if (MONSTERS[grp.type].boss) grp.count = Math.max(grp.count, n2);
-    } else if (n % every === 0) {
-      // 模板没有 Boss 的 5 的倍数波（第 15 / 25 波…）：补一批，越往后越多
-      out.push({ type: 'boss', count: Math.max(1, Math.floor(n / 10)), interval: 4, delay: 8 });
+    /**
+     * 第二幕（0.41.0 · §10.7）：第 11–19 波继续走考题，第 15 / 20 波是 Boss 波。
+     * 与第一幕的区别只有一个：**血量曲线换了**（见 `waveHpMul`），编排结构完全一样。
+     */
+    if (n <= 20) {
+      if (ACT2_BOSS_WAVES.includes(n)) {
+        return withBoss(
+          [{ type: 'boss', count: 1, interval: 0, delay: 6 }],
+          this.bossForWave(n),
+        );
+      }
+      const exam = this.examFor(n);
+      // 第二幕的考题波：骨架 + 主料，**数量不随波次涨**（涨的是血量，见 waveHpMul）
+      const grow = 1 + (n - ACT2_EXAM_WAVES.from) * 0.06;
+      const base = exam ? this.examGroups(exam).map((g) => ({ ...g, count: Math.max(1, Math.round(g.count * grow)) })) : [];
+      return withBoss(base, this.bossForWave(n));
     }
+    if (!this.mode.endless) return [];
+    /**
+     * 无尽模式 > 20 波：继续用第二幕的考题，数量随波次线性上涨；每 `bossEvery` 波补一只 Boss。
+     */
+    const extra = n - 20;
+    const grow = 1 + extra * 0.1;
+    const exam = this.examFor(n);
+    const out = exam
+      ? this.examGroups(exam).map((g) => ({ ...g, count: Math.max(1, Math.round(g.count * grow)) }))
+      : [];
+    const every = this.mode.bossEvery || 5;
+    if (n % every === 0) out.push({ type: 'boss', count: Math.max(1, Math.floor(n / 10)), interval: 4, delay: 8 });
     return withBoss(out, this.bossForWave(n));
   }
 
@@ -2010,11 +2070,39 @@ export class Game {
    * 注意：这里的返回值必须**只依赖 seed / 波次 / 模式**，副本才能和服务器算出同一只。
    */
   bossForWave(n) {
-    // 地图专属 Boss（0.39.0）优先：规则图有自己的 Boss，标准局 / 联机大图才按 seed 抽
     if (this.forcedBoss) return this.forcedBoss;
-    if (n <= WAVES.length) return this.map.boss || this.bossType;
+    // 第一幕第 10 波：规则图打自己的 Boss，其余按 seed 抽
+    if (n <= 10) return this.map.boss || this.bossType;
+    /**
+     * 两幕结构（0.41.0）：一局会见到**三只不同的 Boss** ——
+     * 第 10 波（第一幕终局）、第 15 波（中盘）、第 20 波（终局）。
+     * 后两只是从 `BOSS_ORDER` 里按 `bossType` 顺延取的，所以同一 seed 的一局固定。
+     */
+    const idx = Math.max(0, BOSS_ORDER.indexOf(this.bossType));
+    if (n <= 20) return BOSS_ORDER[(idx + (n <= 15 ? 1 : 2)) % BOSS_ORDER.length];
+    // 无尽 > 20 波：继续每 5 波轮换（从「第 10 波那只」往后数，保证三只都会出现）
     const every = this.mode.bossEvery || 5;
-    return BOSS_ORDER[Math.floor(n / every) % BOSS_ORDER.length];
+    return BOSS_ORDER[(idx + Math.floor((n - 10) / every)) % BOSS_ORDER.length];
+  }
+
+  /**
+   * 第 n 波的怪物生命倍率（0.41.0 · §10.7 的两幕曲线）。
+   *
+   * 第一幕：`HP_GROWTH^(n-1)`，**与旧版逐位相同**（基线不能被碰）。
+   * 第二幕：`第一幕第 10 波 × stepMul × 1.22^(n-11)` —— 幕间跳一步，幕内平缓。
+   * 直接把 1.38 用到第 20 波是 454 倍，玩家同期只成长 8.5 倍，必输。
+   */
+  /** 第 n 波的赏金倍率（0.41.0 · §10.7）：第二幕 ×1.5 */
+  waveBountyMul(n) {
+    return actOf(n).bountyMul || 1;
+  }
+
+  waveHpMul(n) {
+    const a1 = ACTS[0];
+    if (n <= a1.to) return Math.pow(a1.hpGrowth, n - 1);
+    const a2 = ACTS[1] || a1;
+    const base = Math.pow(a1.hpGrowth, a1.to - 1) * (a2.stepMul || 1);
+    return base * Math.pow(a2.hpGrowth, n - (a2.from || a1.to + 1));
   }
 
   /**
@@ -2149,6 +2237,31 @@ export class Game {
     this.emit({ t: 'settle', ...this.lastSettle });
   }
 
+  /**
+   * 幕间整备（0.41.0 · §10.7）：第 10 波 Boss 结算时给一次。
+   *
+   * **只给「经济与上限类」**（用户拍板）：塔位 +2、英雄等级上限 +5、商店刷新、融合核心。
+   * 三项都直接影响「第二幕怎么打」，但都不引入新的平衡变量（不是传说法卡、不是地图规则）。
+   */
+  applyIntermission() {
+    const cfg = INTERMISSION;
+    for (const p of this.players) {
+      p.mods.build.slotCap += cfg.slotCapAdd;
+      p.mods.hero.levelCapBonus += cfg.heroCapAdd;
+      p.fusionCores = (p.fusionCores || 0) + cfg.fusionCores;
+    }
+    /** 利息上限 120（§10.7）：第二幕的钱更多，利息封顶要跟着抬，否则存钱流直接失效 */
+    this.econMods.interestCap = Math.max(this.econMods.interestCap, cfg.interestCap);
+    // 商店免费刷新一次（不算重随）
+    this.beginShop();
+    this.emit({
+      t: 'intermission',
+      wave: this.wave,
+      slotCap: this.players[0]?.mods.build.slotCap || 0,
+      heroCap: this.heroLevelCap(0),
+    });
+  }
+
   beginDraft() {
     this.phase = 'draft';
     this.phaseTimer = this.playerCount > 1 ? COOP.draftTime : PHASE_TIME.draft;
@@ -2250,7 +2363,7 @@ export class Game {
   spawnMonster(type, dist = 0, hpScale = 1, lane = 0, traits = null) {
     const def = MONSTERS[type];
     const hpMul =
-      Math.pow(HP_GROWTH, this.wave - 1) *
+      this.waveHpMul(this.wave) *
       hpScale *
       this.mode.monsterHpMul *
       this.coopHpMul *
@@ -2643,7 +2756,8 @@ export class Game {
     if (src === 'hero') p.stats.heroKills += 1;
     else if (src === 'tower') p.stats.towerKills += 1;
 
-    let bounty = m.bounty * this.econMods.bountyMul;
+    // 第二幕赏金 ×1.5（0.41.0 · §10.7）：生命涨了钱必须跟着涨，否则「打不动」其实是「买不起」
+    let bounty = m.bounty * this.econMods.bountyMul * this.waveBountyMul(this.wave);
     if (src === 'hero') bounty *= p.mods.hero.killBountyMul;
     const def = MONSTERS[m.type];
     if (def.elite || def.boss) bounty += this.econMods.eliteBounty;

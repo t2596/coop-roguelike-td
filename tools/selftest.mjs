@@ -16,6 +16,7 @@ import {
   HIDDEN_MAX_RANGE, SHIELD, EATER, SILENCER, THIEF,
   EXAMS, EXAM_ORDER, EXAM_WAVES, EXAM_SKELETON, EXAM_COUNT_MUL,
   MAP_BOSSES, ALL_BOSSES, RECIPES, recipeKey, RECIPE_OPEN,
+  ACTS, actOf, INTERMISSION,
 } from '../src/sim/config.js';
 import {
   emptyProfile, loadProfile, saveProfile, normalizeProfile,
@@ -1991,7 +1992,7 @@ section('地图（数据驱动，CHANGELOG 0.5.0）');
   ok('Game 持有地图实例', g.map && g.map.id === 'standard' && g.map.slots.length === 12);
   ok('Game 默认模式为 standard', g.mode.id === 'standard');
   ok('标准局经济参数与 ECON 一致', g.econ.startGold === ECON.startGold && g.econ.interestCap === ECON.interestCap);
-  ok('标准局波数取 WAVES.length', g.waveMax === WAVES.length);
+  ok('标准局波数 = 20（两幕）', g.waveMax === 20, String(g.waveMax));
   ok('英雄出生在地图第 0 路出生点', g.hero.x === LANE.heroSpawn.x && g.hero.y === LANE.heroSpawn.y);
   ok('建塔记录所属路', (g.build(3, 'arrow').ok, g.towers[0].lane === 0));
   ok('怪物记录所属路', g.spawnMonster('grunt', 100).lane === 0);
@@ -2311,6 +2312,63 @@ section('结构向敌人与行为词条');
       '四只结构向怪的精灵都在画廊里',
       ['m_eater', 'm_silencer', 'm_thief', 'm_shielded'].every((k) => !!SPRITES[k]),
     );
+  }
+}
+
+// ───────────────────────── 两幕结构（0.41.0 · §10.7） ─────────────────────────
+section('两幕结构：20 波 + 幕间整备');
+{
+  ok('第一幕是 1–10 波', ACTS[0].from === 1 && ACTS[0].to === 10 && ACTS[0].hpGrowth === 1.38);
+  ok('第二幕是 11–20 波', ACTS[1].from === 11 && ACTS[1].to === 20);
+  ok('actOf 分幕正确', actOf(1).id === 1 && actOf(10).id === 1 && actOf(11).id === 2 && actOf(20).id === 2);
+
+  const g = new Game({ seed: 1 });
+  ok('标准局一共 20 波', g.waveMax === 20, String(g.waveMax));
+  near('第一幕曲线与旧版逐位相同（第 10 波 = 1.38^9）', g.waveHpMul(10), Math.pow(1.38, 9), 1e-9);
+  near('第 1 波 = 1', g.waveHpMul(1), 1, 1e-9);
+  near('第二幕起点 = 第一幕末波 × 幕间台阶', g.waveHpMul(11), Math.pow(1.38, 9) * 0.36, 1e-9);
+  near('第二幕幕内用 1.07', g.waveHpMul(12) / g.waveHpMul(11), 1.07, 1e-9);
+  // 直拉到 20 波是 455 倍、玩家同期只成长约 8.5 倍；两幕曲线把它压到 206 倍
+  ok('第二幕比「直拉 1.38」平缓得多（约 206 倍 vs 455 倍）', g.waveHpMul(20) < Math.pow(1.38, 19) * 0.5, `${g.waveHpMul(20).toFixed(0)} vs ${Math.pow(1.38, 19).toFixed(0)}`);
+  // 第二幕也有考题，而且顺序和第一幕不同（换了一条洗牌）
+  {
+    const ids1 = [];
+    for (let w = 3; w <= 8; w++) ids1.push(g.examFor(w)?.id);
+    const ids2 = [];
+    for (let w = 11; w <= 19; w++) ids2.push(g.examFor(w)?.id);
+    ok('第二幕 11–19 波都有考题', ids2.every(Boolean), ids2.join(','));
+    ok('两幕的考题顺序不同（各自洗牌）', ids1.join(',') !== ids2.slice(0, 6).join(','));
+  }
+
+  // 一局见三只不同的 Boss：第 10 / 15 / 20 波
+  {
+    const b10 = g.bossForWave(10);
+    const b15 = g.bossForWave(15);
+    const b20 = g.bossForWave(20);
+    ok('第 15 / 20 波都是 Boss 波', g.waveGroups(15).some((x) => MONSTERS[x.type].boss) && g.waveGroups(20).some((x) => MONSTERS[x.type].boss));
+    ok('一局见三只不同的 Boss', new Set([b10, b15, b20]).size === 3, [b10, b15, b20].join(','));
+  }
+
+  // 幕间整备：塔位 +2、英雄上限 +5、融合核心 1，且只给一次
+  {
+    const s = new Game({ seed: 3 });
+    const cap0 = s.mods.build.slotCap;
+    const heroCap0 = s.heroLevelCap(0);
+    ok('幕间之前没有融合核心', (s.players[0].fusionCores || 0) === 0);
+    s.wave = 10;
+    s.phase = 'combat';
+    s.spawnQueue = [];
+    s.monsters = [];
+    s.tick();
+    ok('第 10 波结算时触发幕间整备', s.intermissionDone === true);
+    ok('塔位上限 +2', s.mods.build.slotCap === cap0 + 2, `${cap0} → ${s.mods.build.slotCap}`);
+    ok('英雄等级上限 +5', s.heroLevelCap(0) === heroCap0 + 5, `${heroCap0} → ${s.heroLevelCap(0)}`);
+    ok('送 1 个融合核心', s.players[0].fusionCores === 1);
+    const cap1 = s.mods.build.slotCap;
+    s.wave = 10;
+    s.phase = 'combat';
+    s.tick();
+    ok('幕间整备不会给第二次', s.mods.build.slotCap === cap1);
   }
 }
 
@@ -2739,7 +2797,7 @@ section('无尽模式（0.16.0）');
 
   ok('无尽模式可以构造', g.mode.id === 'endless');
   ok('无尽模式没有波数上限（waveMax = 0）', g.waveMax === 0, String(g.waveMax));
-  ok('标准局的 waveMax 仍是 10', std.waveMax === WAVES.length);
+  ok('标准局的 waveMax 是 20（两幕）', std.waveMax === 20, String(std.waveMax));
   ok('前 10 波与标准局完全一致（同一份 WAVES 表）', WAVES.every((w, i) => JSON.stringify(g.waveGroups(i + 1)) === JSON.stringify(std.waveGroups(i + 1))));
   ok('第 11 波仍有编排（程序化续写）', g.waveGroups(11).length > 0);
   ok('第 11 波沿用第 1 波的模板配比', g.waveGroups(11)[0].type === WAVES[0][0].type, JSON.stringify(g.waveGroups(11)[0]));
@@ -2747,7 +2805,7 @@ section('无尽模式（0.16.0）');
   ok('模板每 10 波循环一次', g.waveGroups(21)[0].type === WAVES[0][0].type && count(21) > count(11));
   ok('第 15 波补了 Boss', bossCount(15) === 1, String(bossCount(15)));
   ok('第 25 波有 2 个 Boss（越往后越多）', bossCount(25) === 2, String(bossCount(25)));
-  ok('第 20 波模板自带的 Boss 也随波次变多', bossCount(20) === 2, String(bossCount(20)));
+  ok('第 20 波是终局 Boss 波（1 只）', bossCount(20) === 1, String(bossCount(20)));
   ok('第 30 波有 3 个 Boss', bossCount(30) === 3, String(bossCount(30)));
   ok('非 5 的倍数不额外加 Boss', bossCount(11) === 0 && bossCount(12) === 0 && bossCount(13) === 0);
   ok('无尽模式所有波次引用的怪物都存在', [11, 15, 20, 25, 33].every((n) => g.waveGroups(n).every((x) => MONSTERS[x.type])));
@@ -2757,7 +2815,7 @@ section('无尽模式（0.16.0）');
     const e = new Game({ seed: 1, mode: 'endless' });
     e.wave = 11;
     const m = e.spawnMonster('grunt');
-    near('第 11 波怪物生命沿用 HP_GROWTH', m.maxHp, MONSTERS.grunt.hp * Math.pow(HP_GROWTH, 10), 1e-6);
+    near('第 11 波生命 = 第一幕末波 × 幕间台阶', m.maxHp, MONSTERS.grunt.hp * Math.pow(1.38, 9) * 0.36, 1e-6);
   }
 
   // 结算：无尽模式永远不判胜利，第 10 波之后继续选卡
@@ -2772,9 +2830,9 @@ section('无尽模式（0.16.0）');
     const s = new Game({ seed: 1 });
     s.phase = 'settle';
     s.phaseTimer = 0;
-    s.wave = WAVES.length;
+    s.wave = 20;
     s.tick();
-    ok('标准局第 10 波结算后判胜利（对照）', s.phase === 'victory', s.phase);
+    ok('标准局第 20 波结算后判胜利', s.phase === 'victory', s.phase);
   }
 
   // 第 11 波真的能开打（出怪队列按第 11 波的编排走）
