@@ -497,12 +497,12 @@ section('大招与自动施放（0.14.0）');
 // ───────────────────────── 卡牌 ─────────────────────────
 section('卡牌与选卡');
 {
-  ok('卡牌总数 70（58 + 12 张锻造卡）', CARDS.length === 70, String(CARDS.length));
+  ok('卡牌总数 94（58 + 24 扩充 + 12 锻造）', CARDS.length === 94, String(CARDS.length));
   const byDir = { hero: 0, tower: 0, econ: 0, forge: 0 };
   for (const c of CARDS) byDir[c.dir] += 1;
-  ok('英雄卡 26', byDir.hero === 26, `实际 ${byDir.hero}`);
-  ok('塔防卡 19', byDir.tower === 19, `实际 ${byDir.tower}`);
-  ok('资源卡 13', byDir.econ === 13, `实际 ${byDir.econ}`);
+  ok('英雄卡 34', byDir.hero === 34, String(byDir.hero));
+  ok('塔防卡 29', byDir.tower === 29, String(byDir.tower));
+  ok('资源卡 19', byDir.econ === 19, String(byDir.econ));
   ok('锻造卡 12（0.42.0）', byDir.forge === 12, `实际 ${byDir.forge}`);
   ok('卡牌 id 唯一', new Set(CARDS.map((c) => c.id)).size === CARDS.length);
   ok('稀有度都合法', CARDS.every((c) => RARITY[c.rarity]));

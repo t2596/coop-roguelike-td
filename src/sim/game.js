@@ -187,6 +187,23 @@ function makePlayerMods(econ) {
       /** 「无尽潜能」：等级上限 +N 与每级成长倍率 */
       levelCapBonus: 0,
       perLevelMul: 1,
+      // —— 0.43.0 卡池扩充（§10.7 的 ⑤-b）——
+      /** 对残血目标（<25%）的伤害加成（处决） */
+      executeDmg: 0,
+      /** 照明半径倍率（侦察，迷雾图） */
+      lightMul: 1,
+      /** 站定加伤（战斗专注） */
+      standDmg: 0,
+      /** 复活后攻速（再起） */
+      reviveHaste: 0,
+      /** 大招冷却倍率（蓄能） */
+      ultCdMul: 1,
+      /** 受伤后加伤（血偿） */
+      hurtDmg: 0,
+      /** 连击加伤（连击） */
+      comboDmg: 0,
+      /** 压制领域：英雄周围敌人减速 */
+      slowAura: false,
       /** 「守护」羁绊 III：英雄承伤倍率 */
       dmgTakenMul: 1,
       // —— 0.12.0 英雄专属卡（只有对应英雄能抽到，见 cards.js 的 heroOnly）——
@@ -238,6 +255,23 @@ function makePlayerMods(econ) {
       /** 「超载」：辅助塔光环倍率与是否作用于英雄 */
       supportAuraMul: 1,
       supportAuraHero: false,
+      // —— 0.43.0 卡池扩充（§10.7 的 ⑤-b）：8 个新 mod 字段 ——
+      /** 对 Boss / 精英的塔伤加成（破城弹） */
+      bossDmg: 0,
+      /** 融合塔（fused > 0）的伤害倍率（铸石） */
+      fusedDmgMul: 1,
+      /** 配方塔（crafted）的攻速倍率（配方式） */
+      recipeRateMul: 1,
+      /** 陷阱类一次多推几个（连锁陷阱） */
+      trapExtraTargets: 0,
+      /** 毒目标死亡时的爆散（疫病绽放）：{ radius, dmgFrac } */
+      poisonBurst: null,
+      /** 辅助塔光环半径倍率（广域光环） */
+      supportRangeMul: 1,
+      /** 箭塔追加一击的概率（齐射） */
+      arrowVolley: 0,
+      /** 电磁塔电弧额外跳几个（过载） */
+      chainExtra: 0,
       // —— 0.34.0 地图规则（§10.6）——
       /**
        * 控制强度倍率：乘在**减速比例**与**眩晕 / 冻结时长**上（沼泽 = 0.5）。
@@ -276,6 +310,8 @@ function makeEconMods(econ) {
     bountyMul: 1,
     waveBonus: 0,
     noLeakBonus: 0,
+    /** 后期发力（0.43.0）：第二幕起每波结算额外金币 */
+    lateBonus: 0,
     eliteBounty: 0,
     // —— 0.6.0 新增 ——
     /** 「连杀奖励」 */
@@ -867,6 +903,8 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
     if (p.mods.tower.supportAuraHero) {
       rate *= 1 + this.supportAuraAt(h.x, h.y, null, pid);
     }
+    /** 再起（0.43.0）：复活后 4 秒攻速加成 */
+    if (this.time < (h.reviveHasteUntil || 0)) rate *= 1 + (p.mods.hero.reviveHaste || 0);
     return rate;
   }
 
@@ -905,7 +943,7 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
      * · 共鸣：每拥有 1 座融合塔，全塔 +4%
      */
     const own = this.players[t.owner ?? 0].owned || {};
-    let forgeMul = t.forgeDmgMul || 1;
+    let forgeMul = (t.forgeDmgMul || 1) * ((t.fused || 0) > 0 ? mt.fusedDmgMul || 1 : 1);
     if (own.forge_resonance) {
       let fusedN = 0;
       for (const x of this.towers) if (x.owner === (t.owner ?? 0) && (x.fused || 0) > 0) fusedN += 1;
@@ -913,7 +951,7 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
     }
     const st = {
       dmg: def.dmg * TOWER_LEVEL_MUL[lv] * (t.type === 'arrow' ? mt.arrowDmgMul : 1) * mt.dmgMul * forgeMul,
-      rate: def.rate,
+      rate: def.rate * (TOWERS[t.type]?.crafted ? mt.recipeRateMul || 1 : 1),
       range: def.range * TOWER_LEVEL_RANGE[lv] * mt.rangeMul,
       aoe: def.aoe
         ? def.aoe * (lv3?.aoeMul ?? 1) * mt.cannonRadiusMul
@@ -943,7 +981,7 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       goldPerWave: 0,
       // —— 电磁塔专用（0.17.0）——
       /** 一次攻击总共命中几个目标（含主目标），3 级质变再加 2 */
-      chain: def.chain ? def.chain + (lv3?.chainExtra ?? 0) : 0,
+      chain: def.chain ? def.chain + (lv3?.chainExtra ?? 0) + (def.id === 'emp' ? mt.chainExtra || 0 : 0) : 0,
       /** 电弧跳跃半径 */
       jumpR: def.jumpR ?? 0,
       /** 瘫痪时长（秒）。只停移动，与冰塔冻结同义 */
@@ -968,7 +1006,7 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       // 超阶加成（§4.6 的 ①-b）再单独叠，不要在这里越界读数组。
       st.aura = SUPPORT_LEVEL.aura[Math.min(lv, SUPPORT_LEVEL.aura.length - 1)] * mt.supportAuraMul;
       st.goldPerWave = SUPPORT_LEVEL.gold[Math.min(lv, SUPPORT_LEVEL.gold.length - 1)];
-      st.range = def.range * (lv3?.rangeMul ?? 1) * mt.rangeMul;
+      st.range = def.range * (lv3?.rangeMul ?? 1) * mt.rangeMul * (mt.supportRangeMul || 1);
       /**
        * 增幅形态（0.42.0 · §4.7）：**光环从「团队」变「赌一座塔」** ——
        * 攻速 +60%（普通辅助塔 +30%），但半径 170 → 120、只对 `focusId` 生效、产金 35 → 20。
@@ -1421,7 +1459,7 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
 
     // 自增益：不需要目标
     if (ab.kind === 'roar') {
-      h[cdField] = ab.cd * mh.cdMul;
+      h[cdField] = ab.cd * mh.cdMul * (abilityId === 'r' ? mh.ultCdMul || 1 : 1);
       this.zones.push({
         id: this.nextId++,
         kind: 'roar',
@@ -1438,7 +1476,8 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
 
     const target = this.findTarget(h.x, h.y, ab.range, true);
     if (!target) return fail('技能范围内没有敌人');
-    h[cdField] = ab.cd * mh.cdMul;
+    /** 「蓄能」（0.43.0）：只压大招的冷却，Q / W 不受影响 */
+    h[cdField] = ab.cd * mh.cdMul * (abilityId === 'r' ? mh.ultCdMul || 1 : 1);
 
     switch (ab.kind) {
       // ── 烈焰术士 Q：火球（「陨石」卡把它换成延迟区域）──
@@ -2300,7 +2339,9 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       if (t.type === 'support') supportGold += this.towerStats(t).goldPerWave;
     }
 
-    const total = waveReward + interest + flawless + supportGold;
+    /** 后期发力（0.43.0）：第二幕起每波结算额外金币 */
+    const late = actOf(this.wave).id === 2 ? me.lateBonus : 0;
+    const total = waveReward + interest + flawless + supportGold + late;
     this.gold += total;
     this.stats.goldEarned += total;
     if (noLeak) this.stats.noLeakWaves += 1;
@@ -2728,11 +2769,13 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
   isLit(m) {
     if (!this.hasRule('fog')) return true;
     if (m.flying) return true;
+    // 侦察（0.43.0）：英雄的照明半径倍率
     const r = MAP_RULES.fog.heroLight;
     for (const p of this.players) {
       const h = p.hero;
       if (h.dead) continue;
-      if (dist2(h.x, h.y, m.x, m.y) <= r * r) return true;
+      const hr = r * (p.mods.hero.lightMul || 1);
+      if (dist2(h.x, h.y, m.x, m.y) <= hr * hr) return true;
     }
     for (const t of this.towers) {
       if (t.type !== 'support') continue;
@@ -2903,6 +2946,24 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
     m.dead = true;
     m.hp = 0;
     this.stats.kills += 1;
+
+    /**
+     * 「疫病绽放」（0.43.0）：**中毒的目标死亡时**，把剩余毒伤按比例炸给周围的怪。
+     * 它把「毒塔只能单体叠层」变成「毒会传染」—— 和 §4.7 瘟疫炮的方向一致，但走的是卡牌路线。
+     */
+    const burst = this.players[pid]?.mods.tower.poisonBurst;
+    if (burst && (m.poisonStacks || 0) > 0) {
+      const r2 = burst.radius * burst.radius;
+      const dmg = burst.dmgFrac * (m.poisonDps || 0) * (m.poisonStacks || 0);
+      if (dmg > 0) {
+        this.emit({ t: 'boom', x: m.x, y: m.y, r: burst.radius, kind: 'poison' });
+        for (const o of this.monsters) {
+          if (o.dead || o === m) continue;
+          if (dist2(o.x, o.y, m.x, m.y) > r2) continue;
+          this.dealDamage(o, dmg, 'magic', 'tower', pid);
+        }
+      }
+    }
 
     const p = this.players[pid];
     p.stats.kills += 1;
@@ -3190,6 +3251,8 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
     const h = p.hero;
     const mh = p.mods.hero;
     let dmg = this.heroAtk(p.id);
+    // 「处决」（0.43.0）：对残血目标加伤
+    if (mh.executeDmg > 0 && t.hp < t.maxHp * 0.25) dmg *= 1 + mh.executeDmg;
     const crit = mh.critChance > 0 && this.rng.chance(mh.critChance);
     if (crit) dmg *= mh.critMul;
     this.emit({ t: 'tracer', x1: h.x, y1: h.y, x2: t.x, y2: t.y, kind: 'hero', crit });
@@ -3283,6 +3346,8 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
     h.hp = this.heroMaxHp(p.id);
     h.reviveCount += 1;
     p.stats.revives += 1;
+    /** 再起（0.43.0）：复活后的短时间内攻速加成 */
+    h.reviveHasteUntil = this.time + 4;
     this.emit({ t: 'heroRevive', x: h.x, y: h.y, pid: p.id });
   }
 
@@ -3391,8 +3456,10 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
     if (t.type === 'siege') {      // 攻城炮：一座塔覆盖两段路（超远单体 + 小范围溅射，对 Boss / 精英加成）
       const md = MONSTERS[target.type];
       let dmg = st.dmg;
-      if (md.boss) dmg *= st.bossMul || 1;
-      else if (md.elite) dmg *= st.eliteMul || 1;
+      /** 「破城弹」（0.43.0）：对 Boss / 精英的塔伤加成（攻城炮与狙击塔都吃） */
+      const bossAmp = 1 + (this.players[pid].mods.tower.bossDmg || 0);
+      if (md.boss) dmg *= (st.bossMul || 1) * bossAmp;
+      else if (md.elite) dmg *= (st.eliteMul || 1) * bossAmp;
       this.emit({ t: 'tracer', x1: t.x, y1: t.y, x2: target.x, y2: target.y, kind: 'sniper', boss: !!md.boss });
       this.emit({ t: 'boom', x: target.x, y: target.y, r: st.aoe, kind: 'shell' });
       const r2 = st.aoe * st.aoe;
@@ -3410,6 +3477,8 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
         const second = this.findTowerTarget(t.x, t.y, st.range, def.canHitFlying, target);
         if (second) targets.push(second);
       }
+      /** 「齐射」（0.43.0）：一定概率追加一支 60% 伤害的箭（在下面统一结算） */
+      const volley = mt.arrowVolley > 0 && this.rng.chance(mt.arrowVolley);
       for (const tg of targets) {
         let dmg = st.dmg;
         // 质变按有效阶位判定（0.33.0：融合出来的 Lv2 也能暴击）
@@ -3422,6 +3491,11 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
           tg.burnUntil = Math.max(tg.burnUntil, this.time + ARROW_BURN.dur);
           tg.burnOwner = pid;
         }
+      }
+      /** 「齐射」（0.43.0）：追加一击，60% 伤害 */
+      if (volley && !target.dead) {
+        this.emit({ t: 'tracer', x1: t.x, y1: t.y, x2: target.x, y2: target.y, kind: 'arrow' });
+        this.dealDamage(target, st.dmg * 0.6, 'phys', 'tower', pid);
       }
       return;
     }
@@ -3533,7 +3607,8 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
     // 只推最靠前的 maxTargets 个：一推一片等于给整波怪同时续命，
     // 实测会把一局从 6.6 分钟拉到 15.9 分钟（见 config.js 的 TOWERS.trap 注释）。
     hits.sort((a, b) => b.dist - a.dist);
-    for (const m of hits.slice(0, st.pushTargets || TOWERS.trap.maxTargets)) {
+    const pushMax = (st.pushTargets || TOWERS.trap.maxTargets) + (this.players[t.owner ?? 0].mods.tower.trapExtraTargets || 0);
+    for (const m of hits.slice(0, pushMax)) {
       const back = pathLen * (MONSTERS[m.type].boss ? TOWERS.trap.bossPush : st.push);
       const x0 = m.x;
       const y0 = m.y;

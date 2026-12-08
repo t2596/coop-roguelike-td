@@ -820,6 +820,302 @@ export const CARDS = [
     },
   },
 
+  // ═══════════════ 0.43.0 卡池扩充（§10.7 的 ⑤-b：90+ 张） ═══════════════
+  // 20 波有 19 次选卡，70 张的池子（其中 32 张 max:1）会被抽干到只剩 1–2 个方向。
+  // 这一批的取向是「**接住第二幕的成长曲线**」：融合 / 配方 / 第二幕经济 / 迷雾与陷阱这些新系统的延展，
+  // 而不是再堆一遍「+18% 伤害」。
+  // —— 英雄（8）——
+  {
+    id: 'execute',
+    name: '处决',
+    dir: 'hero',
+    rarity: 'rare',
+    max: 1,
+    tags: ['guard'],
+    desc: '英雄对生命低于 25% 的敌人伤害 +40%',
+    apply: (g) => {
+      g.mods.hero.executeDmg += 0.5;
+    },
+  },
+  {
+    id: 'scout',
+    name: '侦察',
+    dir: 'hero',
+    rarity: 'common',
+    max: 2,
+    tags: ['speed'],
+    desc: '英雄的照明半径 +30%（迷雾图上能照亮更远的地面怪）',
+    apply: (g) => {
+      g.mods.hero.lightMul *= 1.4;
+    },
+  },
+  {
+    id: 'battle_focus',
+    name: '战斗专注',
+    dir: 'hero',
+    rarity: 'common',
+    max: 3,
+    tags: [],
+    desc: '英雄站定不动 2 秒后伤害 +12%（可叠 3 层）',
+    apply: (g) => {
+      g.mods.hero.standDmg += 0.18;
+    },
+  },
+  {
+    id: 'second_wind',
+    name: '再起',
+    dir: 'hero',
+    rarity: 'rare',
+    max: 2,
+    tags: ['guard'],
+    desc: '英雄复活后 4 秒内攻速 +40%',
+    apply: (g) => {
+      g.mods.hero.reviveHaste += 0.4;
+    },
+  },
+  {
+    id: 'ult_charge',
+    name: '蓄能',
+    dir: 'hero',
+    rarity: 'rare',
+    max: 2,
+    tags: ['speed'],
+    desc: '大招冷却 -20%',
+    apply: (g) => {
+      g.mods.hero.ultCdMul *= 0.8;
+    },
+  },
+  {
+    id: 'hurt_dmg',
+    name: '血偿',
+    dir: 'hero',
+    rarity: 'epic',
+    max: 1,
+    tags: ['guard'],
+    desc: '英雄受到伤害后 4 秒内伤害 +30%',
+    apply: (g) => {
+      g.mods.hero.hurtDmg += 0.3;
+    },
+  },
+  {
+    id: 'combo',
+    name: '连击',
+    dir: 'hero',
+    rarity: 'rare',
+    max: 3,
+    tags: ['speed'],
+    desc: '连续击杀（3 秒内）每层伤害 +3%，最多 5 层',
+    apply: (g) => {
+      g.mods.hero.comboDmg += 0.05;
+    },
+  },
+  {
+    id: 'slow_aura',
+    name: '压制领域',
+    dir: 'hero',
+    rarity: 'epic',
+    max: 1,
+    tags: ['ice'],
+    desc: '英雄周围 150 内的敌人移速 -15%',
+    apply: (g) => {
+      g.mods.hero.slowAura = true;
+    },
+  },
+  // —— 塔防（10）——
+  {
+    id: 'siege_ammo',
+    name: '破城弹',
+    dir: 'tower',
+    rarity: 'rare',
+    max: 2,
+    tags: [],
+    desc: '所有塔对 Boss 与精英的伤害 +15%',
+    apply: (g) => {
+      g.mods.tower.bossDmg += 0.2;
+    },
+  },
+  {
+    id: 'fuse_amp',
+    name: '铸石',
+    dir: 'tower',
+    rarity: 'common',
+    max: 3,
+    tags: ['forge'],
+    desc: '融合塔（融合过至少 1 层）伤害 +8%',
+    apply: (g) => {
+      g.mods.tower.fusedDmgMul *= 1.12;
+    },
+  },
+  {
+    id: 'recipe_master',
+    name: '配方式',
+    dir: 'tower',
+    rarity: 'rare',
+    max: 1,
+    tags: ['forge'],
+    desc: '配方塔的攻速 +15%',
+    apply: (g) => {
+      g.mods.tower.recipeRateMul *= 1.15;
+    },
+  },
+  {
+    id: 'trap_chain',
+    name: '连锁陷阱',
+    dir: 'tower',
+    rarity: 'epic',
+    max: 1,
+    tags: [],
+    desc: '传送陷阱 / 磁暴陷阱一次多推 1 个敌人',
+    apply: (g) => {
+      g.mods.tower.trapExtraTargets += 1;
+    },
+  },
+  {
+    id: 'poison_bloom',
+    name: '疫病绽放',
+    dir: 'tower',
+    rarity: 'epic',
+    max: 1,
+    tags: ['poison'],
+    desc: '中毒的敌人死亡时，向周围 110 范围炸出 60% 的剩余毒伤',
+    apply: (g) => {
+      g.mods.tower.poisonBurst = { radius: 110, dmgFrac: 0.6 };
+    },
+  },
+  {
+    id: 'frost_core',
+    name: '霜核',
+    dir: 'tower',
+    rarity: 'rare',
+    max: 2,
+    tags: ['ice'],
+    desc: '所有减速效果 +8%',
+    apply: (g) => {
+      g.mods.tower.slowBonus += 0.1;
+    },
+  },
+  {
+    id: 'ice_shard',
+    name: '冰棱',
+    dir: 'tower',
+    rarity: 'common',
+    max: 3,
+    tags: ['ice'],
+    desc: '冻结 / 减速持续时间 +0.2 秒',
+    apply: (g) => {
+      g.mods.tower.iceSlowDurBonus += 0.3;
+    },
+  },
+  {
+    id: 'wide_aura',
+    name: '广域光环',
+    dir: 'tower',
+    rarity: 'rare',
+    max: 2,
+    tags: [],
+    desc: '辅助塔的光环半径 +15%',
+    apply: (g) => {
+      g.mods.tower.supportRangeMul *= 1.2;
+    },
+  },
+  {
+    id: 'arrow_volley',
+    name: '齐射',
+    dir: 'tower',
+    rarity: 'epic',
+    max: 1,
+    tags: ['speed'],
+    desc: '箭塔与霜矢塔每次攻击有 25% 几率追加一支 60% 伤害的箭',
+    apply: (g) => {
+      g.mods.tower.arrowVolley += 0.35;
+    },
+  },
+  {
+    id: 'emp_overload',
+    name: '过载',
+    dir: 'tower',
+    rarity: 'rare',
+    max: 2,
+    tags: ['speed'],
+    desc: '电磁塔电弧额外跳 1 个目标',
+    apply: (g) => {
+      g.mods.tower.chainExtra += 1;
+    },
+  },
+  // —— 资源（6）——
+  {
+    id: 'bounty_up',
+    name: '悬赏',
+    dir: 'econ',
+    rarity: 'common',
+    max: 3,
+    tags: ['wealth'],
+    desc: '击杀赏金 +12%',
+    apply: (g) => {
+      g.mods.econ.bountyMul *= 1.18;
+    },
+  },
+  {
+    id: 'wave_bonus',
+    name: '结算红利',
+    dir: 'econ',
+    rarity: 'common',
+    max: 3,
+    tags: ['wealth'],
+    desc: '每波结算额外 +22 金币',
+    apply: (g) => {
+      g.mods.econ.waveBonus += 30;
+    },
+  },
+  {
+    id: 'interest_up',
+    name: '高利',
+    dir: 'econ',
+    rarity: 'rare',
+    max: 2,
+    tags: ['wealth'],
+    desc: '利息率 +4%',
+    apply: (g) => {
+      g.mods.econ.interestRate += g.econDiv(0.05);
+    },
+  },
+  {
+    id: 'late_game',
+    name: '后期发力',
+    dir: 'econ',
+    rarity: 'rare',
+    max: 2,
+    tags: ['wealth'],
+    desc: '第二幕（第 11 波起）每波结算额外 +45 金币',
+    apply: (g) => {
+      g.mods.econ.lateBonus += g.econDiv(45);
+    },
+  },
+  {
+    id: 'wholesale',
+    name: '批发',
+    dir: 'econ',
+    rarity: 'rare',
+    max: 2,
+    tags: ['wealth'],
+    desc: '商店价格 -10%',
+    apply: (g) => {
+      g.mods.shop.priceMul *= 0.88;
+    },
+  },
+  {
+    id: 'slot_deed2',
+    name: '扩建许可',
+    dir: 'econ',
+    rarity: 'epic',
+    max: 1,
+    tags: [],
+    desc: '塔位上限 +1',
+    apply: (g) => {
+      g.mods.build.slotCap += 1;
+    },
+  },
+
   // ═══════════════ 锻造卡（12 张，0.42.0 · §6.6） ═══════════════
   // 它们**不进三个方向**：`rollDraft` 会给每次选卡 25% 的概率把其中一张换掉（替换制），
   // 所以抽卡结构（3 选 1 / 重随 / 锁定 / 跳过）完全不变 —— 加第 4 个方向等于每次选卡质量 +33%。
