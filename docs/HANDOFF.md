@@ -281,6 +281,8 @@ docs/CHANGELOG.md       改动记录（append-only）
 | ⚠️ 池子稀释 | **扩池会拉低平均卡质量**（0.42 70 张 50.0% → 0.43 94 张 45.3%）。「池子的价值 = 平均值，不是最大值」—— 和 0.36 的精英词条池翻倍是同一个机理。以后加卡必须同时看 `balance.mjs --only balanced` 的单点变化 |
 | 超阶 / 终极质变（0.44.0 · ①-b） | `TOWER_TIER_MAX = 6`（`MAX_TOWER_LEVEL` 仍 4）、`TOWER_SUPER`（13 座塔的 p5/p6）、`game.superTierNeed()`（forge 4 → P≥4）、`game.towerTierPerks()`。**字段名与 `towerStats()` 输出同名**，在函数末尾按 P 覆盖 —— 加新质变优先改表，不要在攻击分支里写 if |
 | 融合核心 | `p.fusionCores`；Lv6 融合消耗 1 个（`fuse()` 里判）。来源：商店 `SHOP_ITEMS.fusion_core`（520 金 / 局 2 次）/ 幕间整备 |
+| 拆解 dismantle（0.45.0 · ①-c） | `game.dismantle(towerId, pid)`：**只在备战阶段 + 必须有空塔位**。同类融合的塔拆回两座低一级的；配方塔拆回源塔（要「回炉」卡，靠 `t.recipeFrom`）。判定与 HUD 共用 |
+| 跨人融合（0.45.0 · §4.7 末） | `requestFuse(myId, theirId)` / `respondFuse(reqId, accept)` / `updateFuseReq()`（30 秒超时，在 prep 的 tick 里推进）。**只能配方融合**；结果归发起者；被吞的塔 70% 折共享金币；对方拿「协锻」商店 9 折。快照 `fuseReq`，协议 **v11** |
 | 通用伤害区域 | `zones.push({ kind: 'field', x, y, radius, dps, dmgType, until, poison? })` —— 灼烧地面 / 毒雾共用，**新增持续区域优先复用它** |
 | 配方解锁按人 | `game.recipeSet(pid)` 从 `RECIPE_OPEN` + `owned['bp_*']` 派生（**不要另存字段**，否则联机不同步）；`applyCardTo` 拿到图纸后调 `refreshRecipes(pid)`。开局只有 2 条（霜矢 / 瘟疫） |
 | forge 羁绊 | `SYNERGIES` 里 `tag: 'forge'`，门槛 **2 / 3 / 4**（第一个 4 档羁绊）。效果分别读 `players[pid].synergyTier.forge`：`canFuseAcrossLevels`（2）/ `forgeRecipeBonus`（3）/ 神铸（4，等 ①-b） |
@@ -558,8 +560,12 @@ git push origin main
 forge「神铸」（4 张）把门槛降到 P≥4。⚠️ **AI 测不出超阶**（它不会为一座塔投 2360 金），45.3% 与 0.43 逐位相同 ——
 这是第三次同类盲区（配方 / 图纸 / 超阶）：**「要主动投入一条长线」的系统，局部最优的 AI 都测不出来**。
 
-下一步：**①-c 拆解 + 联机跨人融合 + 修 `P = level + fused` 的怪癖**（Lv4 融一次直接跳到 P6）。
-之后 ④-d 遗物 / 卡重铸。
+**拆解 + 跨人融合（0.45.0，第①步 ①-c —— 第①步做完）**：拆解（同类融合拆回两座 / 配方塔要「回炉」）、
+跨人融合（只能配方、结果归发起者、70% 折共享金币、对方协锻商店 9 折、30 秒超时）、协议 v11。
+顺手修掉 0.44 的「P 算式怪癖」：**不改算式，给超阶加一条等级门槛**（level ≥ 4）——
+AI 因此少了一条「Lv3 白嫖超阶」的路径，混搭 45.3% → **43.3%**，这是修漏洞的代价。
+
+下一步：**④-d 遗物（8 个）+ 卡重铸**，然后是 ⑤-c 的第二幕曲线重扫（①-b 之后 `stepMul` 该重跑一次）。
 
 **地图规则（0.34.0 / 0.35.0，深度扩展第②步 —— 已做完）**：`MAP_RULES` 表 + **6 条规则 / 7 张图** ——
 **矿坑**（蛇径：6 个天然塔位，其余岩壁花金币开凿，协议 v9 带 `excavated`）、**税关**（交叉口：中段收费 +
@@ -580,7 +586,13 @@ forge「神铸」（4 张）把门槛降到 P≥4。⚠️ **AI 测不出超阶*
 **吞噬者的第一版把 balanced 打到 21.3%**（冷却 1.2 秒、不限次数 → 一次穿图吃掉半个塔阵）：
 「路过就吞」必须加次数上限，这条写进了 config 的注释。
 
-**验证状态**（2026-12-08，CHANGELOG 0.44.0）：
+**验证状态**（2026-12-08，CHANGELOG 0.45.0）：
+- `selftest.mjs` **991 项**全过（967 → +24：拆解三分支 / 缺空塔位被拒 / 配方塔要「回炉」/ 跨人只能配方 / 70% 折金币 / 协锻 9 折 / 30 秒过期 / 超阶等级门槛）
+- `nettest.mjs` **84 项**全过（协议升到 **v11**：crafted / recipeFrom / focusId / fuseReq + 三条新指令）
+- `e2e.mjs` **226 项**全过
+- `balance.mjs --only balanced --runs 150` = **43.3%**（0.44 是 45.3% —— 少了一条「Lv3 白嫖超阶」的路径）
+
+**验证状态（0.44.0 的历史记录）**：
 - `selftest.mjs` **966 项**全过（950 → +16：13 座塔的 P5/P6 / 箭塔暴击 20→35→穿透 / 神铸降到 P4 / Lv6 需要并消耗融合核心）
 - `nettest.mjs` **84 项**全过（协议 v10 不变 —— `level` / `fused` 本来就在快照里）
 - `e2e.mjs` **226 项**全过（塔面板多了「超阶 / 终极」两行）

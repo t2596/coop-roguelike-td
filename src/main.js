@@ -440,6 +440,19 @@ const actions = {
     dispatch('excavate', [slot]);
   },
 
+  /** 拆解（0.45.0 · §4.6 第 6 条）：把融合塔拆回两座 */
+  dismantle(id) {
+    dispatch('dismantle', [id]);
+  },
+
+  /** 跨人融合（0.45.0 · §4.7 末）：向队友发起请求 / 回应请求 */
+  requestFuse(mine, theirs) {
+    dispatch('requestFuse', [mine, theirs]);
+  },
+  respondFuse(reqId, accept) {
+    dispatch('respondFuse', [reqId, accept]);
+  },
+
   cast(id) {
     dispatch('cast', [id]);
   },

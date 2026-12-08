@@ -36,7 +36,7 @@
  *   前两个给「出场缩放」「召唤前的卵囊发光」用，后一个给「瞬移前的塌缩预告」用。
  *   都是纯表现/预告字段，服务端仍是唯一权威，客户端只读。
  */
-export const PROTOCOL_VERSION = 10;
+export const PROTOCOL_VERSION = 11;
 
 /** 服务器逻辑帧率（tick/s），与 sim 的 DT 对应 */
 export const TICK_RATE = 20;
@@ -57,6 +57,12 @@ export const COMMANDS = {
   fuse: 2,
   /** 矿坑规则（0.34.0）：[岩壁塔位 id] */
   excavate: 1,
+  /** 拆解（0.45.0）：[塔 id] */
+  dismantle: 1,
+  /** 跨人融合（0.45.0）：[我的塔 id, 队友的塔 id] */
+  requestFuse: 2,
+  /** 跨人融合回应（0.45.0）：[请求 id, 是否同意] */
+  respondFuse: 2,
   moveTower: 2, //  [towerId, slotId]
   moveHero: 2, //   [x, y]
   readyUp: 0,
@@ -134,6 +140,11 @@ function packTower(t) {
     level: t.level,
     /** 融合层数（0.33.0）：有效阶位 P = level + fused，决定 3 级质变 */
     fused: t.fused ?? 0,
+    /** 配方塔标记 + 来源（0.45.0）：拆解 / 「配方」徽标要读 */
+    crafted: t.crafted || false,
+    recipeFrom: t.recipeFrom || null,
+    /** 增幅形态盯住的那座塔（0.42.0） */
+    focusId: t.focusId ?? null,
     invested: t.invested,
     stunUntil: t.stunUntil,
     quakeUntil: t.quakeUntil,

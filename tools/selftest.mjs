@@ -516,7 +516,7 @@ section('大招与自动施放（0.14.0）');
   }
 
   // —— 协议 v4：开关要能被客户端发出来、也要能同步回来 ——
-  ok('协议版本 10', PROTOCOL_VERSION === 10, String(PROTOCOL_VERSION));
+  ok('协议版本 11', PROTOCOL_VERSION === 11, String(PROTOCOL_VERSION));
   ok('setAutoCast 在指令白名单里', COMMANDS.setAutoCast === 1);
   {
     const d = new Game({ seed: 1 });
@@ -2351,6 +2351,109 @@ section('结构向敌人与行为词条');
   }
 }
 
+// ───────────────────────── 拆解 / 跨人融合（0.45.0 · ①-c） ─────────────────────────
+section('拆解与跨人融合');
+{
+  // —— 同类融合出来的塔：可以拆回两座低一级的 ——
+  const g = new Game({ seed: 1 });
+  g.gold = 99999;
+  g.build(0, 'arrow');
+  g.build(1, 'arrow');
+  const a = g.towerAtSlot(0);
+  g.fuse(a.id, g.towerAtSlot(1).id);
+  ok('融合后 Lv2 / 1 层', a.level === 2 && a.fused === 1);
+  const before = g.towers.length;
+  const r = g.dismantle(a.id);
+  ok('拆解成功', r.ok, r.msg || r.reason || '');
+  ok('拆解后回到 Lv1 / 0 层', a.level === 1 && a.fused === 0, `${a.level}/${a.fused}`);
+  ok('多出一座同类型塔（2 座）', g.towers.length === before + 1 && g.towers.filter((t) => t.type === 'arrow').length === 2);
+  ok('没有融合层的塔拆不了', !g.dismantle(a.id).ok);
+
+  // 只在备战阶段
+  {
+    const g2 = new Game({ seed: 2 });
+    g2.gold = 99999;
+    g2.build(0, 'arrow');
+    g2.build(1, 'arrow');
+    const t = g2.towerAtSlot(0);
+    g2.fuse(t.id, g2.towerAtSlot(1).id);
+    g2.phase = 'combat';
+    ok('战斗中不能拆解', !g2.dismantle(t.id).ok);
+  }
+
+  // 需要空塔位（把地图上每一个塔位都占满）
+  {
+    const g3 = new Game({ seed: 3 });
+    g3.gold = 9999999;
+    g3.players[0].mods.build.slotCap = g3.map.slots.length;
+    for (const s of g3.map.slots) if (!g3.isRock(s.id)) g3.build(s.id, 'arrow');
+    const t = g3.towers[0];
+    t.level = 2;
+    t.fused = 1;
+    ok('没有空塔位时拆不了', !g3.dismantle(t.id).ok);
+  }
+
+  // —— 配方塔：需要「回炉」 ——
+  {
+    const g4 = new Game({ seed: 4 });
+    g4.gold = 99999;
+    g4.build(0, 'arrow');
+    g4.build(1, 'ice');
+    const t = g4.towerAtSlot(0);
+    g4.fuse(t.id, g4.towerAtSlot(1).id);
+    ok('配方融合成功（霜矢塔）', t.type === 'frostarrow' && t.crafted === true);
+    ok('配方塔也记下来源', Array.isArray(t.recipeFrom) && t.recipeFrom.length === 2);
+    ok('没有「回炉」时不能拆配方塔', !g4.dismantle(t.id).ok);
+    g4.applyCardTo(0, 'refold');
+    const r2 = g4.dismantle(t.id);
+    ok('有「回炉」后可以拆', r2.ok, r2.msg || r2.reason || '');
+    ok('拆回两座源塔（箭 + 冰）', g4.towers.filter((x) => x.type === 'arrow').length === 1 && g4.towers.filter((x) => x.type === 'ice').length === 1);
+    ok('拆解后不再是配方塔', !t.crafted && t.type === 'arrow');
+  }
+
+  // —— 跨人融合 ——
+  {
+    const g5 = new Game({ seed: 5, players: ['甲', '乙'] });
+    g5.gold = 99999;
+    g5.build(0, 'arrow', 0);
+    g5.build(1, 'ice', 1);
+    const mineT = g5.towerAtSlot(0);
+    const theirsT = g5.towerAtSlot(1);
+    ok('跨人只能配方融合', g5.requestFuse(mineT.id, theirsT.id, 0).ok);
+    const req = g5.fuseReq[0];
+    ok('请求进了队列且状态 pending', req.state === 'pending' && req.to === 1);
+    ok('只有对方能回应', !g5.respondFuse(req.id, true, 0).ok);
+    const goldBefore = g5.gold;
+    const okRes = g5.respondFuse(req.id, true, 1);
+    ok('对方同意后融合生效', okRes.ok, okRes.msg || okRes.reason || '');
+    ok('结果塔归发起者', mineT.type === 'frostarrow' && mineT.owner === 0);
+    ok('被吞的那座消失', !g5.towers.includes(theirsT));
+    ok('70% 造价进共享金币池', g5.gold > goldBefore, `${goldBefore} → ${g5.gold}`);
+    near('协锻：对方拿到商店 9 折', g5.players[1].mods.shop.priceMul, 0.9, 1e-9);
+  }
+  {
+    // 同类塔不能跨人融合
+    const g6 = new Game({ seed: 6, players: ['甲', '乙'] });
+    g6.gold = 99999;
+    g6.build(0, 'arrow', 0);
+    g6.build(1, 'arrow', 1);
+    ok('同类塔不能跨人融合', !g6.requestFuse(g6.towerAtSlot(0).id, g6.towerAtSlot(1).id, 0).ok);
+  }
+  {
+    // 30 秒超时
+    const g7 = new Game({ seed: 7, players: ['甲', '乙'] });
+    g7.gold = 99999;
+    g7.build(0, 'arrow', 0);
+    g7.build(1, 'ice', 1);
+    g7.requestFuse(g7.towerAtSlot(0).id, g7.towerAtSlot(1).id, 0);
+    const req = g7.fuseReq[0];
+    g7.time = req.until + 1;
+    g7.updateFuseReq();
+    ok('超过 30 秒自动过期', req.state === 'expired');
+    ok('过期后回应被拒', !g7.respondFuse(req.id, true, 1).ok);
+  }
+}
+
 // ───────────────────────── 超阶 / 终极质变（0.44.0 · §4.6 的 ①-b） ─────────────────────────
 section('超阶 / 终极质变');
 {
@@ -2367,10 +2470,17 @@ section('超阶 / 终极质变');
     near('Lv1 没有暴击', st0.critChance, 0, 1e-9);
     for (let k = 1; k < 3; k++) g.upgrade(a.id); // → Lv3（P3）
     near('Lv3（P3）暴击率 20%', g.towerStats(a).critChance, 0.2, 1e-9);
-    a.fused = 2; // 手动拉 P 到 5
-    near('P5 暴击率 35%', g.towerStats(a).critChance, 0.35, 1e-9);
-    a.fused = 3; // P6
+    /**
+     * 0.45.0 的修正：超阶 / 终极**额外要求塔等级 ≥ MAX_TOWER_LEVEL**，
+     * 否则「Lv3 + 两次融合 = P5」会让 260 金的塔拿到超阶质变。
+     */
+    a.level = 4;
+    a.fused = 1; // P5，等级到位
+    near('Lv4 + P5 暴击率 35%', g.towerStats(a).critChance, 0.35, 1e-9);
+    a.fused = 2; // P6
     ok('P6 拿到暴击穿透', !!g.towerStats(a).critPierce);
+    a.level = 3; // 等级掉下去 → 又没了
+    ok('Lv3 就算 P6 也没有超阶（等级门槛）', !g.towerStats(a).critPierce);
   }
   // forge「神铸」（4 张）把超阶门槛降到 P4
   {

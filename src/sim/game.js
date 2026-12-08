@@ -647,6 +647,8 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
      * 只留最近 12 条 —— 它是给 Boss 找材料的，不是一局的击杀日志。
      */
     this.corpses = [];
+    /** 跨人融合请求队列（0.45.0 ��� §4.7 末）：[{ id, from, to, myId, theirId, recipe, until, state }] */
+    this.fuseReq = [];
     /** 幕间整备只给一次（0.41.0） */
     this.intermissionDone = false;
     /** 「滚雪球」连续达标波数 */
@@ -948,10 +950,186 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
     const p = this.towerTier(t);
     const cfg = TOWER_SUPER[t.type];
     if (!cfg) return { p5: null, p6: null };
+    /**
+     * ⚠️ 超阶 / 终极额外要求**塔等级 ≥ MAX_TOWER_LEVEL**（0.45.0 的修正）。
+     *
+     * 为什么：`P = level + fused` 这条算式（§4.6 的 ①-a）在「两次融合」时会让一座 **Lv3** 的塔
+     * 拿到 P5 —— 4 座 Lv1 的投入（≈260 金）就能换到超阶质变，比金币升级便宜太多。
+     * 加一条「等级也得上去」的门槛，既保住「Lv1+Lv1 → Lv2 提前拿 P3」，又堵住「Lv3 拿超阶」。
+     * 效果：Lv3+Lv3 → Lv4（P6）时超阶与终极**一起**到（§4.6 表里写的「超阶质变提前」）。
+     */
+    const lvOk = t.level >= MAX_TOWER_LEVEL;
     return {
-      p5: p >= need ? cfg.p5 : null,
-      p6: p >= FUSE_TIER.ult ? cfg.p6 : null,
+      p5: lvOk && p >= need ? cfg.p5 : null,
+      p6: lvOk && p >= FUSE_TIER.ult ? cfg.p6 : null,
     };
+  }
+
+  /**
+   * 拆解（0.45.0 · §4.6 第 6 条 / §6.6 的「回炉」）：把一座融合塔拆回两座。
+   *
+   * 两条分支：
+   *   · **同类融合出来的塔**：免费，拆回两座**低一级**的同类型塔（等级−1、层数−1）。
+   *   · **配方塔**：需要选过「回炉」卡，拆回两座**源塔**（等级不变）。
+   * 共同限制：**只在备战阶段**、**必须有空塔位**（否则拆出来的一座没地方放）。
+   * 这两条都是为了防「战斗中拆解救命」和「拆完发现放不下」。
+   */
+  dismantle(towerId, pid = this.viewPid) {
+    if (this.phase !== 'prep') return fail('只能在备战阶段拆解');
+    const t = this.towers.find((x) => x.id === towerId);
+    if (!t) return fail('塔不存在');
+    if (t.owner !== pid) return fail('只能拆自己的塔');
+    const slot = this.map.slots.find((s) => !this.towerAtSlot(s.id) && !this.isRock(s.id));
+    if (!slot) return fail('需要一个空塔位才能拆解');
+    const p = this.players[pid];
+
+    /** 配方塔：拆回两座源塔（需要「回炉」） */
+    if (t.crafted) {
+      if (!p.owned?.refold) return fail('配方塔要用「回炉」才能拆解');
+      const from = t.recipeFrom;
+      if (!Array.isArray(from) || from.length !== 2) return fail('这座塔没有记录来源，拆不了');
+      const half = Math.round(t.invested / 2);
+      t.type = from[0];
+      t.level = Math.max(1, t.level);
+      t.fused = 0;
+      t.crafted = false;
+      t.recipeFrom = null;
+      t.invested = half;
+      this.addTower(from[1], slot.id, t.level, half, pid);
+      this.emit({ t: 'dismantle', x: t.x, y: t.y, pid });
+      return ok();
+    }
+
+    /** 同类融合出来的塔：拆回两座低一级的同类型塔 */
+    if (!((t.fused || 0) > 0 && t.level > 1)) return fail('这座塔没有可拆解的融合');
+    const half = Math.round(t.invested / 2);
+    t.level -= 1;
+    t.fused = Math.max(0, (t.fused || 0) - 1);
+    t.invested = half;
+    this.addTower(t.type, slot.id, t.level, half, pid);
+    this.emit({ t: 'dismantle', x: t.x, y: t.y, pid });
+    return ok();
+  }
+
+  /**
+   * 联机跨人融合（0.45.0 · §4.7 末）：「借队友的塔融一下」。
+   *
+   * 规则都是文档定死的：
+   *   · **只能配方融合，不能同类融合** —— 同类融合的收益是腾塔位，跨人会变成抢塔位的工具；
+   *   · 结果塔**归发起者**；被吞的那座按造价 **70%** 折成金币进**共享池**；
+   *   · 对方获得「协锻」：本局商店 9 折（把外部性一次性买断）；
+   *   · 对方 30 秒不响应 = 自动拒绝。
+   */
+  requestFuse(myTowerId, theirTowerId, pid = this.viewPid) {
+    if (!this.canBuild) return fail('当前阶段不能融合');
+    const mine = this.towers.find((x) => x.id === myTowerId);
+    const theirs = this.towers.find((x) => x.id === theirTowerId);
+    if (!mine || !theirs) return fail('塔不存在');
+    if (mine.owner !== pid) return fail('只能用你自己的塔发起融合');
+    if (theirs.owner === pid) return fail('那是你自己的塔，直接融合就行');
+    if (mine.type === theirs.type) return fail('跨人只能配方融合（同类融合的收益是腾塔位，跨人会变成抢塔位）');
+    if (mine.level !== theirs.level) return fail('两座塔需要同等级');
+    const recipe = this.recipeFor(mine.type, theirs.type, pid);
+    if (!recipe) return fail('这两座塔不能配方融合');
+    if (this.fuseReq.some((r) => r.state === 'pending' && r.from === pid && r.myId === myTowerId)) {
+      return fail('这座塔已经在请求融合了');
+    }
+    const req = {
+      id: this.nextId++,
+      from: pid,
+      to: theirs.owner,
+      myId: myTowerId,
+      theirId: theirTowerId,
+      recipe,
+      until: this.time + 30,
+      state: 'pending',
+    };
+    this.fuseReq.push(req);
+    this.emit({ t: 'fuseReq', x: theirs.x, y: theirs.y, pid: theirs.owner, from: pid, recipe });
+    return ok({ id: req.id });
+  }
+
+  /** 对方回应跨人融合请求（`accept` 为假 = 拒绝） */
+  respondFuse(reqId, accept, pid = this.viewPid) {
+    const req = this.fuseReq.find((r) => r.id === reqId && r.state === 'pending');
+    if (!req) return fail('请求不存在或已过期');
+    if (req.to !== pid) return fail('这个请求不是发给你的');
+    if (this.time > req.until) {
+      req.state = 'expired';
+      return fail('请求已超时');
+    }
+    if (!accept) {
+      req.state = 'rejected';
+      this.emit({ t: 'fuseReply', x: 0, y: 0, ok: false, pid: req.from });
+      return ok();
+    }
+    const mine = this.towers.find((x) => x.id === req.myId);
+    const theirs = this.towers.find((x) => x.id === req.theirId);
+    if (!mine || !theirs) {
+      req.state = 'rejected';
+      return fail('塔已经不存在了');
+    }
+    /**
+     * 结果留在**发起者**的塔位（他保住了自己的位置），被吞的那座消失并折金币。
+     * 这样「塔位归属」不需要新规则 —— 只是发起者的一座塔换了形态。
+     */
+    const refund = Math.round(theirs.invested * 0.7);
+    const i = this.towers.indexOf(theirs);
+    mine.type = req.recipe;
+    mine.crafted = true;
+    mine.recipeFrom = [mine.type, theirs.type];
+    mine.invested += theirs.invested;
+    this.towers.splice(i, 1);
+    this.gold += refund;
+    this.stats.goldEarned += refund;
+    const helper = this.players[req.to];
+    if (helper) {
+      helper.stats.goldEarned += refund;
+      /** 「协锻」：本局商店 9 折 */
+      helper.mods.shop.priceMul *= 0.9;
+      helper.stats.assists = (helper.stats.assists || 0) + 1;
+    }
+    req.state = 'accepted';
+    this.stats.fuses = (this.stats.fuses || 0) + 1;
+    this.emit({
+      t: 'fuse', x: mine.x, y: mine.y, x2: theirs.x, y2: theirs.y, towerType: mine.type,
+      level: mine.level, fused: mine.fused || 0, tier: this.towerTier(mine), pid: req.from,
+      crafted: req.recipe, cross: req.to,
+    });
+    return ok();
+  }
+
+  /** 跨人融合请求的 30 秒超时（在 tick 里推进） */
+  updateFuseReq() {
+    if (!this.fuseReq.length) return;
+    for (const r of this.fuseReq) {
+      if (r.state === 'pending' && this.time > r.until) r.state = 'expired';
+    }
+    // 只留最近的几条，别让数组无限增长
+    if (this.fuseReq.length > 8) this.fuseReq = this.fuseReq.slice(-8);
+  }
+
+  /** 直接摆一座塔（拆解 / 跨人融合用）。**不扣钱** —— 钱已经在 `invested` 里记过了 */  addTower(type, slotId, level, invested, pid) {
+    const slot = this.map.slotById(slotId);
+    if (!slot) return null;
+    const t = {
+      id: this.nextId++,
+      slot: slotId,
+      lane: slot.lane,
+      owner: pid,
+      type,
+      x: slot.x,
+      y: slot.y,
+      level,
+      fused: 0,
+      cd: 0,
+      invested,
+      stunUntil: 0,
+      quakeUntil: 0,
+      quakeRate: 1,
+    };
+    this.towers.push(t);
+    return t;
   }
 
   /** 塔的属性读**塔主**的 mods —— 塔卡只强化自己那路的塔（设计文档 §8.2） */
@@ -1407,6 +1585,8 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       if (!recipe) return fail('这两座塔不能配方融合');
       const i = this.towers.indexOf(s);
       const from = [t.type, s.type];
+      // 记下来源：拆解（0.45.0 的「回炉」）要把这两座原样还回去
+      t.recipeFrom = from;
       if (recipe === AMPLIFIER_ID) {
         /**
          * 增幅形态：辅助塔盯住**自己最近的另一座己方塔**（材料塔要被吞掉，不能盯它）。
@@ -2079,6 +2259,8 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       case 'prep':
         for (const p of this.players) this.updateHero(p);
         this.updateClones();
+        /** 跨人融合请求的 30 秒超时（0.45.0） */
+        this.updateFuseReq();
         this.phaseTimer -= DT;
         if (this.phaseTimer <= 0) this.startCombat();
         break;

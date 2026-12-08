@@ -226,6 +226,11 @@ export class Hud {
       else if (act === 'sell') a.sell(Number(arg));
       // 矿坑规则（0.34.0）：花金币把岩壁塔位开凿出来
       else if (act === 'excavate') a.excavate(Number(arg));
+      // 拆解（0.45.0 · §4.6 第 6 条）：融合塔拆回两座
+      else if (act === 'dismantle') a.dismantle(Number(arg));
+      // 跨人融合（0.45.0 · §4.7 末）：发起 / 回应
+      else if (act === 'requestFuse') a.requestFuse(Number(arg), Number(btn.dataset.arg2));
+      else if (act === 'respondFuse') a.respondFuse(Number(arg), btn.dataset.arg2 === '1');
       // 融合（0.33.0）：arg = 结果塔，arg2 = 材料塔（会被吞掉的那座）
       else if (act === 'fuse') a.fuse(Number(arg), Number(btn.dataset.arg2));
       else if (act === 'cast') a.cast(arg);
@@ -791,6 +796,60 @@ export class Hud {
           }
           return blocks.join('');
         })();
+
+        /**
+         * 拆解（0.45.0 · §4.6 第 6 条）：融合塔可以拆回两座。
+         * 条件与 sim 完全一致：备战阶段 + 有空塔位；配方塔还要「回炉」。
+         */
+        const myOwned = g.players?.[g.viewPid]?.owned || {};
+        const freeSlot = g.map.slots.some((s) => !g.towerAtSlot(s.id) && !g.isRock(s.id));
+        const canDiSame = mine && g.canBuild && (tower.fused || 0) > 0 && tower.level > 1;
+        const canDiRecipe = mine && g.canBuild && !!tower.crafted;
+        const dismantleHtml = (canDiSame || canDiRecipe) && tower
+          ? `<div class="fuse-box">
+              <div class="fuse-head">拆解 <em>免费 · 只在备战阶段</em></div>
+              <p class="hint">${canDiSame
+                ? `拆回两座 Lv${Math.max(1, tower.level - 1)} 的${def.name}（融合层 −1）。`
+                : '把配方塔拆回两座源塔 —— 需要「回炉」卡。'}
+                ${freeSlot ? '' : ' <b>现在没有空塔位，拆不了。</b>'}</p>
+              <button class="btn" data-act="dismantle" data-arg="${tower.id}"
+                ${!freeSlot || (canDiRecipe && !myOwned.refold) ? 'disabled' : ''}>拆解</button>
+            </div>`
+          : '';
+
+        /**
+         * 跨人融合（0.45.0 · §4.7 末）：点队友的塔时，如果自己有一座同等级的配对塔，
+         * 就能发起「借用」请求。**只能配方融合**（同类融合跨人会变成抢塔位）。
+         */
+        const myMatch = !mine
+          ? g.towers.find((x) => x.owner === g.viewPid && x.level === tower.level && g.recipeFor(x.type, tower.type, g.viewPid))
+          : null;
+        const crossFuseHtml = myMatch
+          ? `<div class="fuse-box recipe">
+              <div class="fuse-head">跨人融合 <em>借用队友的塔 · 只能配方</em></div>
+              <p class="hint">用你的${TOWERS[myMatch.type].name}（${slotLabel(myMatch.slot)}）和他的${def.name}合体：
+              结果归你；他被吞的那座按 70% 折成共享金币，并获得本局商店 9 折（协锻）。对方要在 30 秒内同意。</p>
+              <button class="btn" data-act="requestFuse" data-arg="${myMatch.id}" data-arg2="${tower.id}" ${!g.canBuild ? 'disabled' : ''}>请求融合</button>
+            </div>`
+          : '';
+
+        /** 收到的跨人融合请求（0.45.0）：谁发的、合什么、还剩几秒 */
+        const incoming = (g.fuseReq || []).filter((r) => r.state === 'pending' && r.to === g.viewPid);
+        const incomingHtml = incoming.length
+          ? incoming.map((r) => {
+              const left = Math.max(0, Math.ceil(r.until - g.time));
+              const theirType = g.towers.find((x) => x.id === r.theirId)?.type;
+              return `<div class="fuse-box recipe">
+                <div class="fuse-head">收到融合请求 <em>${left} 秒后自动拒绝</em></div>
+                <p class="hint">队友想用他的塔 + 你的${TOWERS[theirType]?.name || '塔'}
+                  融成「${TOWERS[r.recipe]?.name || r.recipe}」。同意的话你那座塔会消失，你拿 70% 金币 + 本局商店 9 折。</p>
+                <div class="fuse-list">
+                  <button class="btn primary" data-act="respondFuse" data-arg="${r.id}" data-arg2="1">同意</button>
+                  <button class="btn" data-act="respondFuse" data-arg="${r.id}" data-arg2="0">拒绝</button>
+                </div>
+              </div>`;
+            }).join('')
+          : '';
         this.el.context.innerHTML = `
           <div class="ctx-head">
             <span class="ico">${towerIcon(tower.type, 32, tower.level)}</span>
@@ -803,7 +862,7 @@ export class Hud {
             ${perks.p5 ? `<div><span>超阶（P5）</span><b>${perks.p5.desc}</b></div>` : ''}
             ${perks.p6 ? `<div><span>终极（P6）</span><b>${perks.p6.desc}</b></div>` : ''}
             ${tower.fused ? `<div><span>有效阶位</span><b>P${tier}（等级 ${tower.level} + 融合 ${tower.fused}）</b></div>` : ''}
-            ${tower.level >= MAX_TOWER_LEVEL ? '<div><span>等级</span><b>已满级（传奇）</b></div>' : ''}
+            ${tower.level >= MAX_TOWER_LEVEL ? '<div><span>等级</span><b>金币升级已到顶（再往上只能融合）</b></div>' : ''}
           </div>
           <div class="ctx-foot">
             ${up !== null
@@ -812,6 +871,9 @@ export class Hud {
             <button class="btn danger" data-act="sell" data-arg="${tower.id}" ${!mine || !g.canBuild ? 'disabled' : ''}>出售（返还 ${g.sellValue(tower)} 金币）</button>
           </div>
           ${fuseHtml}
+          ${dismantleHtml}
+          ${crossFuseHtml}
+          ${incomingHtml}
           ${canMove ? '<p class="hint" style="margin-top:6px">「建筑师」：点任意空塔位把这座塔挪过去（每回合一次）</p>' : ''}
         `;
       } else if (slot >= 0) {
