@@ -449,14 +449,14 @@ async function main() {
     console.log('\n[1c] 地图选择（0.13.0）');
     {
       const mapBtns = await cdp.count('#map-pick [data-act="pick-map"]');
-      check('开始界面列出 5 张地图', mapBtns === 5, String(mapBtns));
-      check('每张地图都有按真实几何画的缩略图', (await cdp.count('#map-pick svg.map-thumb')) === 5);
-      check('每张地图都标了难度', (await cdp.count('#map-pick .map-name i')) === 5);
-      check('有规则的地图在卡片上标出规则名', (await cdp.count('#map-pick .map-rule')) === 4, String(await cdp.count('#map-pick .map-rule')));
+      check('开始界面列出 7 张地图', mapBtns === 7, String(mapBtns));
+      check('每张地图都有按真实几何画的缩略图', (await cdp.count('#map-pick svg.map-thumb')) === 7);
+      check('每张地图都标了难度', (await cdp.count('#map-pick .map-name i')) === 7);
+      check('有规则的地图在卡片上标出规则名', (await cdp.count('#map-pick .map-rule')) === 6, String(await cdp.count('#map-pick .map-rule')));
       check('默认选中标准单路', (await cdp.eval(`!!document.querySelector('#map-pick [data-arg="standard"].on')`)) === true);
-      // 缩略图的路是两笔描边（路肩 + 路面），5 张图就是 10 条折线
+      // 缩略图的路是两笔描边（路肩 + 路面），7 张图就是 14 条折线
       const pts = await cdp.count('#map-pick svg.map-thumb polyline');
-      check('五张缩略图都画出了路径', pts === 10, String(pts));
+      check('七张缩略图都画出了路径', pts === 14, String(pts));
       await cdp.clickEl('#map-pick [data-arg="serpent"]');
       await sleep(220);
       check('点「蛇径」后选中态切过去', (await cdp.eval(`!!document.querySelector('#map-pick [data-arg="serpent"].on')`)) === true);
@@ -1475,7 +1475,7 @@ async function main() {
       check(
         '回主菜单后能重新选英雄 / 地图 / 模式',
         (await cdp.count('#hero-pick [data-act="pick-hero"]')) === 3 &&
-          (await cdp.count('#map-pick [data-act="pick-map"]')) === 5 &&
+          (await cdp.count('#map-pick [data-act="pick-map"]')) === 7 &&
           (await cdp.count('#mode-pick [data-act="pick-mode"]')) === 3,
       );
       // 换图 + 换英雄再开一局：证明「回主菜单」不是只把浮层关掉而已

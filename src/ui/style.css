@@ -719,10 +719,24 @@ html, body {
   padding: 26px 30px;
   max-width: 460px;
   width: 100%;
+  /* 0.34.0：地图涨到 7 张之后开始界面比 900px 高的窗口还高，
+     底部「单机开始」会被挤出屏幕 —— 所以整张 sheet 允许内部滚动，
+     并把操作行做成 sticky（按钮永远够得着）。 */
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
   text-align: center;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
 }
 .sheet.wide { max-width: 920px; }
+/* 开始界面的操作行（开始 / 联机 / 成长）：滚到哪儿都贴在底部。
+   底色必须**不透明**——用渐变会让下面的地图卡透上来，看起来像按钮压住了卡。 */
+.start-sheet .start-actions {
+  position: sticky;
+  bottom: -6px;
+  padding: 10px 0 4px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
 .sheet h1 { margin: 0 0 4px; font-size: 22px; font-weight: 500; }
 .sheet h2 { margin: 0 0 16px; font-size: 15px; font-weight: 500; }
 .sheet .sub { margin: 0 0 16px; color: var(--text-hint); }
@@ -732,8 +746,11 @@ html, body {
   margin: 0 0 20px;
   padding-left: 18px;
   color: var(--text-soft);
+  /* 0.34.0：地图涨到 7 张后开始界面变高，宽屏上把玩法说明排成两列，省下约 100px */
+  column-count: 2;
+  column-gap: 22px;
 }
-.rules li { margin-bottom: 4px; }
+.rules li { margin-bottom: 4px; break-inside: avoid; }
 .rules b {
   display: inline-block;
   padding: 0 5px;
@@ -1263,13 +1280,17 @@ html, body {
   display: flex;
   gap: 8px;
   justify-content: center;
+  /* 0.34.0：地图涨到 7 张，一行放不下，必须允许换行（第二行居中） */
+  flex-wrap: wrap;
   margin: 12px 0 4px;
 }
 .map-pick {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  width: 148px;
+  /* 一行 4 张（660 的 sheet 里），7 张就是 4 + 3 */
+  width: calc(25% - 6px);
+  min-width: 128px;
   padding: 7px 7px 8px;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -1285,7 +1306,8 @@ html, body {
 .map-pick .map-thumb {
   display: block;
   width: 100%;
-  height: auto;
+  /* 固定高度而不是 auto：7 张图两行，缩略图按比例撑高会把开始按钮挤出屏幕 */
+  height: 62px;
   border-radius: 6px;
   background: #e9f0da;
 }

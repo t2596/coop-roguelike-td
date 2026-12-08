@@ -14,7 +14,7 @@
 //   · 塔会转向目标并在开火时后坐；怪物有冰冻 / 中毒 / 灼烧的外观
 //   本层可以用 Math.random（纯表现，不影响 sim 的确定性）。
 
-import { TOWERS, MONSTERS, COMMANDER_RADIUS, MELEE_RADIUS, PLAYER_COLORS } from '../sim/config.js';
+import { TOWERS, MONSTERS, COMMANDER_RADIUS, MELEE_RADIUS, PLAYER_COLORS, MAP_RULES } from '../sim/config.js';
 import { makeRng } from '../sim/rng.js';
 import { SPRITES, drawSprite } from './art.js';
 
@@ -998,6 +998,9 @@ export class Renderer {
     this.drawBase(ctx, game, now);
     this.drawZones(ctx, game, now);
     this.drawSlots(ctx, game);
+    // 地图规则的光 / 门画在塔与怪之下（0.34.0）：它们是「地面上的东西」，
+    // 画在上面会盖住塔和怪，看起来像 UI 而不是场景。
+    this.drawMapRules(ctx, game, now);
     this.drawRanges(ctx, game);
     this.drawTowers(ctx, game, now);
     this.drawMonsters(ctx, game, dt, now);
@@ -1225,6 +1228,93 @@ export class Renderer {
     }
   }
 
+  /**
+   * 地图规则的「看得见」部分（0.34.0）：
+   *   · **迷雾**：英雄与每座辅助塔脚下画一圈暖光 + 虚线范围圈 —— 玩家必须一眼看出「灯照到哪」
+   *   · **传送门**：在路径 40% / 65% 处画两座门（紫环 + 转动的刻度 + 一道流动的连线）
+   *
+   * 纯表现层：判定全在 sim（`isLit` / `gatePassed`），这里只负责让玩家看懂，
+   * **绝不要在这里自己算「谁被照亮」** —— 两边算法一分叉，玩家就会对着看不见的怪空放技能。
+   */
+  drawMapRules(ctx, game, now) {
+    const rules = game.map.rules || [];
+    if (rules.includes('fog')) {
+      const R = MAP_RULES.fog.heroLight;
+      const light = (x, y, r) => {
+        const g = ctx.createRadialGradient(x, y, r * 0.12, x, y, r);
+        g.addColorStop(0, 'rgba(255,246,214,0.30)');
+        g.addColorStop(0.7, 'rgba(255,246,214,0.14)');
+        g.addColorStop(1, 'rgba(255,246,214,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, TAU);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, TAU);
+        ctx.setLineDash([6, 8]);
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = 'rgba(255,250,226,0.7)';
+        ctx.stroke();
+        ctx.setLineDash([]);
+      };
+      for (const p of game.players) {
+        if (p.hero.dead) continue;
+        light(p.hero.x, p.hero.y, R);
+      }
+      for (const t of game.towers) {
+        if (t.type !== 'support' || game.time < t.stunUntil) continue;
+        light(t.x, t.y, game.towerStats(t).range);
+      }
+    }
+    if (rules.includes('portal')) {
+      const { from, to } = MAP_RULES.portal;
+      for (const lane of game.map.lanes) {
+        [from, to].forEach((frac, i) => {
+          const p = game.map.pointAt(lane.id, lane.pathLen * frac);
+          // 门环：外层暗衬底 + 紫色环 + 转动的刻度
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 20, 0, TAU);
+          ctx.fillStyle = 'rgba(83,74,183,0.16)';
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 19, 0, TAU);
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = 'rgba(20,24,14,0.25)';
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 19, 0, TAU);
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = i === 0 ? '#7F77DD' : '#B08BE8';
+          ctx.stroke();
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(now * (i === 0 ? 1.1 : -1.1));
+          ctx.setLineDash([5, 9]);
+          ctx.beginPath();
+          ctx.arc(0, 0, 13, 0, TAU);
+          ctx.lineWidth = 2.4;
+          ctx.strokeStyle = i === 0 ? '#B08BE8' : '#D9C6F5';
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+        });
+        // 门前 → 门后：一道淡淡的流动虚线，说明「怪会从这里被送过去」
+        const a = game.map.pointAt(lane.id, lane.pathLen * from);
+        const b = game.map.pointAt(lane.id, lane.pathLen * to);
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.setLineDash([3, 10]);
+        ctx.lineDashOffset = -now * 26;
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(127,119,221,0.55)';
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.lineDashOffset = 0;
+      }
+    }
+  }
+
   /** 选中塔位 / 塔时显示射程圈 */
   drawRanges(ctx, game) {
     const v = this.view;
@@ -1430,12 +1520,21 @@ export class Renderer {
       const grow = age < 0.35 ? 0.45 + 0.55 * (age / 0.35) : 1;
 
       const sprite = SPRITES[`m_${m.type}`];
+      /**
+       * 迷雾规则（0.34.0）：没被照亮的**地面怪**压暗 + 缩一点，读作「在雾里，打不着」。
+       * 它必须和「能打到 / 打不到」一一对应，否则玩家会对着看不见的怪空放技能。
+       * 判定直接问 sim（`game.isLit`）——渲染层不自己算光源，避免两边不一致。
+       */
+      const dark = game.hasRule && game.hasRule('fog') && !game.isLit(m);
+      const darkAlpha = MAP_RULES.fog?.darkAlpha ?? 0.42;
+      if (dark) ctx.globalAlpha = darkAlpha;
       drawSprite(ctx, sprite, p.x + jitter, p.y + yOff, {
         flip,
         phase: stunned ? 0 : now + m.id * 0.37,
-        scale: grow,
-        palette: { main: def.color },
+        scale: grow * (dark ? 0.92 : 1),
+        palette: { main: dark ? '#6E6A62' : def.color },
       });
+      if (dark) ctx.globalAlpha = 1;
 
       /**
        * Boss 的「要放招了」预告（0.30.0）：

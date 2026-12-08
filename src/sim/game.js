@@ -2117,6 +2117,8 @@ export class Game {
       controlImmune: false,
       /** 税关规则（0.34.0）：这只怪是否已经交过路费（每只只收一次） */
       tollPaid: false,
+      /** 传送门规则（0.34.0）：是否已经穿过那道门（每只只触发一次） */
+      gatePassed: false,
       /** 传送陷阱的免疫到期时间（0.17.0）：见 fireTrap 的防锁怪注释 */
       warpImmuneUntil: 0,
       traits: traits ? [...traits] : [],
@@ -2149,6 +2151,55 @@ export class Game {
    * 否则塔会优先打路更长的那一路（CHANGELOG 0.5.0 留下的待办，阶段三已修）。
    * 单路下 pathLen 是常数，排序结果与旧实现完全一致。
    */
+  /**
+   * 某只怪是否「被照明」（0.34.0 迷雾规则）。
+   *
+   * 光源只有两种：**活着的英雄周围 200px** 与**辅助塔的光环范围**（不分主人 —— 灯是全队的）。
+   * 飞行怪永远算看得见（它们在天上，雾在地面）。
+   * 没有这条规则时恒返回 true，所以标准局 / 其它图的索敌一行都不用改。
+   */
+  isLit(m) {
+    if (!this.hasRule('fog')) return true;
+    if (m.flying) return true;
+    const r = MAP_RULES.fog.heroLight;
+    for (const p of this.players) {
+      const h = p.hero;
+      if (h.dead) continue;
+      if (dist2(h.x, h.y, m.x, m.y) <= r * r) return true;
+    }
+    for (const t of this.towers) {
+      if (t.type !== 'support') continue;
+      // 被震晕的辅助塔不发光：这是「震地」在迷雾图上的额外价值，也让状态一致
+      if (this.time < t.stunUntil) continue;
+      const st = this.towerStats(t);
+      if (dist2(t.x, t.y, m.x, m.y) <= st.range * st.range) return true;
+    }
+    return false;
+  }
+
+  /**
+   * 塔的索敌（0.34.0 迷雾规则）：与 `findTarget` 同源，但额外要求目标「被照明」。
+   * **只有塔需要照明** —— 英雄自己就是光源，所以技能索敌仍然走 `findTarget`。
+   */
+  findTowerTarget(x, y, range, canHitFlying, exclude = null) {
+    if (!this.hasRule('fog')) return this.findTarget(x, y, range, canHitFlying, exclude);
+    const r2 = range * range;
+    let best = null;
+    let bestProg = -1;
+    for (const m of this.monsters) {
+      if (m.dead || m === exclude) continue;
+      if (m.flying && !canHitFlying) continue;
+      if (!this.isLit(m)) continue;
+      if (dist2(x, y, m.x, m.y) > r2) continue;
+      const prog = m.dist / this.map.lanes[m.lane].pathLen;
+      if (prog > bestProg) {
+        best = m;
+        bestProg = prog;
+      }
+    }
+    return best;
+  }
+
   findTarget(x, y, range, canHitFlying, exclude = null) {
     const r2 = range * range;
     let best = null;
@@ -2170,13 +2221,15 @@ export class Game {
    * 距某点最近、且不在 exclude 里的敌人（电磁塔的电弧跳跃用，0.17.0）。
    * 与 findTarget 的区别：findTarget 挑「离基地最近」的，电弧跳跃要挑「离上一个目标最近」的。
    */
-  nearestMonster(from, exclude, radius, canHitFlying) {
+  nearestMonster(from, exclude, radius, canHitFlying, needLight = false) {
     const r2 = radius * radius;
     let best = null;
     let bestD = Infinity;
     for (const m of this.monsters) {
       if (m.dead || exclude.includes(m)) continue;
       if (m.flying && !canHitFlying) continue;
+      // 迷雾规则（0.34.0）：电弧的每一跳也要有照明，否则 EMP 会变成这张图的免费解法
+      if (needLight && !this.isLit(m)) continue;
       const d = dist2(m.x, m.y, from.x, from.y);
       if (d > r2 || d >= bestD) continue;
       bestD = d;
@@ -2585,7 +2638,7 @@ export class Game {
         continue;
       }
 
-      const target = this.findTarget(t.x, t.y, st.range, def.canHitFlying);
+      const target = this.findTowerTarget(t.x, t.y, st.range, def.canHitFlying);
       if (!target) {
         t.cd = 0;
         continue;
@@ -2603,7 +2656,7 @@ export class Game {
     if (t.type === 'arrow') {
       const targets = [target];
       if (mt.arrowDouble) {
-        const second = this.findTarget(t.x, t.y, st.range, def.canHitFlying, target);
+        const second = this.findTowerTarget(t.x, t.y, st.range, def.canHitFlying, target);
         if (second) targets.push(second);
       }
       for (const tg of targets) {
@@ -2644,7 +2697,7 @@ export class Game {
       // 否则第一个目标被电死之后，跳跃就断在「已经死掉的点」上。
       const chained = [target];
       for (let i = 1; i < st.chain; i++) {
-        const next = this.nearestMonster(chained[i - 1], chained, st.jumpR, def.canHitFlying);
+        const next = this.nearestMonster(chained[i - 1], chained, st.jumpR, def.canHitFlying, true);
         if (!next) break;
         chained.push(next);
       }
@@ -2734,6 +2787,14 @@ export class Game {
       const x0 = m.x;
       const y0 = m.y;
       m.dist = Math.max(0, m.dist - back);
+      /**
+       * 传送门规则（0.34.0）：**推回不跨门**。
+       * 已经过门的怪被推回时停在 40% 处 —— 否则它会回到门前、再被瞬移一次，
+       * 等于用陷阱给这只怪无限续命（和 `TRAP_IMMUNE` 想防的是同一类死循环）。
+       */
+      if (this.hasRule('portal') && m.gatePassed) {
+        m.dist = Math.max(m.dist, pathLen * MAP_RULES.portal.from);
+      }
       const p = this.map.pointAt(m.lane, m.dist);
       m.x = p.x;
       m.y = p.y;
@@ -2989,6 +3050,19 @@ export class Game {
         m.dist += m.speed * f * DT;
       }
       const lane = this.map.lanes[m.lane];
+      /**
+       * 传送门（0.34.0，§10.6）：走到 40% 处被瞬移到 65%，跳过中间 25%。
+       *
+       * 只改 `dist`（坐标在下面统一按 dist 重算），并且**每只怪只触发一次**（`gatePassed`）——
+       * 否则被陷阱推回门外之后会反复传送，变成一台「无限续命机」。
+       */
+      if (this.hasRule('portal') && !m.gatePassed && m.dist >= lane.pathLen * MAP_RULES.portal.from) {
+        m.gatePassed = true;
+        const from = { x: m.x, y: m.y };
+        m.dist = lane.pathLen * MAP_RULES.portal.to;
+        const to = this.map.pointAt(m.lane, m.dist);
+        this.emit({ t: 'warp', x: from.x, y: from.y, tx: to.x, ty: to.y, gate: true });
+      }
       /**
        * 税关（0.34.0，§10.6）：路径中段收一次费。
        *

@@ -1682,7 +1682,7 @@ section('地图（数据驱动，CHANGELOG 0.5.0）');
   ok('塔位与路径最小间距 > 40', minD > 40, `最小间距 ${minD.toFixed(1)}`);
 
   // —— 多地图（0.13.0）：每张可选地图都要过同一套几何体检 ——
-  ok('可选地图顺序：标准 → 蛇径 → 交叉口 → 隘口 → 沼泽', MAP_ORDER.join(',') === 'standard,serpent,crossroads,gauntlet,swamp', MAP_ORDER.join(','));
+  ok('可选地图顺序：标准 → 蛇径 → 交叉口 → 隘口 → 沼泽 → 迷雾 → 传送门', MAP_ORDER.join(',') === 'standard,serpent,crossroads,gauntlet,swamp,fog,portal', MAP_ORDER.join(','));
   ok('MAP_ORDER 只列可选地图（plus 是模式专用，不算）', MAP_ORDER.length === Object.keys(MAP_DEFS).length - 1 && !MAP_ORDER.includes('plus'));
   ok('Plus 有专用「两路合流」地图', !!MAP_DEFS.plus && MAP_DEFS.plus.lanes.length === 2);
   ok('每张可选地图都有名字 / 难度 / 一句话卖点', MAP_ORDER.every((id) => {
@@ -1800,6 +1800,8 @@ section('地图（数据驱动，CHANGELOG 0.5.0）');
     ok('交叉口 = 税关', createMap('crossroads').rules.join(',') === 'toll');
     ok('隘口 = 墓园', createMap('gauntlet').rules.join(',') === 'graveyard');
     ok('沼泽图 = 沼泽规则', createMap('swamp').rules.join(',') === 'swamp');
+    ok('迷雾图 = 迷雾规则', createMap('fog').rules.join(',') === 'fog');
+    ok('传送门图 = 传送门规则', createMap('portal').rules.join(',') === 'portal');
     ok('规则 id 都在 MAP_RULES 里', MAP_RULE_ORDER.every((id) => !!MAP_RULES[id]));
 
     // —— 矿坑：岩壁 → 开凿 ——
@@ -1839,6 +1841,79 @@ section('地图（数据驱动，CHANGELOG 0.5.0）');
     const std = new Game({ seed: 1 });
     near('标准局控制倍率仍是 1', std.mods.tower.controlMul, 1);
 
+    // —— 迷雾：塔只打「被照亮」的地面怪 ——
+    const fg = new Game({ seed: 1, map: 'fog' });
+    fg.wave = 1;
+    {
+      const m = fg.spawnMonster('grunt', 400);
+      // 英雄挪远 → 没照明
+      fg.hero.x = 40;
+      fg.hero.y = 40;
+      ok('迷雾：离英雄很远的怪没被照亮', fg.isLit(m) === false);
+      const t = fg.findTowerTarget(m.x, m.y, 300, true);
+      ok('迷雾：没照亮的怪不能被塔锁定', t === null, t ? `锁到了 ${t.type}` : '');
+      // 英雄走过去 → 照亮
+      fg.hero.x = m.x + 30;
+      fg.hero.y = m.y;
+      ok('迷雾：英雄走近后怪被照亮', fg.isLit(m) === true);
+      ok('迷雾：照亮后塔能锁定', fg.findTowerTarget(m.x, m.y, 300, true) === m);
+      // 飞行怪永远看得见
+      const fl = fg.spawnMonster('flyer', 400);
+      fg.hero.x = 40;
+      fg.hero.y = 40;
+      ok('迷雾：飞行怪不受照明限制', fg.isLit(fl) === true);
+      // 辅助塔也是灯
+      fg.gold = 9999;
+      const supSlot = fg.map.slots.reduce((best, s) => {
+        if (fg.towerAtSlot(s.id)) return best;
+        const d = Math.hypot(s.x - m.x, s.y - m.y);
+        return !best || d < best.d ? { id: s.id, d } : best;
+      }, null);
+      ok('迷雾：辅助塔建在怪旁边', fg.build(supSlot.id, 'support').ok);
+      ok('迷雾：辅助塔的光环也是照明', fg.isLit(m) === true);
+      // 被震晕的辅助塔不发光
+      const supTower = fg.towerAtSlot(supSlot.id);
+      supTower.stunUntil = fg.time + 3;
+      // 英雄仍在远处、辅助塔失效 → 没照明
+      fg.hero.x = 40;
+      fg.hero.y = 40;
+      ok('迷雾：被震晕的辅助塔不再照明', fg.isLit(m) === false);
+    }
+    // 标准局没有迷雾 → isLit 恒真（索敌一行没改）
+    ok('非迷雾图 isLit 恒为真', new Game({ seed: 1 }).isLit(new Game({ seed: 1 }).spawnMonster('grunt', 300)) === true);
+
+    // —— 传送门：40% → 65%，且只触发一次 ——
+    {
+      const pt = new Game({ seed: 1, map: 'portal' });
+      pt.wave = 1;
+      pt.phase = 'combat';
+      pt.spawnQueue = [];
+      const len = pt.map.lanes[0].pathLen;
+      const m = pt.spawnMonster('grunt', len * 0.399);
+      pt.tick();
+      ok('传送门：过 40% 后被标记', m.gatePassed === true);
+      near('传送门：瞬移到 65% 处', m.dist, len * 0.65, 1);
+      // 只触发一次：硬把它挪回门前，再 tick 也不会再传
+      m.dist = len * 0.2;
+      pt.tick();
+      ok('传送门：每只怪只触发一次', m.dist < len * 0.4, String(m.dist.toFixed(0)));
+    }
+    {
+      // 推回不跨门
+      const pt = new Game({ seed: 1, map: 'portal' });
+      pt.wave = 1;
+      pt.gold = 9999;
+      const len = pt.map.lanes[0].pathLen;
+      const slot = pt.map.slots[3]; // (560,200)：42% 处正好在陷阱射程内
+      pt.owned.portal_trap = 1; // 传送陷阱是解锁塔，先发一张解锁卡的「已拥有」
+      ok('传送门：陷阱能建在门后', pt.build(slot.id, 'trap').ok);
+      const trap = pt.towerAtSlot(slot.id);
+      const m = pt.spawnMonster('grunt', len * 0.42);
+      m.gatePassed = true;
+      m.warpImmuneUntil = 0;
+      pt.fireTrap(trap, pt.towerStats(trap));
+      near('传送门：推回不跨门（停在 40%）', m.dist, len * 0.4, 1);
+    }
     // —— 税关：中段收费 + 漏怪双倍 ——
     const t = new Game({ seed: 1, map: 'crossroads' });
     t.wave = 1;
