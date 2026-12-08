@@ -406,6 +406,19 @@ export const SPRITES = {
     ],
   },
 
+  /** 虚空行者的残影（0.37.0）：同一副骨架，但整只半透明紫、没有实心边缘 */
+  m_void_decoy: {
+    box: [-24, -28, 48, 52],
+    layers: [
+      { d: ell(0, 18, 17, 5), fill: 'rgba(87,71,158,0.18)' },
+      { d: 'M-15,14Q-17,-8 0,-12Q17,-8 15,14Q7,18 0,17Q-7,18 -15,14Z', fill: '@main', stroke: '@dark', sw: 1.1, anim: 'pulse', amp: 0.04, pivot: [0, 14], spd: 2 },
+      { d: ell(-15, 6, 5, 7), fill: '@dark', anim: 'bob', amp: 1, spd: 2 },
+      { d: ell(15, 6, 5, 7), fill: '@dark', anim: 'bob', amp: -1, spd: 2 },
+      { d: ell(-8, -14, 5, 4), fill: '@light' },
+      { d: ell(8, -14, 5, 4), fill: '@light' },
+    ],
+  },
+
   /** Boss 巨像：熔岩石人 */
   m_boss: {
     box: [-32, -36, 64, 60],
@@ -1317,7 +1330,7 @@ export function svgMarkup(def, o = {}) {
 
 /** 精灵分组，画廊与界面按这个顺序展示 */
 export const SPRITE_GROUPS = [
-  { name: '怪物', keys: ['m_grunt', 'm_runner', 'm_armored', 'm_resist', 'm_flyer', 'm_healer', 'm_splitter', 'm_bomber', 'm_elite', 'm_spawn', 'm_skeleton', 'm_eater', 'm_silencer', 'm_thief', 'm_shielded', 'm_boss', 'm_brood', 'm_void'] },
+  { name: '怪物', keys: ['m_grunt', 'm_runner', 'm_armored', 'm_resist', 'm_flyer', 'm_healer', 'm_splitter', 'm_bomber', 'm_elite', 'm_spawn', 'm_skeleton', 'm_eater', 'm_silencer', 'm_thief', 'm_shielded', 'm_void_decoy', 'm_boss', 'm_brood', 'm_void'] },
   { name: '英雄 / 基地', keys: ['hero', 'hero_ranger', 'hero_guardian', 'hero_dead', 'clone', 'keep', 'gate'] },
   { name: '塔（1–3 级）', keys: ['t_arrow_base', 't_arrow_top', 't_cannon_base', 't_cannon_top', 't_ice_base', 't_ice_top', 't_poison_base', 't_poison_top', 't_support_base', 't_support_top', 't_sniper_base', 't_sniper_top', 't_emp_base', 't_emp_top', 't_trap_base', 't_trap_top'] },
   { name: '地图装饰', keys: ['d_tree', 'd_pine', 'd_rock', 'd_bush', 'd_grass', 'd_flower', 'd_shroom', 'd_crystal', 'd_stump'] },

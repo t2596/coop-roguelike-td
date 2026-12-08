@@ -19,6 +19,9 @@
 // 而不是拿着「少一个字段」的副本继续跑（那种不一致最难查）。
 /**
  * 协议版本。
+ * v10（0.37.0）：Boss 阶段化（§7.5）——monsters[] 多了 phase 与 invulnUntil。
+ *   phase 决定血条上的阶段标与「P2/P3」小字，invulnUntil 决定那层金色无敌罩；
+ *   两者都是副本算不出来的（副本不 tick），所以必须随快照走。
  * v9（0.34.0）：地图规则（§10.6）——快照新增 `excavated`（矿坑规则已开凿的岩壁塔位 id）。
  *   岩壁**位置**是地图定义的属性（两边同一份 map.js），所以不用同步；只有「挖了几个」
  *   是运行时状态，必须同步，否则客户端会把已开凿的塔位画成石头、点上去报错。
@@ -33,7 +36,7 @@
  *   前两个给「出场缩放」「召唤前的卵囊发光」用，后一个给「瞬移前的塌缩预告」用。
  *   都是纯表现/预告字段，服务端仍是唯一权威，客户端只读。
  */
-export const PROTOCOL_VERSION = 9;
+export const PROTOCOL_VERSION = 10;
 
 /** 服务器逻辑帧率（tick/s），与 sim 的 DT 对应 */
 export const TICK_RATE = 20;
@@ -112,6 +115,9 @@ function packMonster(m) {
     poisonStacks: m.poisonStacks,
     poisonUntil: m.poisonUntil,
     burnUntil: m.burnUntil,
+    /** Boss 阶段化（0.37.0）：阶段与转阶段无敌，渲染层要画血条刻度 / 无敌罩 */
+    phase: m.phase ?? 1,
+    invulnUntil: m.invulnUntil ?? 0,
     traits: m.traits,
   };
 }

@@ -674,6 +674,15 @@ export const MONSTERS = {
     id: 'shielded', name: '护盾怪', hp: 110, speed: 48, bounty: 16, leak: 1, melee: 12, r: 12,
     shield: 0.3, color: '#5D8AA8',
   },
+  /**
+   * 虚空行者的残影（0.37.0 · §7.5 的 P2）：瞬移后留在原地，**吸引塔的火力**。
+   * 移动速度 0、不漏怪、无赏金 —— 它只是一个「有血量的假目标」，
+   * 血量由 `enterPhase` 按本体的 30% 覆盖（`VOID_DECOY.hpFrac`）。
+   */
+  void_decoy: {
+    id: 'void_decoy', name: '残影', hp: 100, speed: 0, bounty: 0, leak: 0, melee: 0, r: 18,
+    color: '#7F77DD',
+  },
   boss: {
     id: 'boss', name: '巨像', hp: 1600, speed: 28, bounty: 500, leak: 10, melee: 60, r: 22, boss: true,
     quakeEvery: 20, quakeDur: 3, quakeRate: 0.5, color: '#A32D2D',
@@ -703,6 +712,49 @@ export const BOSS_ORDER = ['boss', 'brood', 'void'];
 
 /** 怪物近战判定半径 */
 export const MELEE_RADIUS = 24;
+
+// ───────────────────────── Boss 阶段化（0.37.0 · 设计文档 §7.5） ─────────────────────────
+//
+// 每只 Boss 三个阶段，**按剩余生命比例**切换（66% / 33%）。
+// 设计意图：不让「一套爆发秒杀」跳过机制 —— 所以转阶段时
+//   · **清空所有 debuff**（毒 / 灼烧 / 减速 / 眩晕都归零）
+//   · **无敌 1 秒**（`invulnUntil`）
+//   · 播放一次阶段演出（`phase` 事件），玩家必须看见「它变了」。
+//
+// 字段：
+//   at[]          两个阈值（从 1 往 0 掉）
+//   p2 / p3       该阶段的附加参数（只写和 P1 不同的那几个）
+export const BOSS_PHASES = {
+  /** 巨像：P2 震地顺带震晕塔，P3 狂暴（更快 + 震地更频繁） */
+  boss: {
+    at: [0.66, 0.33],
+    p2: { towerStunCount: 2, towerStunDur: 8 },
+    p3: { speedMul: 1.5, quakeEvery: 12 },
+  },
+  /** 虫母：P2 一次召 3 只且幼虫带毒，P3 产卵（一次 6 只，但本体停 4 秒 = 破绽窗口） */
+  brood: {
+    at: [0.66, 0.33],
+    p2: { summonCount: 3, larvaPoison: { dps: 6, dur: 3 } },
+    p3: { summonCount: 6, pauseDur: 4 },
+  },
+  /** 虚空行者：P2 瞬移后留残影吸引火力，P3 免疫所有控制 + 瞬移更快 */
+  void: {
+    at: [0.66, 0.33],
+    p2: { decoy: true },
+    p3: { blinkEvery: 6, controlImmune: true },
+  },
+};
+
+/** 转阶段的无敌时长（秒） */
+export const PHASE_INVULN = 1;
+
+/** 虚空行者的残影（P2）：有血量、会吸引塔的火力，但**没有赏金、不会漏怪** */
+export const VOID_DECOY = {
+  /** 血量 = 本体最大生命的这个比例 */
+  hpFrac: 0.3,
+  /** 存活时长（秒）：不消失的话它会把火力永久吸走 */
+  dur: 12,
+};
 
 // ───────────────────────── 地图规则（0.34.0 · 设计文档 §10.6） ─────────────────────────
 //

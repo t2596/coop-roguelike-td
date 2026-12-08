@@ -65,6 +65,9 @@ import {
   SHOP_ITEMS,
   SHOP_ORDER,
   MAP_RULES,
+  BOSS_PHASES,
+  PHASE_INVULN,
+  VOID_DECOY,
   HIDDEN_MAX_RANGE,
   SHIELD,
   EATER,
@@ -298,6 +301,12 @@ function makeHero(def, spawn) {
     lastMoveAt: -99,
     /** 「守护图腾」：本波是否已用过免死 */
     totemUsed: false,
+    /**
+     * 中毒（0.37.0）：虫母 P2 的幼虫近战带毒，英雄是**全游戏第一个会中毒的单位**。
+     * 每帧在 `updateHero` 里按 dps 扣血；`poisonUntil` 到期自然结束。
+     */
+    poisonDps: 0,
+    poisonUntil: 0,
     /** 「连杀奖励」：连杀计数与窗口截止时刻 */
     streak: 0,
     streakUntil: 0,
@@ -2111,6 +2120,9 @@ export class Game {
       /** 灼烧是谁挂的 */
       burnOwner: 0,
       quakeTimer: def.quakeEvery || 0,
+      /** 震地间隔 / 瞬移间隔：放在实例上，P3 才能改（0.37.0 的「狂暴 / 瞬移更快」） */
+      quakeEvery: def.quakeEvery || 0,
+      blinkEvery: def.blinkEvery || 0,
       /** 虫母的召唤计时（0.29.0）；「召唤」词条也用它（0.36.0） */
       summonTimer: def.summonEvery || 0,
       /** 召唤参数：默认来自怪物定义，「召唤」词条会覆盖（见 TRAITS.summon） */
@@ -2128,6 +2140,21 @@ export class Game {
       tollPaid: false,
       /** 传送门规则（0.34.0）：是否已经穿过那道门（每只只触发一次） */
       gatePassed: false,
+      // ─── Boss 阶段化（0.37.0 · §7.5）───
+      /** 当前阶段（1 / 2 / 3）；非 Boss 恒为 1 */
+      phase: 1,
+      /** 转阶段的无敌到期时间 */
+      invulnUntil: 0,
+      /** 基础速度：P3 狂暴要乘在它上面，不能直接改 def（def 是共享常量） */
+      baseSpeed: def.speed,
+      /** 残影的到期时间（`despawnAt` 到了就消失，不给赏金也不算漏怪） */
+      despawnAt: 0,
+      /** 虚空行者 P2：瞬移后留残影 */
+      hasDecoy: false,
+      /** 虫母 P2 的幼虫：近战带毒（打在英雄身上的 DoT） */
+      poisonTouch: null,
+      /** 虫母 P2 之后，幼虫是否带毒（母体自己的字段，召唤时传给幼虫） */
+      larvaPoison: null,
       // ─── 结构向敌人 / 行为词条（0.36.0）───
       /** 护盾（护盾怪出生自带 30%；「入盾」词条进射程时再加 20%） */
       shield: def.shield ? def.hp * hpMul * def.shield : 0,
@@ -2187,6 +2214,57 @@ export class Game {
    * 否则塔会优先打路更长的那一路（CHANGELOG 0.5.0 留下的待办，阶段三已修）。
    * 单路下 pathLen 是常数，排序结果与旧实现完全一致。
    */
+  /**
+   * Boss 阶段化（0.37.0 · §7.5）：按生命比例 66% / 33% 切三个阶段。
+   *
+   * 转阶段时**清空所有 debuff + 无敌 1 秒**：不然一套毒 / 冰冻流会在阶段边界上
+   * 「直接把下一阶段也跳过去」，机制就只剩血条了。
+   */
+  updateBossPhase(m, def) {
+    if (!def.boss) return;
+    const cfg = BOSS_PHASES[m.type];
+    if (!cfg) return;
+    const frac = m.hp / m.maxHp;
+    const want = frac <= cfg.at[1] ? 3 : frac <= cfg.at[0] ? 2 : 1;
+    if (want <= m.phase) return;
+    m.phase = want;
+    // 清 debuff
+    m.slowFactor = 0;
+    m.slowUntil = 0;
+    m.stunUntil = 0;
+    m.poisonStacks = 0;
+    m.poisonDps = 0;
+    m.poisonUntil = 0;
+    m.burnDps = 0;
+    m.burnUntil = 0;
+    m.invulnUntil = this.time + PHASE_INVULN;
+    this.emit({ t: 'phase', x: m.x, y: m.y, phase: want, bossType: m.type });
+
+    const p = cfg[want === 2 ? 'p2' : 'p3'];
+    if (!p) return;
+    if (p.speedMul) m.speed = m.baseSpeed * p.speedMul;
+    if (p.quakeEvery) m.quakeEvery = p.quakeEvery;
+    if (p.summonCount) m.summonCount = p.summonCount;
+    if (p.blinkEvery) m.blinkEvery = p.blinkEvery;
+    if (p.controlImmune) m.controlImmune = true;
+    if (p.decoy) m.hasDecoy = true;
+    if (p.larvaPoison) m.larvaPoison = p.larvaPoison;
+    if (p.pauseDur) {
+      // 虫母产卵：一次 6 只，但本体停 4 秒 —— 这是留给玩家的**破绽窗口**
+      m.stunUntil = this.time + p.pauseDur;
+      for (let i = 0; i < (m.summonCount || 4); i++) {
+        this.pendingSummons = this.pendingSummons || [];
+        this.pendingSummons.push({
+          type: m.summonType,
+          dist: Math.max(0, m.dist - 20 - i * 10),
+          lane: m.lane,
+          poison: m.larvaPoison || null,
+        });
+      }
+      this.emit({ t: 'summon', x: m.x, y: m.y, boss: true });
+    }
+  }
+
   /**
    * 某只怪是否「被照明」（0.34.0 迷雾规则）。
    *
@@ -2300,6 +2378,8 @@ export class Game {
    */
   dealDamage(m, amount, type, src, pid = this.viewPid) {
     if (m.dead || amount <= 0) return 0;
+    /** Boss 转阶段的 1 秒无敌（0.37.0）：防止爆发流把阶段机制整个跳过 */
+    if (this.time < m.invulnUntil) return 0;
     const p = this.players[pid];
     let d = amount;
     if (type !== 'true') {
@@ -2564,6 +2644,18 @@ export class Game {
       return;
     }
     const mh = p.mods.hero;
+
+    /**
+     * 英雄中毒（0.37.0，虫母 P2 的带毒幼虫）：每帧扣血，倒地照常走 `heroDown`。
+     * 放在移动之前结算，这样「毒死」和「被打死」走的是同一条倒下流程。
+     */
+    if (h.poisonUntil > this.time) {
+      h.hp -= h.poisonDps * DT;
+      if (h.hp <= 0) {
+        this.heroDown(p);
+        return;
+      }
+    }
 
     const dx = h.tx - h.x;
     const dy = h.ty - h.y;
@@ -3050,7 +3142,9 @@ export class Game {
      * **不能边遍历 monsters 边 push**：那会让新怪在这一帧里也被更新一次
      * （走一小步、被索敌、甚至当帧漏掉），行为会变得难以解释。收集完再统一生成。
      */
-    const pendingSummons = [];
+    // 转阶段（enterPhase）也会往这里 push 幼虫，所以队列挂在实例上：enterPhase 在遍历中调用，const 数组它拿不到
+    this.pendingSummons = this.pendingSummons || [];
+    const pendingSummons = this.pendingSummons;
 
     // 「狂暴」词条：带该词条的怪物给周围敌人加速（先收集，避免循环里反复扫）
     const hasteSrc = this.monsters.filter((m) => !m.dead && m.traits.includes('frenzy_aura'));
@@ -3072,6 +3166,19 @@ export class Game {
       }
       if (m.regen) m.hp = Math.min(m.maxHp, m.hp + m.maxHp * m.regen * DT);
 
+      /**
+       * Boss 阶段化（0.37.0）：先判阶段再跑它的机制 —— 这样转阶段当帧就生效，
+       * 而且清 debuff 时不会把这一帧刚施加的毒又算一遍。
+       */
+      this.updateBossPhase(m, def);
+
+      /** 残影到期（0.37.0）：直接消失，不给赏金、不算漏怪 */
+      if (m.despawnAt && this.time >= m.despawnAt) {
+        m.dead = true;
+        this.emit({ t: 'decoyFade', x: m.x, y: m.y });
+        continue;
+      }
+
       // 治疗光环
       if (def.heal) {
         const r2 = def.healRadius * def.healRadius;
@@ -3083,15 +3190,29 @@ export class Game {
       }
 
       // Boss 震地
-      if (def.quakeEvery) {
+      if (m.quakeEvery) {
         m.quakeTimer -= DT;
         if (m.quakeTimer <= 0) {
-          m.quakeTimer = def.quakeEvery;
+          m.quakeTimer = m.quakeEvery;
           for (const t of this.towers) {
-            t.quakeUntil = this.time + def.quakeDur;
-            t.quakeRate = def.quakeRate;
+            t.quakeUntil = this.time + (def.quakeDur || 0);
+            t.quakeRate = def.quakeRate || 0.5;
           }
           this.emit({ t: 'quake', x: m.x, y: m.y });
+          /**
+           * 巨像 P2（0.37.0）：震地时**额外**随机震晕 1–2 座塔 8 秒。
+           * 用 `this.rng` 而不是 Math.random —— 联机 / 回放必须一致。
+           */
+          if (m.phase >= 2 && BOSS_PHASES.boss.p2) {
+            const p2 = BOSS_PHASES.boss.p2;
+            const n = 1 + Math.floor(this.rng.next() * p2.towerStunCount);
+            const pool = this.towers.slice();
+            for (let i = 0; i < n && pool.length; i++) {
+              const t = pool.splice(Math.floor(this.rng.next() * pool.length), 1)[0];
+              t.stunUntil = Math.max(t.stunUntil, this.time + p2.towerStunDur);
+              this.emit({ t: 'silence', x: t.x, y: t.y, crushed: true });
+            }
+          }
         }
       }
 
@@ -3111,6 +3232,8 @@ export class Game {
               // 但刚出生时不会凭空糊在基地脸上
               dist: Math.max(0, m.dist - 20 - i * 10),
               lane: m.lane,
+              // 虫母 P2 的幼虫带毒（0.37.0）
+              poison: m.larvaPoison || null,
             });
           }
           this.emit({ t: 'summon', x: m.x, y: m.y, boss: !!def.boss });
@@ -3187,14 +3310,14 @@ export class Game {
 
       // 虚空行者：定期向前瞬移一段（0.29.0）。
       // 只改 dist，位置在这一帧末尾统一按 dist 重算 —— 免得出现「画在旧位置、判定在新位置」。
-      if (def.blinkEvery) {
+      if (m.blinkEvery) {
         m.blinkTimer -= DT;
         if (m.blinkTimer <= 0) {
-          m.blinkTimer = def.blinkEvery;
+          m.blinkTimer = m.blinkEvery;
           const len = this.map.lanes[m.lane].pathLen;
           const from = { x: m.x, y: m.y };
           const d0 = m.dist;
-          m.dist = Math.min(len * 0.99, m.dist + len * def.blinkPct);
+          m.dist = Math.min(len * 0.99, m.dist + len * (def.blinkPct || 0.15));
           const to = this.map.pointAt(m.lane, m.dist);
           // 残影采样点（0.30.0）：沿**路径**插值，不是直线 —— 地图是蛇形的，
           // 直线插值会让残影从草地中间穿过去，看着像瞬移到了地图外。
@@ -3204,6 +3327,16 @@ export class Game {
             trail.push({ x: q.x, y: q.y });
           }
           this.emit({ t: 'blink', x: from.x, y: from.y, tx: to.x, ty: to.y, trail });
+          /**
+           * 虚空行者 P2（0.37.0）：瞬移后**在起跳点留一个残影**（30% 血量，会吸引塔的火力）。
+           * 它 12 秒后自己消散，所以「打残影」只是浪费输出窗口，不是永久惩罚。
+           */
+          if (m.hasDecoy) {
+            const d = this.spawnMonster('void_decoy', d0, 1, m.lane);
+            d.hp = d.maxHp = Math.max(1, m.maxHp * VOID_DECOY.hpFrac);
+            d.despawnAt = this.time + VOID_DECOY.dur;
+            this.emit({ t: 'decoy', x: d.x, y: d.y });
+          }
         }
       }
 
@@ -3216,6 +3349,11 @@ export class Game {
           if (dist2(m.x, m.y, h.x, h.y) > meleeR2) continue;
           h.hp -= m.melee * DT * p.mods.hero.dmgTakenMul;
           h.lastHitAt = this.time;
+          /** 带毒幼虫（0.37.0）：近战同时给英雄挂一层 DoT */
+          if (m.poisonTouch) {
+            h.poisonDps = Math.max(h.poisonDps, m.poisonTouch.dps);
+            h.poisonUntil = Math.max(h.poisonUntil, this.time + m.poisonTouch.dur);
+          }
           if (h.hp <= 0) {
             this.heroDown(p);
             // 「守护图腾」免死时英雄没死，不能中断循环
@@ -3330,7 +3468,10 @@ export class Game {
     // 每只补一个 `hatch` 事件（0.30.0）：蛋壳破开的碎光，让「凭空出现」变成「刚孵出来」。
     for (const s of pendingSummons) {
       const m = this.spawnMonster(s.type, s.dist, 1, s.lane);
+      // 虫母 P2 的幼虫带毒（0.37.0）：近战打到英雄时给一层 DoT
+      if (s.poison) m.poisonTouch = s.poison;
       this.emit({ t: 'hatch', x: m.x, y: m.y });
     }
+    this.pendingSummons = [];
   }
 }

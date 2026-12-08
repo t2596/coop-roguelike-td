@@ -478,7 +478,7 @@ section('大招与自动施放（0.14.0）');
   }
 
   // —— 协议 v4：开关要能被客户端发出来、也要能同步回来 ——
-  ok('协议版本 9', PROTOCOL_VERSION === 9, String(PROTOCOL_VERSION));
+  ok('协议版本 10', PROTOCOL_VERSION === 10, String(PROTOCOL_VERSION));
   ok('setAutoCast 在指令白名单里', COMMANDS.setAutoCast === 1);
   {
     const d = new Game({ seed: 1 });
@@ -2309,6 +2309,106 @@ section('结构向敌人与行为词条');
       '四只结构向怪的精灵都在画廊里',
       ['m_eater', 'm_silencer', 'm_thief', 'm_shielded'].every((k) => !!SPRITES[k]),
     );
+  }
+}
+
+// ───────────────────────── Boss 阶段化（0.37.0 · §7.5） ─────────────────────────
+section('Boss 阶段化');
+{
+  {
+    // 巨像：P2 震地顺带震晕塔，P3 狂暴
+    const g = new Game({ seed: 1, boss: 'boss' });
+    g.wave = 10;
+    g.phase = 'combat';
+    g.spawnQueue = [];
+    const m = g.spawnMonster('boss', 300);
+    ok('巨像 P1', m.phase === 1);
+    m.poisonStacks = 3;
+    m.slowFactor = 0.5;
+    m.slowUntil = g.time + 5;
+    m.hp = m.maxHp * 0.6;
+    g.updateBossPhase(m, MONSTERS.boss);
+    ok('掉到 60% 进 P2', m.phase === 2);
+    ok('转阶段无敌 1 秒', m.invulnUntil >= g.time + 0.9);
+    ok('转阶段清空 debuff（毒 / 减速）', m.poisonStacks === 0 && m.slowFactor === 0 && m.slowUntil === 0);
+    near('无敌期间伤害为 0', g.dealDamage(m, 999, 'true', 'tower', 0), 0);
+    g.time += 1.1;
+    ok('无敌结束后可以打', g.dealDamage(m, 10, 'true', 'tower', 0) > 0);
+    m.hp = m.maxHp * 0.3;
+    g.updateBossPhase(m, MONSTERS.boss);
+    ok('掉到 30% 进 P3', m.phase === 3);
+    near('P3 巨像移速 ×1.5', m.speed, m.baseSpeed * 1.5);
+    ok('P3 震地间隔 20s → 12s', m.quakeEvery === 12);
+    // P2 震地会额外震晕 1–2 座塔
+    const g2 = new Game({ seed: 1, boss: 'boss' });
+    g2.wave = 10;
+    g2.phase = 'combat';
+    g2.spawnQueue = [];
+    g2.gold = 99999;
+    g2.build(0, 'arrow');
+    g2.build(1, 'arrow');
+    const b2 = g2.spawnMonster('boss', 300);
+    b2.hp = b2.maxHp * 0.5;
+    g2.updateBossPhase(b2, MONSTERS.boss);
+    g2.time += 2; // 跳过无敌（不影响塔）
+    b2.quakeTimer = 0.01;
+    g2.tick();
+    ok(
+      '巨像 P2：震地额外震晕塔（8 秒）',
+      g2.towers.some((t) => t.stunUntil > g2.time),
+      g2.towers.map((t) => (t.stunUntil - g2.time).toFixed(1)).join(','),
+    );
+  }
+  {
+    // 虫母：P2 召 3 只且带毒，P3 产卵 6 只但本体停 4 秒
+    const g = new Game({ seed: 1, boss: 'brood' });
+    g.wave = 10;
+    g.phase = 'combat';
+    g.spawnQueue = [];
+    const b = g.spawnMonster('brood', 300);
+    ok('虫母 P1 一次召 2 只', b.summonCount === 2);
+    b.hp = b.maxHp * 0.6;
+    g.updateBossPhase(b, MONSTERS.brood);
+    ok('P2 一次召 3 只', b.summonCount === 3);
+    ok('P2 之后幼虫带毒', !!b.larvaPoison && b.larvaPoison.dps > 0);
+    b.hp = b.maxHp * 0.3;
+    g.updateBossPhase(b, MONSTERS.brood);
+    ok('P3 一次召 6 只', b.summonCount === 6);
+    ok('P3 本体停 4 秒（破绽窗口）', b.stunUntil >= g.time + 3.9, String(b.stunUntil - g.time));
+    // 产卵立刻生效：tick 一帧之后场上应多出带毒幼虫
+    const before = g.monsters.filter((x) => x.type === 'spawn').length;
+    g.tick();
+    const larvae = g.monsters.filter((x) => x.type === 'spawn' && x.poisonTouch);
+    ok('P3 产卵：幼虫带毒进场', larvae.length > 0, `${before} → ${larvae.length}`);
+  }
+  {
+    // 虚空行者：P2 瞬移留残影，P3 免疫控制 + 瞬移更快
+    const g = new Game({ seed: 1, boss: 'void' });
+    g.wave = 10;
+    g.phase = 'combat';
+    g.spawnQueue = [];
+    const v = g.spawnMonster('void', 300);
+    v.hp = v.maxHp * 0.6;
+    g.updateBossPhase(v, MONSTERS.void);
+    ok('虚空 P2 会留残影', v.hasDecoy === true);
+    v.blinkTimer = 0.01;
+    g.tick();
+    const decoys = g.monsters.filter((x) => x.type === 'void_decoy');
+    ok('虚空 P2：瞬移后出现残影', decoys.length === 1, String(decoys.length));
+    if (decoys.length) {
+      near('残影血量 = 本体 30%', decoys[0].maxHp, v.maxHp * 0.3, 1);
+      ok('残影没有赏金、也不会漏怪', decoys[0].bounty === 0 && decoys[0].leak === 0);
+      decoys[0].despawnAt = g.time - 1;
+      g.tick();
+      ok('残影会自己消散（不是永久吸火力）', !g.monsters.some((x) => x.type === 'void_decoy' && !x.dead));
+    }
+    v.hp = v.maxHp * 0.3;
+    g.updateBossPhase(v, MONSTERS.void);
+    ok('虚空 P3 免疫所有控制', v.controlImmune === true);
+    ok('虚空 P3 瞬移间隔 10s → 6s', v.blinkEvery === 6);
+    // 「免疫所有控制」也要挡住减速
+    g.applySlow(v, 0.5, 3);
+    ok('虚空 P3：减速对它无效', v.slowFactor === 0);
   }
 }
 

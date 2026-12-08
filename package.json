@@ -1,6 +1,6 @@
 {
   "name": "coop-roguelike-td",
-  "version": "0.36.0",
+  "version": "0.37.0",
   "private": true,
   "type": "module",
   "description": "零依赖的网页联机肉鸽塔防：Canvas 2D + 原生 ES Module，1-4 人合作 / 58 张卡 / 4 张地图 / 3 种模式",

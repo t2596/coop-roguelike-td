@@ -272,6 +272,9 @@ docs/CHANGELOG.md       改动记录（append-only）
 | 税关 toll | 怪走到路径 50% 处收一次费（普通 2 / 精英 20 / Boss 0，`m.tollPaid` **每只只收一次**），漏怪扣 `leakMul`（2）倍血。改 `MAP_RULES.toll` 的数值即可 |
 | 沼泽 swamp | 只改 `mods.tower`：`controlMul`（减速比例 / 眩晕与冻结时长**乘**它）与 `poisonDmgMul`。`applySlow` 是先加羁绊再乘规则，`applyStun` **不砍英雄的 `bash`** |
 | 墓园 graveyard | `killMonster` 末尾：地面怪 30% 在 `pathLen × 0.85` 处 `spawnMonster('skeleton')`，再把 `hp = maxHp = 原怪 maxHp × 0.4`、`bounty = 0`。**骷髅不再复活、Boss 不复活、飞行怪不复活**。新怪物必须有 `m_skeleton` 精灵 |
+| Boss 阶段化（0.37.0） | `BOSS_PHASES`（每只 3 段，阈值 **66% / 33%**）。`game.updateBossPhase()` 在 `updateMonsters` 每帧检查；转阶段：**清空全部 debuff + 无敌 `PHASE_INVULN`（1 秒）** + `phase` 事件（画冲击波与「第二阶段 / 狂暴」）。P2/P3 的附加参数（震晕塔 / 召唤数 / 瞬移间隔 / 免控 / 残影 / 停 4 秒）都在 `[p2]/[p3]` 里。⚠️ `quakeEvery / blinkEvery / summonCount` 必须放在**怪物实例**上（P3 要改），不能读 `def` |
+| 虚空残影 void_decoy | P2 瞬移后在起跳点生成一只 `void_decoy`：血量 = 本体 30%、速度 0、**无赏金不漏怪**、`despawnAt` 12 秒后自己消散。塔会正常锁定它（这就是「吸引火力」） |
+| 英雄中毒 | `p.hero.poisonDps / poisonUntil`（0.37.0，虫母 P2 的幼虫）。近战时幼虫给英雄挂 DoT，`updateHero` 每帧扣血、毒死走 `heroDown` |
 | 迷雾 fog | `game.isLit(m)`：活着的英雄 200px / 任意辅助塔的光环半径（**不分主人**）/ 飞行怪恒真。塔索敌走 `findTowerTarget()`（**只有塔用**，英雄技能仍用 `findTarget`）；EMP 电弧每跳也要照明；陷阱与炮塔溅射不受限。渲染：灯光圈 + 没照亮的怪压到 42% 不透明度 |
 | 传送门 portal | 走到 `pathLen × 0.4` 时 `dist = pathLen × 0.65`，**每只只触发一次**（`gatePassed`）；陷阱推回不跨门（`dist = max(dist, 0.4 × pathLen)`）。渲染：两座紫色门环 + 流动虚线 |
 | 黑市 / 打折卡 | 黑市 → 货架 4 格 + 解锁进阶商品（回响残页 / 龙心护符）；打折卡 → 自己买的价格 ×0.75 |
@@ -514,7 +517,15 @@ git push origin main
 **吞噬者的第一版把 balanced 打到 21.3%**（冷却 1.2 秒、不限次数 → 一次穿图吃掉半个塔阵）：
 「路过就吞」必须加次数上限，这条写进了 config 的注释。
 
-**验证状态**（2026-12-08，CHANGELOG 0.36.0）：
+**验证状态**（2026-12-08，CHANGELOG 0.37.0）：
+- `selftest.mjs` **843 项**全过（819 → +24：三只 Boss 的 P2/P3 逐条 / 转阶段清 debuff / 无敌 1 秒 / 残影 / 英雄中毒）
+- `nettest.mjs` **84 项**全过（协议升到 **v10**：monsters 带 `phase` / `invulnUntil`）
+- `e2e.mjs` **226 项**全过
+- `balance.mjs --runs 300 --fuse late`：混搭 **63.7%** / 英雄 57.3 / 塔防 51.3 / 随机 53.0 / 羁绊 54.0 / 经济 46.3
+- 单只 Boss（200 局）：巨像 67.5 / 虫母 63.0 / 虚空 67.5
+- **Boss 阶段化只改过程不改通关率**（±1.5 个点）—— 原因与取舍写在 CHANGELOG 0.37.0
+
+**验证状态（0.36.0 的历史记录）**：
 - `selftest.mjs` **819 项**全过（785 → +34：6 个行为词条 / 4 只结构向怪 / 护盾与 DoT / 美术兜底）
 - `nettest.mjs` **84 项**全过（协议仍是 v9 —— 这批全是纯 sim 字段）
 - `e2e.mjs` **226 项**全过

@@ -503,6 +503,27 @@ export class Renderer {
           this.add({ kind: 'warp', x1: e.tx, y1: e.ty, x2: e.x, y2: e.y, dur: 0.3, color: '#8D8B83' });
           this.ring(e.x, e.y, 6, 24, '#8D8B83', 2, 0.35);
           break;
+        // ── Boss 阶段化（0.37.0）──
+        case 'phase': {
+          // 转阶段：一圈冲击波 + 闪白 + 大字。**必须够显眼** —— 玩家要知道「它变了」，
+          // 否则只会觉得「明明快死了怎么突然又硬了」（那 1 秒无敌）。
+          const hue = e.phase === 3 ? '#E24B4A' : '#FAC775';
+          this.ring(e.x, e.y, 20, 120, hue, 4, 0.7);
+          this.ring(e.x, e.y, 10, 86, '#FFF1C9', 2.4, 0.55, 0.08);
+          this.flash(e.x, e.y, 60, hue, 0.24);
+          this.sparks(e.x, e.y, 10, hue, 190, 3, 0.5);
+          this.text(e.x, e.y - 46, e.phase === 3 ? '狂暴' : '第二阶段', hue, 1.5, 20);
+          this.shake = Math.max(this.shake, 10);
+          break;
+        }
+        case 'decoy':
+          // 残影出现：紫雾 + 一圈收拢的环
+          this.smoke(e.x, e.y, 6, 'rgba(127,119,221,0.55)', 34, 7, 0.5);
+          this.ring(e.x, e.y, 24, 10, '#7F77DD', 2.2, 0.45);
+          break;
+        case 'decoyFade':
+          this.ring(e.x, e.y, 18, 6, '#7F77DD', 1.6, 0.35);
+          break;
         case 'freeze':
           // 冰冻（0.32.0 加强）：冰环 + 闪白 + 雪花 + 冰碴
           this.ring(e.x, e.y, 4, (e.r ?? 16) + 10, COL.ice, 2.6, 0.36);
@@ -1458,6 +1479,29 @@ export class Renderer {
         ctx.stroke();
       }
 
+      /**
+       * 塔被压制（0.36.0 沉默者 / 0.37.0 巨像 P2 震晕）：灰环 + 三颗小星星。
+       * **没有这个提示，玩家会以为塔在「偷懒」** —— 沉默者是暗改，视觉必须补上。
+       */
+      if (game.time < (t.stunUntil || 0)) {
+        ctx.beginPath();
+        ctx.arc(x, y - 4, 20, 0, TAU);
+        ctx.setLineDash([3, 4]);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(78,107,142,0.95)';
+        ctx.stroke();
+        ctx.setLineDash([]);
+        for (let i = 0; i < 3; i++) {
+          const a = now * 2.6 + (i * TAU) / 3;
+          const sx = x + Math.cos(a) * 13;
+          const sy = y - 20 + Math.sin(a) * 5;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 1.9, 0, TAU);
+          ctx.fillStyle = '#C9F0FF';
+          ctx.fill();
+        }
+      }
+
       // 联机时用塔主配色在外圈标一下，方便分清谁的塔
       if (game.playerCount > 1) {
         ctx.beginPath();
@@ -1576,14 +1620,34 @@ export class Renderer {
        */
       const dark = game.hasRule && game.hasRule('fog') && !game.isLit(m);
       const darkAlpha = MAP_RULES.fog?.darkAlpha ?? 0.42;
+      // 残影（0.37.0）：整只半透明，读作「这不是本体」
+      const ghost = m.type === 'void_decoy';
       if (dark) ctx.globalAlpha = darkAlpha;
+      else if (ghost) ctx.globalAlpha = 0.6;
       drawSprite(ctx, sprite, p.x + jitter, p.y + yOff, {
         flip,
         phase: stunned ? 0 : now + m.id * 0.37,
         scale: grow * (dark ? 0.92 : 1),
         palette: { main: dark ? '#6E6A62' : def.color },
       });
-      if (dark) ctx.globalAlpha = 1;
+      if (dark || ghost) ctx.globalAlpha = 1;
+
+      /**
+       * 转阶段的无敌（0.37.0）：Boss 身上一层金色保护罩。
+       * 只在 1 秒内出现，所以必须够亮 —— 它是「现在打不动」的唯一提示。
+       */
+      if (def.boss && game.time < (m.invulnUntil || 0)) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y + yOff - 4, r + 12, 0, TAU);
+        ctx.strokeStyle = 'rgba(255,241,201,0.9)';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = '#FFF1C9';
+        ctx.stroke();
+        ctx.globalCompositeOperation = 'source-over';
+      }
 
       /**
        * 护盾（0.36.0）：护盾怪与「入盾」词条的泡泡。
@@ -1737,6 +1801,30 @@ export class Renderer {
       ctx.beginPath();
       ctx.roundRect(p.x - bw / 2, by, Math.max(2, bw * ratio), 3.5, 2);
       ctx.fill();
+
+      /**
+       * Boss 的阶段刻度（0.37.0）：血条上 66% / 33% 各一道竖线，
+       * 让玩家能预判「下一次转阶段还有多远」—— 阶段效果是可见的，刻度也必须是可见的。
+       */
+      if (def.boss) {
+        const at = [0.66, 0.33];
+        for (const frac of at) {
+          const x = p.x - bw / 2 + bw * frac;
+          ctx.beginPath();
+          ctx.moveTo(x, by - 0.5);
+          ctx.lineTo(x, by + 4);
+          ctx.lineWidth = 1.2;
+          ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+          ctx.stroke();
+        }
+        if (m.phase > 1) {
+          ctx.fillStyle = m.phase === 3 ? COL.hpLow : '#FAC775';
+          ctx.font = '700 9px system-ui, sans-serif';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(`P${m.phase}`, p.x + bw / 2 + 3, by + 2);
+        }
+      }
 
       // 词条标记：血条上方一排小菱形
       if (m.traits && m.traits.length) {

@@ -259,6 +259,10 @@ export class Sfx {
         case 'inherit': this.play('summon', pan); break;
         case 'steal': this.play('buy', pan); break;
         case 'reflect': this.play('hit', pan); break;
+        // Boss 转阶段（0.37.0）：一声低沉的「变阵」，和普通受击区别明显
+        case 'phase': this.play('quake', pan); break;
+        case 'decoy': this.play('blink', pan); break;
+        case 'decoyFade': this.play('blink', pan); break;
         case 'freeze': this.play('freeze', pan); break;
         case 'totem': this.play('totem', pan); break;
         case 'quake': this.play('quake', pan); break;
