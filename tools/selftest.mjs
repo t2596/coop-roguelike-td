@@ -15,6 +15,7 @@ import {
   SHOP, SHOP_ITEMS, SHOP_ORDER, META, HEROES, HERO_ORDER, MAP_RULES, MAP_RULE_ORDER,
   HIDDEN_MAX_RANGE, SHIELD, EATER, SILENCER, THIEF,
   EXAMS, EXAM_ORDER, EXAM_WAVES, EXAM_SKELETON, EXAM_COUNT_MUL,
+  MAP_BOSSES, ALL_BOSSES,
 } from '../src/sim/config.js';
 import {
   emptyProfile, loadProfile, saveProfile, normalizeProfile,
@@ -1746,13 +1747,13 @@ section('地图（数据驱动，CHANGELOG 0.5.0）');
   const SERP = createMap('serpent');
   near('蛇径路径 2840（标准局的 1.6 倍）', SERP.lanes[0].pathLen, 2840, 1);
   ok('蛇径 8 个塔位（正好 = 基础上限，没得挑）', SERP.slots.length === 8 && SERP.slots.length === ECON.baseSlotCap);
-  near('蛇径 hpMul 1.25（0.34.0 挂上矿坑规则后重扫）', SERP.hpMul, 1.25);
+  near('蛇径 hpMul 1.19（0.39.0 挂上专属 Boss 后重扫）', SERP.hpMul, 1.19);
   ok('蛇径单塔覆盖率明显高于标准局（夹在两条道之间）', avgCoverage(SERP) > avgCoverage(MAP) * 1.2, `${avgCoverage(SERP).toFixed(0)} vs ${avgCoverage(MAP).toFixed(0)}`);
 
   const CROSS = createMap('crossroads');
   near('交叉口路径 2260', CROSS.lanes[0].pathLen, 2260, 1);
   ok('交叉口 10 个塔位', CROSS.slots.length === 10);
-  near('交叉口 hpMul 0.70（0.34.0 挂上税关规则后重扫）', CROSS.hpMul, 0.7);
+  near('交叉口 hpMul 0.90（0.39.0 挂上专属 Boss 后重扫）', CROSS.hpMul, 0.9);
   {
     // 自交：路径上存在两个「弧长相差 ≥ 400」却几乎重合的采样点
     const pts = [];
@@ -2088,9 +2089,9 @@ ok('多人专用大图自带几何 hpMul（0.31.0 从 COOP.hpMul 下沉）', coo
     // 地图难度倍率真的乘进了怪物生命（不是只写在数据里）
     const hpStd = new Game({ seed: 1 }).spawnMonster('grunt').hp;
     const hpSerp = new Game({ seed: 1, map: 'serpent' }).spawnMonster('grunt').hp;
-    near('蛇径怪物生命 = 标准局 × hpMul', hpSerp / hpStd, 1.25, 1e-9);
+    near('蛇径怪物生命 = 标准局 × hpMul', hpSerp / hpStd, 1.19, 1e-9);
     const hpGaunt = new Game({ seed: 1, map: 'gauntlet' }).spawnMonster('grunt').hp;
-    near('隘口怪物生命 = 标准局 × hpMul', hpGaunt / hpStd, 0.62, 1e-9);
+    near('隘口怪物生命 = 标准局 × hpMul', hpGaunt / hpStd, 0.52, 1e-9);
   }
 }
 
@@ -2488,6 +2489,123 @@ section('波次考题');
     const normal = s.spawnMonster('grunt', 0).hp;
     const scaled = s.spawnMonster('grunt', 0, 2).hp;
     near('spawnMonster 的 hpScale 会乘在血量上', scaled / normal, 2, 1e-9);
+  }
+}
+
+// ───────────────────────── 地图专属 Boss（0.39.0 · §7.5） ─────────────────────────
+section('地图专属 Boss');
+{
+  const pairs = {
+    gauntlet: 'necromancer',
+    swamp: 'bogbeast',
+    serpent: 'burrower',
+    crossroads: 'taxman',
+    fog: 'shadow',
+    portal: 'warper',
+  };
+  ok('6 张规则图各有一个专属 Boss', Object.entries(pairs).every(([m, b]) => createMap(m).boss === b), Object.entries(pairs).map(([m]) => createMap(m).boss).join(','));
+  ok('标准局没有专属 Boss（仍按 seed 抽）', createMap('standard').boss === null);
+  ok('ALL_BOSSES 覆盖 3 只通用 + 6 只专属', ALL_BOSSES.length === 9 && MAP_BOSSES.every((b) => ALL_BOSSES.includes(b)));
+  ok('6 只专属 Boss 都在 MONSTERS 里且是 boss', MAP_BOSSES.every((b) => MONSTERS[b] && MONSTERS[b].boss));
+  {
+    const g = new Game({ seed: 1, map: 'swamp' });
+    ok('沼泽局第 10 波是沼泽巨兽', g.bossForWave(10) === 'bogbeast', g.bossForWave(10));
+    const g2 = new Game({ seed: 1 });
+    ok('标准局第 10 波仍从 BOSS_ORDER 里抽', ['boss', 'brood', 'void'].includes(g2.bossForWave(10)), g2.bossForWave(10));
+  }
+
+  // —— 死灵法师：复活尸体 ——
+  {
+    const g = new Game({ seed: 1, map: 'gauntlet' });
+    g.wave = 10;
+    g.phase = 'combat';
+    g.spawnQueue = [];
+    const boss = g.spawnMonster('necromancer', 300);
+    const corpse = g.spawnMonster('grunt', 320);
+    const corpseHp = corpse.maxHp;
+    g.dealDamage(corpse, 1e6, 'true', 'tower', 0);
+    ok('死灵法师：地面怪死亡留下尸体', g.corpses.length === 1, String(g.corpses.length));
+    boss.reviveTimer = 0.01;
+    g.tick();
+    const sk = g.monsters.find((x) => x.type === 'skeleton');
+    ok('死灵法师：12 秒后复活出骷髅', !!sk);
+    if (sk) {
+      near('复活的骷髅 = 原怪 35% 生命', sk.maxHp, corpseHp * 0.35, 0.01);
+      ok('复活的骷髅没有赏金', sk.bounty === 0);
+    }
+  }
+
+  // —— 沼泽巨兽：免疫毒 + 回血光环 ——
+  {
+    const g = new Game({ seed: 1, map: 'swamp' });
+    g.wave = 10;
+    g.phase = 'combat';
+    g.spawnQueue = [];
+    const boss = g.spawnMonster('bogbeast', 300);
+    g.applyPoison(boss, 20, 3, 4, 0);
+    ok('沼泽巨兽：免疫毒', boss.poisonStacks === 0);
+    // 先让英雄躺下：否则它会顺手把测试用的「同伴」打掉，测不出回血
+    g.hero.dead = true;
+    g.hero.reviveTimer = 9999;
+    const ally = g.spawnMonster('grunt', 310);
+    ally.hp = ally.maxHp * 0.5;
+    const before = ally.hp;
+    g.tick();
+    ok('沼泽巨兽：周围怪被回血光环治疗', ally.hp > before, `${before.toFixed(1)} → ${ally.hp.toFixed(1)}`);
+  }
+
+  // —— 钻地巨虫：直接从 30% 处钻出来 ——
+  {
+    const g = new Game({ seed: 1, map: 'serpent' });
+    g.wave = 10;
+    const len = g.map.lanes[0].pathLen;
+    const b = g.spawnMonster('burrower', 0);
+    near('钻地巨虫：出生点 = 路径 15%', b.dist, len * 0.15, 1);
+  }
+
+  // —— 收税官：漏怪加速 + 双倍扣血 ——
+  {
+    const g = new Game({ seed: 1, map: 'crossroads' });
+    g.wave = 10;
+    g.phase = 'combat';
+    g.spawnQueue = [];
+    const boss = g.spawnMonster('taxman', 100);
+    const hp0 = g.baseHp;
+    const grunt = g.spawnMonster('grunt', g.map.lanes[0].pathLen - 1);
+    g.tick();
+    ok('收税官：漏怪扣双倍血（1 点 → 2 点）', hp0 - g.baseHp >= 2, `${hp0} → ${g.baseHp}`);
+    ok('收税官：漏怪让它加速', boss.speed > boss.baseSpeed, `${boss.baseSpeed} → ${boss.speed}`);
+    ok('收税官：加速叠层记在它身上', boss.leakStacks > 0);
+    void grunt;
+  }
+
+  // —— 暗影：没被照明就锁不住 ——
+  {
+    const g = new Game({ seed: 1, map: 'fog' });
+    g.wave = 10;
+    const s = g.spawnMonster('shadow', 400);
+    g.hero.x = 40;
+    g.hero.y = 40;
+    ok('暗影：没照明时塔锁不住', g.findTowerTarget(s.x, s.y, 300, true) === null);
+    g.hero.x = s.x + 20;
+    g.hero.y = s.y;
+    ok('暗影：被照明后能锁住', g.findTowerTarget(s.x, s.y, 300, true) === s);
+  }
+
+  // —— 折跃者：把同伴一起往前传 5% ——
+  {
+    const g = new Game({ seed: 1, map: 'portal' });
+    g.wave = 10;
+    g.phase = 'combat';
+    g.spawnQueue = [];
+    const w = g.spawnMonster('warper', 300);
+    const friend = g.spawnMonster('grunt', 300);
+    friend.stunUntil = 1e9;
+    const d0 = friend.dist;
+    const len = g.map.lanes[0].pathLen;
+    w.warpTimer = 0.01;
+    g.tick();
+    near('折跃者：同伴被一起往前传 3%', friend.dist - d0, len * 0.03, 1);
   }
 }
 

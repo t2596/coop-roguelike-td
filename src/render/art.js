@@ -419,6 +419,99 @@ export const SPRITES = {
     ],
   },
 
+  // ─────────── 地图专属 Boss（0.39.0 · §7.5）───────────
+  /** 死灵法师：兜帽 + 骨杖 + 头顶的亡魂 */
+  m_necromancer: {
+    box: [-30, -40, 60, 62],
+    layers: [
+      { d: ell(0, 20, 20, 6), fill: SHADOW },
+      { d: 'M-18,20Q-20,-14 0,-24Q20,-14 18,20Q9,25 0,23Q-9,25 -18,20Z', fill: '@main', stroke: '@darker', sw: 1.6 },
+      { d: 'M-11,-6Q0,2 11,-6', stroke: '@darker', sw: 1.2 },
+      { d: ell(0, -14, 9, 9), fill: '#E8E4D6', stroke: '@darker', sw: 1.2 },
+      { d: circ(-3.4, -15, 2.4), fill: '#2A1B36' },
+      { d: circ(3.4, -15, 2.4), fill: '#2A1B36' },
+      { d: 'M-3,-10L3,-10', stroke: '#2A1B36', sw: 1.2 },
+      { d: 'M16,14L24,-24', stroke: '#8C7B5A', sw: 3 },
+      { d: circ(24, -26, 4.6), fill: '@light', stroke: '@darker', sw: 1.2, anim: 'pulse', amp: 0.12, spd: 2 },
+      { d: circ(24, -26, 2), fill: '#C9F0FF', anim: 'flicker', spd: 4 },
+    ],
+  },
+
+  /** 沼泽巨兽：一坨绿泥，身上有气泡和触须 */
+  m_bogbeast: {
+    box: [-34, -30, 68, 56],
+    layers: [
+      { d: ell(0, 22, 24, 6), fill: SHADOW },
+      { d: 'M-26,20Q-30,-6 -12,-14Q0,-22 12,-14Q30,-6 26,20Q13,26 0,24Q-13,26 -26,20Z', fill: '@main', stroke: '@darker', sw: 1.8, anim: 'pulse', amp: 0.04, pivot: [0, 20], spd: 1.6 },
+      { d: 'M-30,10Q-38,4 -34,-6', stroke: '@dark', sw: 6, anim: 'sway', amp: 0.5, pivot: [-30, 10], spd: 3 },
+      { d: 'M30,12Q38,6 34,-4', stroke: '@dark', sw: 6, anim: 'sway', amp: -0.5, pivot: [30, 12], spd: 3 },
+      { d: circ(-9, -2, 5.5), fill: '#DCEBC0', stroke: '@darker', sw: 1.1 },
+      { d: circ(9, -2, 5.5), fill: '#DCEBC0', stroke: '@darker', sw: 1.1 },
+      { d: circ(-9, -1, 2.4), fill: '#2C3A1E' },
+      { d: circ(9, -1, 2.4), fill: '#2C3A1E' },
+      { d: 'M-7,10Q0,16 7,10', stroke: '#2C3A1E', sw: 2 },
+      { d: circ(-16, 8, 3), fill: 'rgba(220,235,192,0.5)', anim: 'bob', amp: 1.2, spd: 3 },
+      { d: circ(14, 12, 2.4), fill: 'rgba(220,235,192,0.45)', anim: 'bob', amp: -1.4, spd: 4 },
+    ],
+  },
+
+  /** 钻地巨虫：分节的土黄躯体 + 大颚 */
+  m_burrower: {
+    box: [-30, -34, 60, 62],
+    layers: [
+      { d: ell(0, 24, 22, 6), fill: SHADOW },
+      { d: 'M-8,24Q-16,6 -10,-8Q-4,-16 0,-16Q6,-16 10,-8Q16,6 8,24Q0,28 -8,24Z', fill: '@main', stroke: '@darker', sw: 1.6 },
+      { d: 'M-11,4Q0,9 11,4M-12,12Q0,17 12,12M-10,0Q0,5 10,0', stroke: '@darker', sw: 1.3 },
+      { d: ell(0, -18, 13, 11), fill: '@light', stroke: '@darker', sw: 1.5 },
+      { d: 'M-9,-24L-16,-32M9,-24L16,-32', stroke: '@darker', sw: 2.6 },
+      { d: circ(-5, -19, 2.6), fill: '#3A2A12' },
+      { d: circ(5, -19, 2.6), fill: '#3A2A12' },
+      { d: 'M-6,-12Q0,-8 6,-12', stroke: '#3A2A12', sw: 1.6 },
+    ],
+  },
+
+  /** 收税官：金袍 + 胸前的税印 + 手里一杆秤 */
+  m_taxman: {
+    box: [-32, -40, 64, 62],
+    layers: [
+      { d: ell(0, 20, 20, 6), fill: SHADOW },
+      { d: 'M-18,20Q-20,-12 0,-20Q20,-12 18,20Q9,24 0,22Q-9,24 -18,20Z', fill: '@main', stroke: '@darker', sw: 1.6 },
+      { d: circ(0, 2, 7.5), fill: '#F3E3B0', stroke: '#6B5410', sw: 1.4 },
+      { d: 'M0,-4L0,8M-4,2L4,2', stroke: '#6B5410', sw: 1.4 },
+      { d: ell(0, -16, 8, 8.4), fill: '#EADFC0', stroke: '@darker', sw: 1.2 },
+      { d: circ(-3, -17, 1.9), fill: '#3A2A08' },
+      { d: circ(3, -17, 1.9), fill: '#3A2A08' },
+      { d: 'M20,12L26,-22', stroke: '#8C7B5A', sw: 2.6 },
+      { d: 'M18,-22L34,-22M26,-22L26,-16', stroke: '#8C7B5A', sw: 1.8 },
+      { d: 'M14,-22L22,-22M30,-22L38,-22', stroke: '#8C7B5A', sw: 1.4 },
+    ],
+  },
+
+  /** 暗影：一团近黑的雾，只有两点冷光 */
+  m_shadow: {
+    box: [-28, -34, 56, 58],
+    layers: [
+      { d: ell(0, 22, 18, 5), fill: 'rgba(30,26,44,0.25)' },
+      { d: 'M-20,18Q-24,-10 -10,-20Q0,-28 10,-20Q24,-10 20,18Q10,24 0,20Q-10,24 -20,18Z', fill: '@main', stroke: '#14111E', sw: 1.4, anim: 'pulse', amp: 0.05, pivot: [0, 18], spd: 2.2 },
+      { d: 'M-22,6Q-30,0 -26,-10M22,8Q30,2 26,-8', stroke: '#14111E', sw: 4, anim: 'sway', amp: 0.4, pivot: [-22, 6], spd: 2.6 },
+      { d: ell(-6, -12, 3.4, 2.4), fill: '#C9F0FF', anim: 'flicker', spd: 3 },
+      { d: ell(6, -12, 3.4, 2.4), fill: '#C9F0FF', anim: 'flicker', spd: 3.4 },
+    ],
+  },
+
+  /** 折跃者：身体外圈套着两枚反向旋转的传送环 */
+  m_warper: {
+    box: [-32, -38, 64, 62],
+    layers: [
+      { d: ell(0, 22, 18, 5), fill: SHADOW },
+      { d: 'M-14,20Q-18,-8 0,-18Q18,-8 14,20Q7,24 0,22Q-7,24 -14,20Z', fill: '@main', stroke: '@darker', sw: 1.5, anim: 'pulse', amp: 0.05, spd: 2 },
+      { d: ell(-5, -8, 3.2, 2.6), fill: '#F3E6FF', anim: 'flicker', spd: 3 },
+      { d: ell(5, -8, 3.2, 2.6), fill: '#F3E6FF', anim: 'flicker', spd: 3.6 },
+      { d: 'M-24,-4A24,24 0 0 1 24,-4', stroke: '@light', sw: 2.4, anim: 'spin', spd: 1.6, pivot: [0, 0] },
+      { d: 'M20,12A22,22 0 0 1 -20,12', stroke: '#C0A8E8', sw: 1.8, anim: 'spin', spd: -2.2, pivot: [0, 0] },
+    ],
+  },
+
   /** Boss 巨像：熔岩石人 */
   m_boss: {
     box: [-32, -36, 64, 60],
@@ -1330,7 +1423,7 @@ export function svgMarkup(def, o = {}) {
 
 /** 精灵分组，画廊与界面按这个顺序展示 */
 export const SPRITE_GROUPS = [
-  { name: '怪物', keys: ['m_grunt', 'm_runner', 'm_armored', 'm_resist', 'm_flyer', 'm_healer', 'm_splitter', 'm_bomber', 'm_elite', 'm_spawn', 'm_skeleton', 'm_eater', 'm_silencer', 'm_thief', 'm_shielded', 'm_void_decoy', 'm_boss', 'm_brood', 'm_void'] },
+  { name: '怪物', keys: ['m_grunt', 'm_runner', 'm_armored', 'm_resist', 'm_flyer', 'm_healer', 'm_splitter', 'm_bomber', 'm_elite', 'm_spawn', 'm_skeleton', 'm_eater', 'm_silencer', 'm_thief', 'm_shielded', 'm_void_decoy', 'm_necromancer', 'm_bogbeast', 'm_burrower', 'm_taxman', 'm_shadow', 'm_warper', 'm_boss', 'm_brood', 'm_void'] },
   { name: '英雄 / 基地', keys: ['hero', 'hero_ranger', 'hero_guardian', 'hero_dead', 'clone', 'keep', 'gate'] },
   { name: '塔（1–3 级）', keys: ['t_arrow_base', 't_arrow_top', 't_cannon_base', 't_cannon_top', 't_ice_base', 't_ice_top', 't_poison_base', 't_poison_top', 't_support_base', 't_support_top', 't_sniper_base', 't_sniper_top', 't_emp_base', 't_emp_top', 't_trap_base', 't_trap_top'] },
   { name: '地图装饰', keys: ['d_tree', 'd_pine', 'd_rock', 'd_bush', 'd_grass', 'd_flower', 'd_shroom', 'd_crystal', 'd_stump'] },

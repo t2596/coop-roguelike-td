@@ -19,7 +19,7 @@
 
 import { Game } from '../src/sim/game.js';
 import { CARD_BY_ID, SYNERGIES } from '../src/sim/cards.js';
-import { TOWERS, TAGS, COOP, SHOP_ITEMS, HEROES, HERO_ORDER, TOWER_UNLOCK, MAX_TOWER_LEVEL, TOWER_TIER_MAX, FUSE_TIER, FUSE_TIER_MAX, EXAMS, EXAM_ORDER } from '../src/sim/config.js';
+import { TOWERS, TAGS, COOP, SHOP_ITEMS, HEROES, HERO_ORDER, TOWER_UNLOCK, MAX_TOWER_LEVEL, TOWER_TIER_MAX, FUSE_TIER, FUSE_TIER_MAX, EXAMS, EXAM_ORDER, ALL_BOSSES } from '../src/sim/config.js';
 import { MAP_DEFS } from '../src/sim/map.js';
 
 const args = process.argv.slice(2);
@@ -480,7 +480,7 @@ const MAP_ID = arg('map', 'standard');
  * 三只的「有效难度」差多少，只能这样一只一只量，不能看混在一起的通关率。
  */
 const BOSS_ID = arg('boss', null);
-if (BOSS_ID && !['boss', 'brood', 'void'].includes(BOSS_ID)) throw new Error(`--boss 只能是 boss / brood / void，收到 ${BOSS_ID}`);
+if (BOSS_ID && !ALL_BOSSES.includes(BOSS_ID)) throw new Error(`--boss 只能是 ${ALL_BOSSES.join(' / ')}，收到 ${BOSS_ID}`);
 
 /**
  * 从 JSON 文件读一张地图定义，注册成 `custom` 再跑（0.13.0 调地图几何时用）。

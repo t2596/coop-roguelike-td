@@ -66,6 +66,11 @@ import {
   SHOP_ORDER,
   MAP_RULES,
   BOSS_PHASES,
+  ALL_BOSSES,
+  NECRO,
+  BOG_AURA,
+  TAXMAN,
+  WARPER,
   EXAMS,
   EXAM_ORDER,
   EXAM_COUNT_MUL,
@@ -442,7 +447,7 @@ export class Game {
   constructor(opts = {}) {
     this.seed = (opts.seed ?? 1) >>> 0;
     /** @type {string|null} 强制的 Boss（null = 按 seed 取） */
-    this.forcedBoss = BOSS_ORDER.includes(opts.boss) ? opts.boss : null;
+    this.forcedBoss = ALL_BOSSES.includes(opts.boss) ? opts.boss : null;
     this.mode = resolveMode(opts.mode);
     /**
      * 局外成长加成。只有单机开局会传（联机时服务器不持有玩家存档）。
@@ -585,6 +590,11 @@ export class Game {
     /** 考题（0.38.0）：洗牌顺序按 seed 派生，reset 时清掉缓存重新算（seed 不变 → 结果不变） */
     this._examOrder = null;
     this._examBudget = null;
+    /**
+     * 尸体（0.39.0）：地面怪死掉时记一条，给「死灵法师」复活用。
+     * 只留最近 12 条 —— 它是给 Boss 找材料的，不是一局的击杀日志。
+     */
+    this.corpses = [];
     /** 「滚雪球」连续达标波数 */
     this.snowballStreak = 0;
     /** 「完美主义」每局只能用一次 */
@@ -1936,7 +1946,9 @@ export class Game {
    * 注意：这里的返回值必须**只依赖 seed / 波次 / 模式**，副本才能和服务器算出同一只。
    */
   bossForWave(n) {
-    if (n <= WAVES.length) return this.bossType;
+    // 地图专属 Boss（0.39.0）优先：规则图有自己的 Boss，标准局 / 联机大图才按 seed 抽
+    if (this.forcedBoss) return this.forcedBoss;
+    if (n <= WAVES.length) return this.map.boss || this.bossType;
     const every = this.mode.bossEvery || 5;
     return BOSS_ORDER[Math.floor(n / every) % BOSS_ORDER.length];
   }
@@ -2183,6 +2195,11 @@ export class Game {
       // 0.31.0 起联机大图（coop2/3/4）也带 hpMul（它们从 COOP.hpMul 表下沉过来的几何难度）。
       this.map.hpMul *
       this.laneHpMul();
+    /**
+     * 钻地巨虫（0.39.0）：**从地下钻出来**，直接跳过路径的 30%。
+     * 放在算坐标之前改 `dist`，所以出生点就是 30% 处 —— 它不会「先冒头再瞬移」。
+     */
+    if (def.burrow) dist = this.map.lanes[lane].pathLen * def.burrow;
     const p = this.map.pointAt(lane, dist);
     const m = {
       id: this.nextId++,
@@ -2255,6 +2272,17 @@ export class Game {
       poisonTouch: null,
       /** 虫母 P2 之后，幼虫是否带毒（母体自己的字段，召唤时传给幼虫） */
       larvaPoison: null,
+      // ─── 地图专属 Boss（0.39.0 · §7.5）───
+      /** 死灵法师：复活计时 */
+      reviveTimer: def.reviveEvery || 0,
+      /** 折跃者：群体传送计时 */
+      warpTimer: def.warpEvery || 0,
+      /** 收税官：已经因为漏怪加速了几层 */
+      leakStacks: 0,
+      /** 暗影：没被照明就锁不住（配合迷雾规则的 isLit） */
+      needsLight: !!def.needsLight,
+      /** 沼泽巨兽：免疫毒 */
+      poisonImmune: !!def.poisonImmune,
       // ─── 结构向敌人 / 行为词条（0.36.0）───
       /** 护盾（护盾怪出生自带 30%；「入盾」词条进射程时再加 20%） */
       shield: def.shield ? def.hp * hpMul * def.shield : 0,
@@ -2419,6 +2447,8 @@ export class Game {
       if (m.dead || m === exclude) continue;
       if (m.flying && !canHitFlying) continue;
       if (blindToHidden && m.hidden) continue;
+      /** 暗影（0.39.0）：没被照明就锁不住 —— 它只在迷雾图上出现，但判定复用 `isLit` */
+      if (m.needsLight && !this.isLit(m)) continue;
       if (!this.isLit(m)) continue;
       if (dist2(x, y, m.x, m.y) > r2) continue;
       const prog = m.dist / this.map.lanes[m.lane].pathLen;
@@ -2586,6 +2616,15 @@ export class Game {
     }
 
     /**
+     * 记一具尸体（0.39.0）：地面怪才会留下尸体，给「死灵法师」的复活用。
+     * 骷髅本身不留尸体（否则死灵法师可以无限复读）。
+     */
+    if (!m.flying && m.type !== 'skeleton' && m.type !== 'void_decoy') {
+      this.corpses.push({ dist: m.dist, lane: m.lane, maxHp: m.maxHp });
+      if (this.corpses.length > 12) this.corpses.shift();
+    }
+
+    /**
      * 「传承」行为词条（0.36.0）：死亡时把 50% 生命传给最近的同伴。
      * 只传 `hp`，不传 `maxHp` —— 否则击杀会变成「把一只怪喂成另一只怪」，越打越硬。
      */
@@ -2728,6 +2767,8 @@ export class Game {
 
   applyPoison(m, dps, maxStacks, dur, pid = this.viewPid) {
     if (m.dead) return;
+    /** 沼泽巨兽（0.39.0）：免疫毒 —— 沼泽图本来就鼓励毒流，它的 Boss 就是来废掉这条捷径的 */
+    if (m.poisonImmune) return;
     m.poisonStacks = Math.min(maxStacks, m.poisonStacks + 1);
     m.poisonDps = dps * this.players[pid].mods.tower.poisonDmgMul;
     m.poisonUntil = this.time + dur;
@@ -3289,6 +3330,62 @@ export class Game {
         }
       }
 
+      /**
+       * 沼泽巨兽的回血光环（0.39.0）：周围怪每秒回 2% 最大生命。
+       * 按**百分比**回血，所以它越到后期越硬 —— 逼玩家先杀它，而不是先清小怪。
+       */
+      if (def.healAura) {
+        const r2 = BOG_AURA.radius * BOG_AURA.radius;
+        for (const o of this.monsters) {
+          if (o.dead || o === m) continue;
+          if (dist2(o.x, o.y, m.x, m.y) > r2) continue;
+          o.hp = Math.min(o.maxHp, o.hp + o.maxHp * BOG_AURA.regen * DT);
+        }
+      }
+
+      /**
+       * 死灵法师（0.39.0）：每 12 秒复活路径上最近的 3 具尸体。
+       * 尸体由 `killMonster` 记在 `this.corpses` 里（地面怪才有），复活成 40% 血的骷髅。
+       */
+      if (def.reviveEvery) {
+        m.reviveTimer -= DT;
+        if (m.reviveTimer <= 0) {
+          m.reviveTimer = def.reviveEvery;
+          const mine = this.corpses
+            .filter((c) => c.lane === m.lane)
+            .sort((a, b) => Math.abs(a.dist - m.dist) - Math.abs(b.dist - m.dist))
+            .slice(0, NECRO.count);
+          if (mine.length) {
+            for (const c of mine) {
+              const sk = this.spawnMonster('skeleton', c.dist, 1, c.lane);
+              sk.hp = sk.maxHp = Math.max(1, c.maxHp * NECRO.hpFrac);
+              sk.bounty = 0;
+              this.emit({ t: 'raise', x: sk.x, y: sk.y });
+            }
+            this.corpses = this.corpses.filter((c) => !mine.includes(c));
+          }
+        }
+      }
+
+      /**
+       * 折跃者（0.39.0）：每 8 秒把**路径上所有同伴**一起往前传 5%。
+       * 它考的是「你清怪的速度」：如果它带着十几只小兵一起跑，最后 35% 会突然涌入。
+       */
+      if (def.warpEvery) {
+        m.warpTimer -= DT;
+        if (m.warpTimer <= 0) {
+          m.warpTimer = def.warpEvery;
+          for (const o of this.monsters) {
+            if (o.dead) continue;
+            const len = this.map.lanes[o.lane].pathLen;
+            const from = { x: o.x, y: o.y };
+            o.dist = Math.min(len * 0.99, o.dist + len * WARPER.pct);
+            const to = this.map.pointAt(o.lane, o.dist);
+            this.emit({ t: 'warp', x: from.x, y: from.y, tx: to.x, ty: to.y });
+          }
+        }
+      }
+
       // Boss 震地
       if (m.quakeEvery) {
         m.quakeTimer -= DT;
@@ -3537,10 +3634,28 @@ export class Game {
           bloodOnly = true;
         }
         // 税关（0.34.0）：漏怪扣双倍血 —— 这张图的取舍是「放行换钱，还是死守」
-        const leakDmg = bloodOnly || m.stealOnLeak === 0
-          ? m.leak * (this.hasRule('toll') ? MAP_RULES.toll.leakMul : 1)
-          : 0;
+        const taxAlive = this.monsters.some((x) => !x.dead && MONSTERS[x.type]?.taxman);
+        const leakDmg =
+          (bloodOnly || m.stealOnLeak === 0)
+            ? m.leak *
+              (this.hasRule('toll') ? MAP_RULES.toll.leakMul : 1) *
+              (taxAlive ? TAXMAN.leakMul : 1)
+            : 0;
         this.baseHp -= leakDmg;
+        /**
+         * 收税官（0.39.0）：每漏一只怪自己加速 20%（封顶 2 倍）。
+         * 它是「漏怪」的代价 —— 放着小怪不管，Boss 会越跑越快。
+         */
+        if (taxAlive) {
+          for (const boss of this.monsters) {
+            if (boss.dead || !MONSTERS[boss.type]?.taxman) continue;
+            boss.leakStacks += 1;
+            boss.speed = Math.min(
+              boss.baseSpeed * TAXMAN.maxSpeedMul,
+              boss.baseSpeed * (1 + TAXMAN.perLeakSpeed * boss.leakStacks),
+            );
+          }
+        }
         this.waveLeaks += 1;
         this.stats.leaks += 1;
         // 漏怪：共享基地血量，按贡献记账。

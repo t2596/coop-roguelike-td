@@ -683,6 +683,39 @@ export const MONSTERS = {
     id: 'void_decoy', name: '残影', hp: 100, speed: 0, bounty: 0, leak: 0, melee: 0, r: 18,
     color: '#7F77DD',
   },
+  // ─────────── 地图专属 Boss（0.39.0 · §7.5）───────────
+  // 血量与三只通用 Boss 同档（1400–1700），机制见各自的常量。挂法：MAP_DEFS[x].boss = "<id>"。
+  /** 墓园 → 死灵法师：复活尸体 */
+  necromancer: {
+    id: 'necromancer', name: '死灵法师', hp: 1500, speed: 26, bounty: 520, leak: 10, melee: 40, r: 22,
+    // ⚠️ 数字必须与 NECRO 常量一致（常量定义在 MONSTERS 之后，这里不能引用它）
+    boss: true, reviveEvery: 14, color: '#6B5B95',
+  },
+  /** 沼泽 → 沼泽巨兽：免疫毒 + 回血光环 */
+  bogbeast: {
+    id: 'bogbeast', name: '沼泽巨兽', hp: 1700, speed: 24, bounty: 520, leak: 10, melee: 55, r: 24,
+    boss: true, poisonImmune: true, healAura: true, color: '#4F7A3A',
+  },
+  /** 矿坑 → 钻地巨虫：直接从 30% 处钻出来 */
+  burrower: {
+    id: 'burrower', name: '钻地巨虫', hp: 1500, speed: 30, bounty: 520, leak: 10, melee: 45, r: 23,
+    boss: true, burrow: 0.15, color: '#8A6A3D',
+  },
+  /** 税关 → 收税官：漏怪加速 + 漏怪双倍扣血 */
+  taxman: {
+    id: 'taxman', name: '收税官', hp: 1900, speed: 28, bounty: 540, leak: 10, melee: 40, r: 21,
+    boss: true, taxman: true, color: '#B08A1E',
+  },
+  /** 迷雾 → 暗影：没被照明就锁不住 */
+  shadow: {
+    id: 'shadow', name: '暗影', hp: 1400, speed: 34, bounty: 520, leak: 10, melee: 40, r: 20,
+    boss: true, needsLight: true, color: '#3E3A52',
+  },
+  /** 传送门 → 折跃者：每 8 秒把同伴一起往前传 5% */
+  warper: {
+    id: 'warper', name: '折跃者', hp: 1450, speed: 30, bounty: 520, leak: 10, melee: 40, r: 22,
+    boss: true, warpEvery: 10, color: '#7A5BAE',
+  },
   boss: {
     id: 'boss', name: '巨像', hp: 1600, speed: 28, bounty: 500, leak: 10, melee: 60, r: 22, boss: true,
     quakeEvery: 20, quakeDur: 3, quakeRate: 0.5, color: '#A32D2D',
@@ -709,6 +742,17 @@ export const MONSTERS = {
  * 无尽模式第 15 / 20 / 25 … 波按这个顺序循环，所以打得够深就能见到全部三只。
  */
 export const BOSS_ORDER = ['boss', 'brood', 'void'];
+
+/**
+ * `--boss` 允许的全部 id：3 只通用 + 6 只地图专属（0.39.0）。
+ * ⚠️ 这里**直接写字符串**而不是 `[...MAP_BOSSES]`：`MAP_BOSSES` 定义在下面的
+ * Boss 阶段化一节（在 MONSTERS 之后），模块求值时还没初始化（TDZ）。
+ * selftest 有一条断言保证两边一致。
+ */
+export const ALL_BOSSES = [
+  'boss', 'brood', 'void',
+  'necromancer', 'bogbeast', 'burrower', 'taxman', 'shadow', 'warper',
+];
 
 /** 怪物近战判定半径 */
 export const MELEE_RADIUS = 24;
@@ -747,6 +791,30 @@ export const BOSS_PHASES = {
 
 /** 转阶段的无敌时长（秒） */
 export const PHASE_INVULN = 1;
+
+// ───────────────────────── 地图专属 Boss（0.39.0 · 设计文档 §7.5） ─────────────────────────
+//
+// 每张带规则的图有自己的 Boss，机制**和那张图的规则一一配对** ——
+// 检验的是「这张图的打法你会不会」：墓园逼你后段防守、沼泽废掉毒、矿坑考塔位密度、……
+//
+// 挂法：`MAP_DEFS[x].boss = '<id>'`（`createMap` 复制到 `map.boss`），
+// `Game.bossForWave()` 优先用它；没有 `boss` 的图（标准局 / 联机大图）仍然从 `BOSS_ORDER` 里按 seed 抽。
+export const MAP_BOSSES = ['necromancer', 'bogbeast', 'burrower', 'taxman', 'shadow', 'warper'];
+
+/** 死灵法师：每 12 秒复活路径上最近的 3 具尸体（骷髅，40% 血、无赏金） */
+export const NECRO = { every: 14, count: 2, hpFrac: 0.35 };
+
+/** 沼泽巨兽：回血光环（周围怪每秒回 2% 最大生命），自己免疫毒 */
+export const BOG_AURA = { regen: 0.02, radius: 160 };
+
+/** 钻地巨虫：从地下钻出，直接跳过路径的 30% */
+export const BURROW = { skip: 0.15 };
+
+/** 收税官：每漏一只怪自己加速 20%（封顶 2 倍），且漏怪扣双倍血 */
+export const TAXMAN = { perLeakSpeed: 0.2, maxSpeedMul: 2, leakMul: 2 };
+
+/** 折跃者：每 8 秒把路径上所有同伴一起往前传 5% */
+export const WARPER = { every: 10, pct: 0.03 };
 
 /** 虚空行者的残影（P2）：有血量、会吸引塔的火力，但**没有赏金、不会漏怪** */
 export const VOID_DECOY = {
