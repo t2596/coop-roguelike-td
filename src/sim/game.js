@@ -90,6 +90,8 @@ import {
   BOG_AURA,
   TAXMAN,
   WARPER,
+  AEGIS,
+  PAUSER,
   EXAMS,
   EXAM_ORDER,
   EXAM_COUNT_MUL,
@@ -1151,6 +1153,24 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
   /** 全队共享的遗物判定 */
   hasRelic(id) {
     return this.relics.includes(id);
+  }
+
+  /**
+   * 巨盾（0.49.0 · §7.4）：目标身后 120px 内如果有一只**活着的巨盾**，它免疫远程与 AOE。
+   *
+   * 「身后」= **更靠近基地**（`dist` 更大）—— 玩家必须先把巨盾解决掉，否则它后面那一串打不动。
+   * `pierce` 的塔（狙击 3 级 / 攻城炮 P5）无视这条规则，这是文档点名的解法。
+   */
+  aegisBlocks(m) {
+    if (!m || m.dead) return false;
+    if (!this.monsters.some((a) => !a.dead && MONSTERS[a.type]?.aegis)) return false;
+    for (const a of this.monsters) {
+      if (a.dead || !MONSTERS[a.type]?.aegis) continue;
+      if (a.lane !== m.lane) continue;
+      if (a.dist <= m.dist) continue; // 只有「更靠前」的巨盾才护得住
+      if (dist2(a.x, a.y, m.x, m.y) <= AEGIS.range * AEGIS.range) return true;
+    }
+    return false;
   }
 
   /**
@@ -3291,10 +3311,15 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
    * @param {'hero'|'tower'|'dot'|'zone'} src 伤害来源，影响赏金归属与吸血
    * @param {number} pid 伤害归属的玩家（贡献记账 + 该玩家的英雄 / 塔 mods）
    */
-  dealDamage(m, amount, type, src, pid = this.viewPid) {
+  dealDamage(m, amount, type, src, pid = this.viewPid, opts = null) {
     if (m.dead || amount <= 0) return 0;
     /** Boss 转阶段的 1 秒无敌（0.37.0）：防止爆发流把阶段机制整个跳过 */
     if (this.time < m.invulnUntil) return 0;
+    /**
+     * 巨盾（0.49.0 · §7.4）：塔的远程 / AOE 打在「被巨盾罩住的怪」身上是 0。
+     * 英雄伤害不受影响（近战与技能），`pierce` 的塔通过 `opts.ignoreAegis` 穿透。
+     */
+    if (src === 'tower' && !opts?.ignoreAegis && this.aegisBlocks(m)) return 0;
     const p = this.players[pid];
     let d = amount;
     /**
@@ -3873,7 +3898,7 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       return;
     }
 
-    if (t.type === 'siege') {      // 攻城炮：一座塔覆盖两段路（超远单体 + 小范围溅射，对 Boss / 精英加成）
+    if (t.type === 'siege') {
       const md = MONSTERS[target.type];
       let dmg = st.dmg;
       /** 「破城弹」（0.43.0）：对 Boss / 精英的塔伤加成（攻城炮与狙击塔都吃） */
@@ -3886,7 +3911,8 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       for (const m of this.monsters) {
         if (m.dead || m.flying) continue;
         if (dist2(m.x, m.y, target.x, target.y) > r2) continue;
-        this.dealDamage(m, dmg, 'phys', 'tower', pid);
+        // 攻城炮 P5 的「穿甲」也能穿透巨盾（§7.4 点名的解法）��
+        this.dealDamage(m, dmg, 'phys', 'tower', pid, { ignoreAegis: !!st.pierce });
       }
       return;
     }
@@ -3933,7 +3959,7 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
         kind: 'sniper',
         boss: isBoss,
       });
-      this.dealDamage(target, dmg, st.pierce ? 'true' : 'phys', 'tower', pid);
+      this.dealDamage(target, dmg, st.pierce ? 'true' : 'phys', 'tower', pid, { ignoreAegis: !!st.pierce });
       return;
     }
 
@@ -4471,6 +4497,23 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       }
       if (heroFell) break;
 
+      /**
+       * 停顿怪（0.49.0 · §7.4）：每走 15% 路程停 2 秒（活靶子），
+       * 但**停顿时周围 110px 的同伴加速 40%** —— 所以「让它停在怪堆里」是有代价的。
+       */
+      if (def.pauser && m.dist >= (m.pauseAt || 0)) {
+        m.pauseAt = (m.pauseAt || 0) + this.map.lanes[m.lane].pathLen * PAUSER.every;
+        m.stunUntil = Math.max(m.stunUntil, this.time + PAUSER.dur);
+        this.emit({ t: 'stun', kind: 'shock', x: m.x, y: m.y });
+        const pr2 = PAUSER.auraRadius * PAUSER.auraRadius;
+        for (const o of this.monsters) {
+          if (o.dead || o === m) continue;
+          if (dist2(o.x, o.y, m.x, m.y) > pr2) continue;
+          o.hasteUntil = this.time + PAUSER.dur;
+          o.hasteMul = PAUSER.auraSpeed;
+        }
+      }
+
       // 移动
       if (this.time >= m.stunUntil) {
         let f = this.time < m.slowUntil ? 1 - m.slowFactor : 1;
@@ -4483,6 +4526,8 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
             }
           }
         }
+        /** 停顿怪的加速光环（0.49.0）：停顿时周围同伴 +40% */
+        if (this.time < (m.hasteUntil || 0)) f *= 1 + (m.hasteMul || 0);
         m.dist += m.speed * f * DT;
       }
       const lane = this.map.lanes[m.lane];

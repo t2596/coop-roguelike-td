@@ -15,7 +15,7 @@ import {
   SHOP, SHOP_ITEMS, SHOP_ORDER, META, HEROES, HERO_ORDER, MAP_RULES, MAP_RULE_ORDER,
   HIDDEN_MAX_RANGE, SHIELD, EATER, SILENCER, THIEF,
   EXAMS, EXAM_ORDER, EXAM_WAVES, EXAM_SKELETON, EXAM_COUNT_MUL,
-  MAP_BOSSES, ALL_BOSSES, RECIPES, recipeKey, RECIPE_OPEN, BLUEPRINTS, TOWER_SUPER, FUSION_CORE, RELICS, RELIC_MAX, RELIC_BOX, REFORGE, BOSS_LOOT,
+  MAP_BOSSES, ALL_BOSSES, RECIPES, recipeKey, RECIPE_OPEN, BLUEPRINTS, TOWER_SUPER, FUSION_CORE, RELICS, RELIC_MAX, RELIC_BOX, REFORGE, BOSS_LOOT, PAUSER,
   ACTS, actOf, INTERMISSION,
 } from '../src/sim/config.js';
 import {
@@ -2351,6 +2351,71 @@ section('结构向敌人与行为词条');
   }
 }
 
+// ───────────────────────── 巨盾 / 集群 / 停顿怪（0.49.0 · §7.4） ─────────────────────────
+section('巨盾 / 集群 / 停顿怪');
+{
+  ok('三只怪都在 MONSTERS 里', !!MONSTERS.aegis && !!MONSTERS.swarm && !!MONSTERS.pauser);
+  ok('集群血量是普通小兵的 1/4 左右', MONSTERS.swarm.hp <= MONSTERS.grunt.hp / 3, `${MONSTERS.swarm.hp} vs ${MONSTERS.grunt.hp}`);
+
+  // —— 巨盾：身后的怪免疫塔的远程 / AOE ——
+  {
+    const g = new Game({ seed: 1 });
+    g.wave = 3;
+    g.phase = 'combat';
+    g.spawnQueue = [];
+    const shield = g.spawnMonster('aegis', 300);
+    const behind = g.spawnMonster('grunt', 260); // 更靠后（dist 更小）= 被护住
+    const ahead = g.spawnMonster('grunt', 360); // 更靠前 = 不在盾后
+    // 血量拉高，免得测试伤害直接把怪打死（打死了 hp 就是 0，断言会误判）
+    behind.hp = behind.maxHp = 5000;
+    ahead.hp = ahead.maxHp = 5000;
+    ok('盾后的怪被判定为受保护', g.aegisBlocks(behind) === true);
+    ok('盾前的怪不受保护', g.aegisBlocks(ahead) === false);
+    const hp0 = behind.hp;
+    g.dealDamage(behind, 100, 'phys', 'tower', 0);
+    ok('塔的伤害打在盾后的怪身上是 0', behind.hp === hp0, `${hp0} → ${behind.hp}`);
+    g.dealDamage(behind, 100, 'phys', 'tower', 0, { ignoreAegis: true });
+    ok('pierce（穿甲）能打穿巨盾', behind.hp < hp0, `${hp0} → ${behind.hp}`);
+    const hp1 = ahead.hp;
+    g.dealDamage(ahead, 100, 'phys', 'tower', 0);
+    ok('盾前的怪照常吃伤害', ahead.hp < hp1);
+    const hp2 = behind.hp;
+    g.dealDamage(behind, 50, 'phys', 'hero', 0);
+    ok('英雄伤害不受巨盾影响', behind.hp < hp2);
+    void shield;
+  }
+
+  // —— 停顿怪：会停，且停顿时给同伴加速 ——
+  {
+    const g = new Game({ seed: 2 });
+    g.wave = 3;
+    g.phase = 'combat';
+    g.spawnQueue = [];
+    const p = g.spawnMonster('pauser', 100);
+    const mate = g.spawnMonster('grunt', 110);
+    p.pauseAt = 0; // 立刻触发第一次停顿
+    g.tick();
+    ok('停顿怪走到了节点就停住', p.stunUntil > g.time, `stun=${(p.stunUntil - g.time).toFixed(2)}s`);
+    ok('停顿给附近同伴加速', mate.hasteUntil > g.time && mate.hasteMul > 0);
+    ok('停顿怪的加速有半径限制', MONSTERS.grunt.speed > 0 && PAUSER.auraRadius > 0);
+  }
+
+  // —— 集群：数量考 / 结构考 / 控制考里各自出现 ——
+  {
+    const g = new Game({ seed: 3 });
+    const inExam = (id, type) => {
+      const e = EXAMS[id];
+      g.forceExam(id);
+      const groups = g.examGroups(e);
+      return groups.some((x) => x.type === type);
+    };
+    ok('集群进了数量考', inExam('swarm', 'swarm'));
+    ok('巨盾进了结构考', inExam('structure', 'aegis'));
+    ok('停顿怪进了控制考', inExam('control', 'pauser'));
+    g.forceExam(null);
+  }
+}
+
 // ───────────────────────── Boss 掉落（0.48.0 · §7.5） ─────────────────────────
 section('Boss 掉落');
 {
@@ -2681,7 +2746,7 @@ section('两幕结构：20 波 + 幕间整备');
   ok('标准局一共 20 波', g.waveMax === 20, String(g.waveMax));
   near('第一幕曲线（第 10 波 = 1.37^9，0.47.0 从 1.38 微调）', g.waveHpMul(10), Math.pow(1.37, 9), 1e-9);
   near('第 1 波 = 1', g.waveHpMul(1), 1, 1e-9);
-  near('第二幕起点 = 第一幕末波 × 幕间台阶', g.waveHpMul(11), Math.pow(1.37, 9) * 0.43, 1e-9);
+  near('第二幕起点 = 第一幕末波 × 幕间台阶', g.waveHpMul(11), Math.pow(1.37, 9) * 0.60, 1e-9);
   near('第二幕幕内用 1.09', g.waveHpMul(12) / g.waveHpMul(11), 1.09, 1e-9);
   // 直拉到 20 波是 455 倍、玩家同期只成长约 8.5 倍；两幕曲线把它压到 206 倍
   ok('第二幕比「直拉 1.38」平缓得多（约 206 倍 vs 455 倍）', g.waveHpMul(20) < Math.pow(1.37, 19) * 0.5, `${g.waveHpMul(20).toFixed(0)} vs ${Math.pow(1.37, 19).toFixed(0)}`);
@@ -3260,7 +3325,7 @@ section('无尽模式（0.16.0）');
     const e = new Game({ seed: 1, mode: 'endless' });
     e.wave = 11;
     const m = e.spawnMonster('grunt');
-    near('第 11 波生命 = 第一幕末波 × 幕间台阶', m.maxHp, MONSTERS.grunt.hp * Math.pow(1.37, 9) * 0.43, 1e-6);
+    near('第 11 波生命 = 第一幕末波 × 幕间台阶', m.maxHp, MONSTERS.grunt.hp * Math.pow(1.37, 9) * 0.60, 1e-6);
   }
 
   // 结算：无尽模式永远不判胜利，第 10 波之后继续选卡

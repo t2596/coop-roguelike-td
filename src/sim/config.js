@@ -1021,6 +1021,31 @@ export const MONSTERS = {
     shield: 0.3, color: '#5D8AA8',
   },
   /**
+   * 巨盾（0.49.0 · §7.4「反构筑」）：**身后 120px 内的怪免疫远程与 AOE**，必须先杀它。
+   * 它自己很肉但走得慢 —— 压力来自「你不打它，后面那串就全打不动」。
+   * `pierce` 的塔（狙击 3 级质变 / 攻城炮 P5）能穿透这条规则，这是设计文档点名的解法。
+   */
+  aegis: {
+    id: 'aegis', name: '巨盾', hp: 260, speed: 34, bounty: 26, leak: 2, melee: 16, r: 15,
+    aegis: true, color: '#8A8F98',
+  },
+  /**
+   * 集群（0.49.0 · §7.4「反构筑」）：血量 1/4、一次涌 20 只、间隔 0.15 秒。
+   * 它不需要任何新机制 —— 它就是一条**编排**，逼你带 AOE（单体叠层的毒塔在这里没用）。
+   */
+  swarm: {
+    id: 'swarm', name: '集群', hp: 12, speed: 72, bounty: 3, leak: 1, melee: 4, r: 8,
+    color: '#B07AA8',
+  },
+  /**
+   * 停顿怪（0.49.0 · §7.4「节奏」）：每走 15% 路程停 2 秒（活靶子），
+   * 但**停顿时周围 110px 的同伴加速 40%** —— 它是「爆发窗口 + 别让它停在怪堆里」的双面题。
+   */
+  pauser: {
+    id: 'pauser', name: '停顿怪', hp: 150, speed: 46, bounty: 20, leak: 2, melee: 14, r: 13,
+    pauser: true, color: '#C99A2E',
+  },
+  /**
    * 虚空行者的残影（0.37.0 · §7.5 的 P2）：瞬移后留在原地，**吸引塔的火力**。
    * 移动速度 0、不漏怪、无赏金 —— 它只是一个「有血量的假目标」，
    * 血量由 `enterPhase` 按本体的 30% 覆盖（`VOID_DECOY.hpFrac`）。
@@ -1132,7 +1157,7 @@ export const ACTS = [
      * 幕间台阶：第 11 波的生命 = 第 10 波 × 这个倍率。
      * 它同时承担「两幕之间难度跳一下」和「第二幕起点不至于比第一幕终点还软」。
      */
-    stepMul: 0.43,
+    stepMul: 0.60,
     /** 第二幕赏金 ×1.5（§10.7）：生命涨了，钱必须跟着涨，否则「打不动」= 「买不起」 */
     bountyMul: 1.5,
   },
@@ -1226,7 +1251,19 @@ export const BURROW = { skip: 0.15 };
 export const TAXMAN = { perLeakSpeed: 0.2, maxSpeedMul: 2, leakMul: 2 };
 
 /** 折跃者：每 8 秒把路径上所有同伴一起往前传 5% */
+
 export const WARPER = { every: 10, pct: 0.03 };
+
+// ───────────────────────── 巨盾 / 停顿怪（0.49.0 · §7.4 的最后两只） ─────────────────────────
+//
+// §7.4 的敌人表里还剩三只：巨盾（反构筑）、集群（数量考）、停顿怪（节奏）。
+// 集群不需要新机制（它就是「一次 20 只、血量 1/4」的编排）；另两只各要一条规则。
+
+/** 巨盾：身后 120px 内的怪**免疫远程与 AOE**（必须先杀它）；`pierce` 的塔（狙击 3 级 / 攻城 P5）能穿透 */
+export const AEGIS = { range: 120 };
+
+/** 停顿怪：每走 15% 路程停 2 秒；停顿时周围 110px 的同伴加速 40% */
+export const PAUSER = { every: 0.15, dur: 2, auraRadius: 110, auraSpeed: 0.4 };
 
 /** 虚空行者的残影（P2）：有血量、会吸引塔的火力，但**没有赏金、不会漏怪** */
 export const VOID_DECOY = {
@@ -1538,17 +1575,25 @@ export const EXAMS = {
     id: 'swarm',
     name: '数量考',
     tip: '一次涌上一大群：单体塔会被淹，AOE / 炮塔是解',
-    groups: [{ type: 'grunt', count: 24, interval: 0.32, delay: 0 }],
+    groups: [
+      { type: 'grunt', count: 24, interval: 0.32, delay: 0 },
+      /** 集群（0.49.0）：数量考 —— 一次 20 只、血量 1/4，逼你带 AOE */
+      { type: 'swarm', count: 20, interval: 0.15, delay: 3 },
+    ],
     aiOrder: ['cannon'],
-    hpCoef: 2.44,
+    hpCoef: 3.60,
   },
   control: {
     id: 'control',
     name: '控制考',
     tip: '疾行快兵：没有减速 / 眩晕就会被一路冲到底',
-    groups: [{ type: 'runner', count: 12, interval: 0.55, delay: 0 }],
+    groups: [
+      { type: 'runner', count: 12, interval: 0.55, delay: 0 },
+      /** 停顿怪（0.49.0）：节奏考 —— 它停在怪堆里会给同伴加速 */
+      { type: 'pauser', count: 2, interval: 3.0, delay: 4 },
+    ],
     aiOrder: ['ice'],
-    hpCoef: 1.45,
+    hpCoef: 2.40,
   },
   structure: {
     id: 'structure',
@@ -1557,10 +1602,12 @@ export const EXAMS = {
     groups: [
       { type: 'armored', count: 4, interval: 1.8, delay: 0 },
       { type: 'silencer', count: 2, interval: 3.0, delay: 4 },
+      /** 巨盾（0.49.0）：结构考 —— 不先杀它，它后面那串免疫远程 */
+      { type: 'aegis', count: 2, interval: 3.0, delay: 6 },
       { type: 'eater', count: 1, interval: 0, delay: 9 },
     ],
     aiOrder: ['sniper', 'arrow'],
-    hpCoef: 1.88,
+    hpCoef: 2.15,
   },
   econ: {
     id: 'econ',

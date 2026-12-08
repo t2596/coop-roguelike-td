@@ -512,6 +512,49 @@ export const SPRITES = {
     ],
   },
 
+  /** 巨盾（0.49.0 · §7.4 反构筑）：一面比身体还大的塔盾，盾后有光晕 */
+  m_aegis: {
+    box: [-30, -32, 60, 58],
+    layers: [
+      { d: ell(0, 22, 20, 6), fill: SHADOW },
+      { d: 'M-14,20Q-16,-4 0,-12Q16,-4 14,20Q7,24 0,22Q-7,24 -14,20Z', fill: '@main', stroke: '@dark', sw: 1.4 },
+      { d: 'M2,-20L16,-16L18,4Q18,16 8,22Q0,26 -2,18Z', fill: '@light', stroke: '@dark', sw: 1.4 },
+      { d: 'M8,-14L8,14', stroke: '@dark', sw: 1.2 },
+      { d: 'M2,-2L16,0', stroke: '@dark', sw: 1.2 },
+      { d: circ(8, -2, 3.2), fill: '#F3E3B0', stroke: '@dark', sw: 0.8 },
+      { d: ell(-7, -6, 3, 3.4), fill: '#2C2C33' },
+      { d: ell(-1, -6, 3, 3.4), fill: '#2C2C33' },
+    ],
+  },
+
+  /** 集群（0.49.0 · §7.4 反构筑）：小小一团，眼睛比身体还大 */
+  m_swarm: {
+    box: [-16, -16, 32, 30],
+    layers: [
+      { d: ell(0, 11, 10, 3), fill: SHADOW },
+      { d: 'M-9,9Q-11,-2 0,-6Q11,-2 9,9Q4,12 0,11Q-4,12 -9,9Z', fill: '@main', stroke: '@dark', sw: 1 },
+      { d: ell(-3.4, 0, 2.6, 3), fill: '#FFFFFF' },
+      { d: ell(3.4, 0, 2.6, 3), fill: '#FFFFFF' },
+      { d: circ(-3.4, 0.4, 1.2), fill: '#1E1B26' },
+      { d: circ(3.4, 0.4, 1.2), fill: '#1E1B26' },
+    ],
+  },
+
+  /** 停顿怪（0.49.0 · §7.4 节奏）：背着沙漏的胖家伙 */
+  m_pauser: {
+    box: [-24, -30, 48, 54],
+    layers: [
+      { d: ell(0, 20, 17, 5), fill: SHADOW },
+      { d: 'M-13,18Q-15,-4 0,-12Q15,-4 13,18Q6,22 0,20Q-6,22 -13,18Z', fill: '@main', stroke: '@dark', sw: 1.4 },
+      { d: 'M-7,-22L7,-22L5,-26L-5,-26Z', fill: '@light', stroke: '@dark', sw: 0.9 },
+      { d: 'M-7,-22L7,-22L0,-14Z', fill: '#F3E3B0', stroke: '@dark', sw: 0.9 },
+      { d: 'M0,-14L7,-6L-7,-6Z', fill: '#F3E3B0', stroke: '@dark', sw: 0.9 },
+      { d: ell(-4.4, 4, 2.6, 2.8), fill: '#2C2C33' },
+      { d: ell(4.4, 4, 2.6, 2.8), fill: '#2C2C33' },
+      { d: 'M-4,11Q0,14 4,11', stroke: '#2C2C33', sw: 1.4 },
+    ],
+  },
+
   /** Boss 巨像：熔岩石人 */
   m_boss: {
     box: [-32, -36, 64, 60],
@@ -1559,7 +1602,7 @@ export function svgMarkup(def, o = {}) {
 
 /** 精灵分组，画廊与界面按这个顺序展示 */
 export const SPRITE_GROUPS = [
-  { name: '怪物', keys: ['m_grunt', 'm_runner', 'm_armored', 'm_resist', 'm_flyer', 'm_healer', 'm_splitter', 'm_bomber', 'm_elite', 'm_spawn', 'm_skeleton', 'm_eater', 'm_silencer', 'm_thief', 'm_shielded', 'm_void_decoy', 'm_necromancer', 'm_bogbeast', 'm_burrower', 'm_taxman', 'm_shadow', 'm_warper', 'm_boss', 'm_brood', 'm_void'] },
+  { name: '怪物', keys: ['m_grunt', 'm_runner', 'm_armored', 'm_resist', 'm_flyer', 'm_healer', 'm_splitter', 'm_bomber', 'm_elite', 'm_spawn', 'm_skeleton', 'm_eater', 'm_silencer', 'm_thief', 'm_shielded', 'm_aegis', 'm_swarm', 'm_pauser', 'm_void_decoy', 'm_necromancer', 'm_bogbeast', 'm_burrower', 'm_taxman', 'm_shadow', 'm_warper', 'm_boss', 'm_brood', 'm_void'] },
   { name: '英雄 / 基地', keys: ['hero', 'hero_ranger', 'hero_guardian', 'hero_dead', 'clone', 'keep', 'gate'] },
   { name: '塔（1–3 级）', keys: ['t_arrow_base', 't_arrow_top', 't_cannon_base', 't_cannon_top', 't_ice_base', 't_ice_top', 't_poison_base', 't_poison_top', 't_support_base', 't_support_top', 't_sniper_base', 't_sniper_top', 't_emp_base', 't_emp_top', 't_trap_base', 't_trap_top',
     't_frostarrow_base', 't_frostarrow_top', 't_plaguecannon_base', 't_plaguecannon_top', 't_siege_base', 't_siege_top',
