@@ -250,6 +250,15 @@ export class Sfx {
         // 地图规则（0.34.0）：开凿岩壁 = 镐头砸石头；墓园复活 = 低沉的地面翻动
         case 'excavate': this.play('build', pan); break;
         case 'raise': this.play('summon', pan); break;
+        // 结构向敌人 / 行为词条（0.36.0）：各自映射到最近的现成音色，
+        // **不为每个事件新写合成器** —— 它们出现频率低，音色区分度不如画面重要。
+        case 'eaten': this.play('sell', pan); break;
+        case 'silence': this.play('lock', pan); break;
+        case 'shieldUp': this.play('freeze', pan); break;
+        case 'shieldBreak': this.play('boom', pan); break;
+        case 'inherit': this.play('summon', pan); break;
+        case 'steal': this.play('buy', pan); break;
+        case 'reflect': this.play('hit', pan); break;
         case 'freeze': this.play('freeze', pan); break;
         case 'totem': this.play('totem', pan); break;
         case 'quake': this.play('quake', pan); break;

@@ -13,12 +13,14 @@ import {
   TOWER_CARD_COST_MUL, DT, BOSS_ORDER,
   ARROW_BURN, KILLSTREAK, SNOWBALL, SACRIFICE, AFTERIMAGE, OVERLOAD_MUL, COOP, BASE_HP,
   SHOP, SHOP_ITEMS, SHOP_ORDER, META, HEROES, HERO_ORDER, MAP_RULES, MAP_RULE_ORDER,
+  HIDDEN_MAX_RANGE, SHIELD, EATER, SILENCER, THIEF,
 } from '../src/sim/config.js';
 import {
   emptyProfile, loadProfile, saveProfile, normalizeProfile,
   stardustFor, metaBonuses, nextPrice, buyUnlock, applyRun,
 } from '../src/meta/profile.js';
 import { createMap, MAP_DEFS, MAP_ORDER, coopMapDef } from '../src/sim/map.js';
+import { SPRITES } from '../src/render/art.js';
 import { COMMANDS, PROTOCOL_VERSION, buildSnapshot, applySnapshot } from '../src/net/protocol.js';
 
 const MAP = createMap('standard');
@@ -2088,6 +2090,225 @@ ok('多人专用大图自带几何 hpMul（0.31.0 从 COOP.hpMul 下沉）', coo
     near('蛇径怪物生命 = 标准局 × hpMul', hpSerp / hpStd, 1.25, 1e-9);
     const hpGaunt = new Game({ seed: 1, map: 'gauntlet' }).spawnMonster('grunt').hp;
     near('隘口怪物生命 = 标准局 × hpMul', hpGaunt / hpStd, 0.62, 1e-9);
+  }
+}
+
+// ───────────────────────── 结构向敌人 + 行为词条（0.36.0 · §7.4） ─────────────────────────
+section('结构向敌人与行为词条');
+{
+  // 找一个「离某塔位最近」的路径距离：让怪停在塔旁边，方便观察“不动的怪”
+  const nearSlot = (g, slotId) => {
+    const s = g.map.slotById(slotId);
+    const lane = g.map.lanes[s.lane];
+    let best = 0;
+    let bd = Infinity;
+    for (let d = 0; d <= lane.pathLen; d += 2) {
+      const p = g.map.pointAt(s.lane, d);
+      const dd = Math.hypot(p.x - s.x, p.y - s.y);
+      if (dd < bd) {
+        bd = dd;
+        best = d;
+      }
+    }
+    return best;
+  };
+
+  ok('精英词条池里有 6 个属性 + 6 个行为', ELITE_TRAIT_POOL.length === 12, String(ELITE_TRAIT_POOL.length));
+  ok(
+    '行为词条都在 TRAITS 里',
+    ['summon', 'hidden', 'inherit', 'reflect', 'greedy', 'shield_in'].every((id) => !!TRAITS[id]),
+  );
+  {
+    // 隐匿：射程 > 160 的塔锁不住，近程塔和英雄都行
+    const g = new Game({ seed: 1 });
+    const m = g.spawnMonster('grunt', 300, 1, 0, ['hidden']);
+    ok('隐匿：远程塔（280）锁不住', g.findTowerTarget(m.x, m.y, 280, true) === null);
+    ok('隐匿：近程塔（160）能锁住', g.findTowerTarget(m.x, m.y, 160, true) === m);
+    ok('隐匿：英雄不受限制（走 findTarget）', g.findTarget(m.x, m.y, 280, true) === m);
+  }
+  {
+    // 传承：死亡时把 50% 最大生命传给最近的同伴
+    const g = new Game({ seed: 1 });
+    const a = g.spawnMonster('grunt', 300, 1, 0, ['inherit']);
+    const b = g.spawnMonster('grunt', 310, 1, 0);
+    b.hp = 10;
+    const maxA = a.maxHp;
+    g.dealDamage(a, 1e6, 'true', 'tower', 0);
+    near('传承：同伴获得 50% 最大生命', b.hp, Math.min(b.maxHp, 10 + maxA * 0.5), 0.01);
+    ok('传承：不会超过同伴的上限', b.hp <= b.maxHp);
+  }
+  {
+    // 反射：单次受伤 > 5% 最大生命 → 最近的塔攻速 −50% 3 秒
+    const g = new Game({ seed: 1 });
+    g.gold = 9999;
+    g.build(0, 'arrow');
+    const tower = g.towerAtSlot(0);
+    const m = g.spawnMonster('grunt', 300, 1, 0, ['reflect']);
+    g.dealDamage(m, m.maxHp * 0.06, 'true', 'tower', 0);
+    ok('反射：大额伤害压制最近的塔', tower.quakeUntil > g.time && tower.quakeRate === 0.5);
+    const m2 = g.spawnMonster('grunt', 300, 1, 0, ['reflect']);
+    const before = tower.quakeUntil;
+    g.time += 10;
+    g.dealDamage(m2, m2.maxHp * 0.01, 'true', 'tower', 0);
+    ok('反射：小额伤害不触发', tower.quakeUntil === before);
+  }
+  {
+    // 贪婪：死亡时偷 30 金币
+    const g = new Game({ seed: 1 });
+    g.gold = 200;
+    const m = g.spawnMonster('grunt', 300, 1, 0, ['greedy']);
+    const bounty = m.bounty;
+    g.dealDamage(m, 1e6, 'true', 'tower', 0);
+    near('贪婪：死亡偷走 30 金币', g.gold, 200 - 30 + bounty, 0.01);
+  }
+  {
+    // 召唤：每 10 秒下 2 只幼虫
+    const g = new Game({ seed: 1 });
+    g.wave = 1;
+    g.phase = 'combat';
+    g.spawnQueue = [];
+    g.hero.dead = true;
+    g.hero.reviveTimer = 9999; // 别让英雄顺手把这只测试怪打死
+    const m = g.spawnMonster('grunt', 300, 1, 0, ['summon']);
+    m.stunUntil = 1e9; // 定住，免得走出射程影响计数
+    m.hp = m.maxHp = 1e6;
+    const n0 = g.monsters.length;
+    for (let i = 0; i < 210; i++) g.tick(); // 10.5 秒
+    ok('召唤：10 秒后多出 2 只幼虫', g.monsters.length >= n0 + 2, `${n0} → ${g.monsters.length}`);
+    ok('召唤：召唤物是幼虫', g.monsters.some((x) => x.type === 'spawn'));
+  }
+  {
+    // 入盾：进入塔的射程时获得一次 20% 护盾
+    const g = new Game({ seed: 1, map: 'standard' });
+    g.gold = 9999;
+    g.build(0, 'arrow');
+    const d = nearSlot(g, 0);
+    const m = g.spawnMonster('grunt', Math.max(0, d - 40), 1, 0, ['shield_in']);
+    ok('入盾：初始没有护盾', m.shield === 0);
+    g.phase = 'combat';
+    g.spawnQueue = [];
+    for (let i = 0; i < 60 && m.shield === 0; i++) g.tick();
+    ok('入盾：进射程后获得护盾', m.shield > 0, String(m.shield));
+    near('入盾：护盾 = 20% 最大生命', m.shield, m.maxHp * 0.2, 0.01);
+  }
+
+  // —— 结构向敌人 ——
+  {
+    // 吞噬者：吞掉 Lv1 塔，返还 50% 造价、自己等量加血
+    const g = new Game({ seed: 1 });
+    g.gold = 9999;
+    g.build(0, 'arrow');
+    const tower = g.towerAtSlot(0);
+    const invested = tower.invested;
+    g.hero.dead = true;
+    g.hero.reviveTimer = 9999;
+    const d = nearSlot(g, 0);
+    const m = g.spawnMonster('eater', Math.max(0, d - 8), 1, 0);
+    m.stunUntil = 1e9;
+    m.hp = m.maxHp = 1e6;
+    g.phase = 'combat';
+    g.spawnQueue = [];
+    const gold0 = g.gold;
+    const hp0 = m.hp;
+    for (let i = 0; i < 10 && g.towers.length; i++) g.tick();
+    ok('吞噬者：吞掉了 Lv1 的塔', g.towers.length === 0);
+    // 0.36.0 调参：返还率定在 60%（50% 太疼、100% 就变成免费搬塔），见 config 的 EATER 注释
+    near('吞噬者：返还 60% 造价', g.gold - gold0, Math.round(invested * EATER.refund), 0.01);
+    ok('吞噬者：自己获得等量生命', m.hp > hp0, `${hp0.toFixed(0)} → ${m.hp.toFixed(0)}`);
+  }
+  {
+    // 吞噬者不吃 Lv3+
+    const g = new Game({ seed: 1 });
+    g.gold = 99999;
+    g.build(0, 'arrow');
+    const tower = g.towerAtSlot(0);
+    g.upgrade(tower.id);
+    g.upgrade(tower.id); // → Lv3
+    g.hero.dead = true;
+    g.hero.reviveTimer = 9999;
+    const d = nearSlot(g, 0);
+    const m = g.spawnMonster('eater', Math.max(0, d - 8), 1, 0);
+    m.stunUntil = 1e9;
+    m.hp = m.maxHp = 1e6;
+    g.phase = 'combat';
+    g.spawnQueue = [];
+    for (let i = 0; i < 20; i++) g.tick();
+    ok('吞噬者：Lv3 的塔吃不掉（避免高阶塔被秒）', g.towers.length === 1 && g.towers[0].level === 3);
+  }
+  {
+    // 沉默者：每 6 秒让最近的塔失效 3 秒
+    const g = new Game({ seed: 1 });
+    g.gold = 9999;
+    g.build(0, 'arrow');
+    const tower = g.towerAtSlot(0);
+    const d = nearSlot(g, 0);
+    g.hero.dead = true;
+    g.hero.reviveTimer = 9999;
+    const m = g.spawnMonster('silencer', Math.max(0, d - 8), 1, 0);
+    m.stunUntil = 1e9;
+    m.hp = m.maxHp = 1e6;
+    g.phase = 'combat';
+    g.spawnQueue = [];
+    ok('沉默者：初始塔没被沉默', tower.stunUntil === 0);
+    for (let i = 0; i < 130; i++) g.tick(); // 6.5 秒
+    ok('沉默者：6 秒后塔被打哑 3 秒', tower.stunUntil > g.time, `stunUntil=${tower.stunUntil.toFixed(1)} time=${g.time.toFixed(1)}`);
+    // 沉默是在某一帧内施加的，测量时 time 已经又走了几帧，所以给 0.5 秒容差
+    ok('沉默者：沉默时长约 3 秒', Math.abs(tower.stunUntil - g.time - 3) <= 0.5, String(tower.stunUntil - g.time));
+  }
+  {
+    // 窃贼：漏掉扣 40 金币，不扣血；金币不够才扣血
+    const g = new Game({ seed: 1 });
+    g.wave = 1;
+    g.phase = 'combat';
+    g.spawnQueue = [];
+    g.gold = 200;
+    const hp0 = g.baseHp;
+    // 留一只不动的怪：否则这一波当场结算，金币会被波次奖励污染
+    const keep = g.spawnMonster('grunt', 100);
+    keep.stunUntil = 1e9;
+    g.spawnMonster('thief', g.map.lanes[0].pathLen - 1, 1, 0);
+    g.tick();
+    near('窃贼：漏掉扣 40 金币', g.gold, 160, 0.01);
+    near('窃贼：不扣基地血', g.baseHp, hp0);
+    const g2 = new Game({ seed: 1 });
+    g2.wave = 1;
+    g2.phase = 'combat';
+    g2.spawnQueue = [];
+    g2.gold = 10;
+    const hp2 = g2.baseHp;
+    const keep2 = g2.spawnMonster('grunt', 100);
+    keep2.stunUntil = 1e9;
+    g2.spawnMonster('thief', g2.map.lanes[0].pathLen - 1, 1, 0);
+    g2.tick();
+    ok('窃贼：金币不够时清空金币', g2.gold === 0, String(g2.gold));
+    ok('窃贼：金币不够时才扣血', g2.baseHp < hp2, `${hp2} → ${g2.baseHp}`);
+  }
+  {
+    // 护盾怪：护盾 = 30% 生命，毒 / 灼烧打不动盾，溢出伤害减半
+    const g = new Game({ seed: 1 });
+    const m = g.spawnMonster('shielded', 300);
+    near('护盾怪：出生自带 30% 生命的护盾', m.shield, m.maxHp * 0.3, 0.01);
+    const hp0 = m.hp;
+    const r = g.dealDamage(m, 50, 'poison', 'dot', 0);
+    ok('护盾怪：毒 / 灼烧对护盾无效', r === 0 && m.hp === hp0 && m.shield === m.maxHp * 0.3);
+    const sh0 = m.shield;
+    g.dealDamage(m, 10, 'phys', 'tower', 0);
+    near('护盾怪：直接伤害先扣护盾', m.shield, sh0 - 10, 0.01);
+    ok('护盾怪：护盾没破时血量不掉', m.hp === hp0);
+    const sh1 = m.shield;
+    g.dealDamage(m, sh1 + 100, 'phys', 'tower', 0);
+    near('护盾怪：破盾后的溢出伤害减半', m.hp, hp0 - 50, 0.01);
+    ok('护盾怪：护盾已破', m.shield === 0);
+  }
+
+  // —— 美术：每只怪都必须有精灵（没有就是静默不可见，0.29.0 的教训） ——
+  {
+    const missing = Object.keys(MONSTERS).filter((id) => !SPRITES[`m_${id}`]);
+    ok('每只怪都有 m_<type> 精灵（含 4 只结构向怪）', missing.length === 0, missing.join(','));
+    ok(
+      '四只结构向怪的精灵都在画廊里',
+      ['m_eater', 'm_silencer', 'm_thief', 'm_shielded'].every((k) => !!SPRITES[k]),
+    );
   }
 }
 

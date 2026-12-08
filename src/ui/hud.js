@@ -54,6 +54,11 @@ const TRAIT_NOTE = {
   split: '分裂',
   blast: '自爆',
   regen: '再生',
+  // —— 结构向敌人（0.36.0）：预告里必须写明「它对你做什么」，否则玩家只觉得莫名其妙掉塔/掉钱
+  eater: '吞塔',
+  silencer: '沉默',
+  thief: '偷钱',
+  shield: '护盾',
 };
 
 /** 地图难度标签（map.js 的 diff 字段 → 界面文字 / 颜色） */

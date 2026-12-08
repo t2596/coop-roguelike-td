@@ -65,6 +65,11 @@ import {
   SHOP_ITEMS,
   SHOP_ORDER,
   MAP_RULES,
+  HIDDEN_MAX_RANGE,
+  SHIELD,
+  EATER,
+  SILENCER,
+  THIEF,
 } from './config.js';
 import { createMap, coopMapDef, resolveMapDef, dist2, MAP_DEFS } from './map.js';
 import { CARDS, CARD_BY_ID, DIR_ORDER, SYNERGIES } from './cards.js';
@@ -2106,8 +2111,12 @@ export class Game {
       /** 灼烧是谁挂的 */
       burnOwner: 0,
       quakeTimer: def.quakeEvery || 0,
-      /** 虫母的召唤计时（0.29.0） */
+      /** 虫母的召唤计时（0.29.0）；「召唤」词条也用它（0.36.0） */
       summonTimer: def.summonEvery || 0,
+      /** 召唤参数：默认来自怪物定义，「召唤」词条会覆盖（见 TRAITS.summon） */
+      summonEvery: def.summonEvery || 0,
+      summonCount: def.summonCount || 0,
+      summonType: def.summonType || '',
       /** 虚空行者的瞬移计时（0.29.0） */
       blinkTimer: def.blinkEvery || 0,
       /** 免疫减速（虚空行者）：applySlow 里直接返回 */
@@ -2119,6 +2128,28 @@ export class Game {
       tollPaid: false,
       /** 传送门规则（0.34.0）：是否已经穿过那道门（每只只触发一次） */
       gatePassed: false,
+      // ─── 结构向敌人 / 行为词条（0.36.0）───
+      /** 护盾（护盾怪出生自带 30%；「入盾」词条进射程时再加 20%） */
+      shield: def.shield ? def.hp * hpMul * def.shield : 0,
+      /** 「隐匿」：只有射程 ≤ HIDDEN_MAX_RANGE 的塔能锁定 */
+      hidden: false,
+      /** 「反射」：单次受伤 > 5% 最大生命时压制最近的塔 */
+      reflect: false,
+      /** 「传承」：死亡时把 50% 生命传给最近的同伴 */
+      inherit: 0,
+      /** 「贪婪」：死亡时偷走 30 金币 */
+      stealGold: 0,
+      /** 「入盾」：进射程时一次护盾（比例） */
+      shieldOnSight: 0,
+      /** 「入盾」是否已经触发过 */
+      sighted: false,
+      /** 吞噬者的吞塔冷却 / 沉默者的沉默计时 */
+      eatCd: 0,
+      /** 已经吞了几座塔（`EATER.maxTowers` 封顶，见 config 的注释） */
+      ateCount: 0,
+      silenceTimer: def.silencer ? SILENCER.every : 0,
+      /** 窃贼：漏掉时改扣金币（不够才扣血） */
+      stealOnLeak: def.thief ? THIEF.steal : 0,
       /** 传送陷阱的免疫到期时间（0.17.0）：见 fireTrap 的防锁怪注释 */
       warpImmuneUntil: 0,
       traits: traits ? [...traits] : [],
@@ -2128,6 +2159,11 @@ export class Game {
       const tr = TRAITS[id];
       if (tr) tr.apply(m);
     }
+    /**
+     * 词条可能在 apply 里改掉召唤参数（「召唤」词条），所以计时器要在**词条之后**对齐一次。
+     * 虫母自己的 `summonEvery` 也是 15，所以这条对齐对它是无操作。
+     */
+    if (m.summonEvery > 0 && m.summonTimer <= 0) m.summonTimer = m.summonEvery;
     this.monsters.push(m);
     return m;
   }
@@ -2182,13 +2218,29 @@ export class Game {
    * **只有塔需要照明** —— 英雄自己就是光源，所以技能索敌仍然走 `findTarget`。
    */
   findTowerTarget(x, y, range, canHitFlying, exclude = null) {
-    if (!this.hasRule('fog')) return this.findTarget(x, y, range, canHitFlying, exclude);
+    /** 「隐匿」词条（0.36.0）：射程超过阈值的塔锁不住它 —— 狙击塔在这条词条面前会失效 */
+    const blindToHidden = range > HIDDEN_MAX_RANGE;
+    if (!this.hasRule('fog')) {
+      if (!blindToHidden) return this.findTarget(x, y, range, canHitFlying, exclude);
+      const r2 = range * range;
+      let best = null;
+      let bestProg = -1;
+      for (const m of this.monsters) {
+        if (m.dead || m === exclude || m.hidden) continue;
+        if (m.flying && !canHitFlying) continue;
+        if (dist2(x, y, m.x, m.y) > r2) continue;
+        const prog = m.dist / this.map.lanes[m.lane].pathLen;
+        if (prog > bestProg) { best = m; bestProg = prog; }
+      }
+      return best;
+    }
     const r2 = range * range;
     let best = null;
     let bestProg = -1;
     for (const m of this.monsters) {
       if (m.dead || m === exclude) continue;
       if (m.flying && !canHitFlying) continue;
+      if (blindToHidden && m.hidden) continue;
       if (!this.isLit(m)) continue;
       if (dist2(x, y, m.x, m.y) > r2) continue;
       const prog = m.dist / this.map.lanes[m.lane].pathLen;
@@ -2228,6 +2280,8 @@ export class Game {
     for (const m of this.monsters) {
       if (m.dead || exclude.includes(m)) continue;
       if (m.flying && !canHitFlying) continue;
+      // 「隐匿」词条（0.36.0）：EMP 的跳跃半径也算「射程」，所以跳不中隐匿怪
+      if (radius > HIDDEN_MAX_RANGE && m.hidden) continue;
       // 迷雾规则（0.34.0）：电弧的每一跳也要有照明，否则 EMP 会变成这张图的免费解法
       if (needLight && !this.isLit(m)) continue;
       const d = dist2(m.x, m.y, from.x, from.y);
@@ -2261,9 +2315,45 @@ export class Game {
     if (p.mods.tower.resonance && this.time < m.slowUntil && m.poisonStacks > 0) {
       d *= p.mods.tower.resonanceMul;
     }
+    /**
+     * 护盾（0.36.0）：护盾先吃伤害，而且**毒 / 灼烧打不动护盾**（§7.4 的「反构筑」），
+     * 所以毒流必须配一套直接伤害，不能单走。溢出伤害只按 `SHIELD.overflowMul` 进血量 ——
+     * 否则一发狙击就能「连盾带血」秒掉护盾怪，护盾就白设计了。
+     */
+    if (m.shield > 0) {
+      if (src === 'dot') {
+        // 持续伤害被护盾完全挡下（也不掉盾）：这是「毒对盾无效」的准确含义
+        return 0;
+      }
+      const absorbed = Math.min(m.shield, d);
+      m.shield -= absorbed;
+      d -= absorbed;
+      if (d > 0) d *= SHIELD.overflowMul;
+      if (absorbed >= 0 && m.shield <= 0) this.emit({ t: 'shieldBreak', x: m.x, y: m.y });
+    }
     m.hp -= d;
     this.stats.damage += d;
     p.stats.damage += d;
+    /**
+     * 「反射」行为词条（0.36.0）：单次受伤超过 5% 最大生命时，让最近的塔攻速 −50% 持续 3 秒。
+     * 复用巨像震地的 `quakeUntil / quakeRate` 字段 —— 它本来就是「塔被压制」的通用状态。
+     */
+    if (m.reflect && amount > m.maxHp * 0.05) {
+      let best = null;
+      let bd = Infinity;
+      for (const t of this.towers) {
+        const dd = dist2(t.x, t.y, m.x, m.y);
+        if (dd < bd) {
+          bd = dd;
+          best = t;
+        }
+      }
+      if (best) {
+        best.quakeUntil = this.time + 3;
+        best.quakeRate = 0.5;
+        this.emit({ t: 'reflect', x: best.x, y: best.y, tx: m.x, ty: m.y });
+      }
+    }
     if (m.hp <= 0) this.killMonster(m, src, pid);
     return d;
   }
@@ -2313,6 +2403,38 @@ export class Game {
       for (let i = 0; i < m.split; i++) {
         this.spawnMonster('grunt', Math.max(0, m.dist - i * 5), 1, m.lane);
       }
+    }
+
+    /**
+     * 「传承」行为词条（0.36.0）：死亡时把 50% 生命传给最近的同伴。
+     * 只传 `hp`，不传 `maxHp` —— 否则击杀会变成「把一只怪喂成另一只怪」，越打越硬。
+     */
+    if (m.inherit > 0) {
+      let best = null;
+      let bd = Infinity;
+      for (const o of this.monsters) {
+        if (o.dead || o === m) continue;
+        const dd = dist2(o.x, o.y, m.x, m.y);
+        if (dd < bd) {
+          bd = dd;
+          best = o;
+        }
+      }
+      if (best) {
+        const give = m.maxHp * m.inherit;
+        best.hp = Math.min(best.maxHp, best.hp + give);
+        this.emit({ t: 'inherit', x: m.x, y: m.y, tx: best.x, ty: best.y });
+      }
+    }
+
+    /**
+     * 「贪婪」行为词条（0.36.0）：死亡时偷走 30 金币（从共享池扣，不会扣成负数）。
+     * 和窃贼（`stealGold` 字段）共用同一套账：这里只管「死的时候偷」。
+     */
+    if (m.stealGold > 0) {
+      const loss = Math.min(this.gold, m.stealGold);
+      this.gold -= loss;
+      if (loss > 0) this.emit({ t: 'steal', x: m.x, y: m.y, amount: loss });
     }
 
     // 「烈焰」羁绊 II：灼烧中的敌人死亡时爆炸
@@ -2975,20 +3097,91 @@ export class Game {
 
       // 虫母：定期召唤幼虫（0.29.0）。召唤位置在它身后，所以它们得把整条路再走一遍 ——
       // 压力来自「清不完」，不是「直接糊基地一脸」。
-      if (def.summonEvery) {
+      //
+      // 0.36.0：改成读**怪物实例**上的 `summonEvery / summonCount / summonType`，
+      // 这样「召唤」行为词条（普通怪也能下崽）与虫母共用同一套逻辑，不用写第二份。
+      if (m.summonEvery > 0) {
         m.summonTimer -= DT;
         if (m.summonTimer <= 0) {
-          m.summonTimer = def.summonEvery;
-          for (let i = 0; i < def.summonCount; i++) {
+          m.summonTimer = m.summonEvery;
+          for (let i = 0; i < m.summonCount; i++) {
             pendingSummons.push({
-              type: def.summonType,
-              // 落在虫母身后一串：幼虫比它快（34 vs 26），会慢慢追上来变成先锋，
+              type: m.summonType,
+              // 落在母体身后一串：幼虫比它快，会慢慢追上来变成先锋，
               // 但刚出生时不会凭空糊在基地脸上
               dist: Math.max(0, m.dist - 20 - i * 10),
               lane: m.lane,
             });
           }
-          this.emit({ t: 'summon', x: m.x, y: m.y, boss: true });
+          this.emit({ t: 'summon', x: m.x, y: m.y, boss: !!def.boss });
+        }
+      }
+
+      /**
+       * 吞噬者（0.36.0，§7.4「反塔位」）：路过塔位时吞掉 **Lv1–Lv2** 的塔，
+       * 返还 50% 造价，自己获得等量生命。
+       * **每只最多吞 `EATER.maxTowers` 座、间隔 `EATER.cooldown` 秒** —— 第一版没有次数上限，
+       * 结果一只吞噬者一次穿图就能吃掉半个塔阵（balanced 66% → 21%），见 config 的注释。
+       */
+      if (def.eater) {
+        m.eatCd -= DT;
+        if (m.eatCd <= 0 && m.ateCount < EATER.maxTowers) {
+          for (const t of this.towers) {
+            if (t.level > EATER.maxLevel) continue;
+            if (dist2(t.x, t.y, m.x, m.y) > EATER.radius * EATER.radius) continue;
+            const refund = Math.round(t.invested * EATER.refund);
+            this.gold += refund;
+            const owner = this.players[t.owner ?? 0];
+            if (owner) owner.stats.goldEarned += refund;
+            // 「获得等量生命」= 拿到多少金币就长多少血（上限不影响，这是它的续航）
+            m.maxHp += refund;
+            m.hp += refund;
+            this.towers.splice(this.towers.indexOf(t), 1);
+            m.eatCd = EATER.cooldown;
+            m.ateCount += 1;
+            this.emit({ t: 'eaten', x: t.x, y: t.y, amount: refund, towerType: t.type });
+            break;
+          }
+        }
+      }
+
+      /**
+       * 沉默者（0.36.0，§7.4「反塔位」）：每 6 秒让 `SILENCER.range` 内**最近的一座塔**失效 3 秒。
+       * 复用塔的 `stunUntil`（自爆兵早就用它表达「塔被打瘫」），所以辅助塔光环、索敌、开火一起停。
+       */
+      if (def.silencer) {
+        m.silenceTimer -= DT;
+        if (m.silenceTimer <= 0) {
+          m.silenceTimer = SILENCER.every;
+          let best = null;
+          let bd = SILENCER.range * SILENCER.range;
+          for (const t of this.towers) {
+            const dd = dist2(t.x, t.y, m.x, m.y);
+            if (dd < bd) {
+              bd = dd;
+              best = t;
+            }
+          }
+          if (best) {
+            best.stunUntil = Math.max(best.stunUntil, this.time + SILENCER.dur);
+            this.emit({ t: 'silence', x: best.x, y: best.y });
+          }
+        }
+      }
+
+      /**
+       * 「入盾」行为词条（0.36.0）：**进入任意塔的射程时**获得一次 20% 最大生命的护盾。
+       * 「一次」用 `sighted` 记住，所以它不是持续回盾，只是让这只怪多扛一轮爆发。
+       */
+      if (m.shieldOnSight > 0 && !m.sighted) {
+        for (const t of this.towers) {
+          if (this.time < t.stunUntil) continue;
+          const st = this.towerStats(t);
+          if (dist2(t.x, t.y, m.x, m.y) > st.range * st.range) continue;
+          m.sighted = true;
+          m.shield += m.maxHp * m.shieldOnSight;
+          this.emit({ t: 'shieldUp', x: m.x, y: m.y });
+          break;
         }
       }
 
@@ -3088,8 +3281,27 @@ export class Game {
       // 漏怪：共享基地血量，扣在守这一路的人头上（贡献记账）
       if (m.dist >= lane.pathLen) {
         m.dead = true;
+        /**
+         * 窃贼（0.36.0，§7.4「反经济」）：漏掉**不扣基地血，改扣 40 金币**；金币不够才扣血。
+         * 它是「优先级目标」：击杀双倍赏金（见 MONSTERS.thief.bounty），留着不打就一直偷钱。
+         */
+        let stolen = 0;
+        let bloodOnly = false;
+        if (m.stealOnLeak > 0 && this.gold >= m.stealOnLeak) {
+          stolen = m.stealOnLeak;
+          this.gold -= stolen;
+          this.emit({ t: 'steal', x: m.x, y: m.y, amount: stolen });
+        } else if (m.stealOnLeak > 0) {
+          // 金币不够：把剩下的钱掏空，然后**才**扣血
+          stolen = this.gold;
+          this.gold = 0;
+          if (stolen > 0) this.emit({ t: 'steal', x: m.x, y: m.y, amount: stolen });
+          bloodOnly = true;
+        }
         // 税关（0.34.0）：漏怪扣双倍血 —— 这张图的取舍是「放行换钱，还是死守」
-        const leakDmg = m.leak * (this.hasRule('toll') ? MAP_RULES.toll.leakMul : 1);
+        const leakDmg = bloodOnly || m.stealOnLeak === 0
+          ? m.leak * (this.hasRule('toll') ? MAP_RULES.toll.leakMul : 1)
+          : 0;
         this.baseHp -= leakDmg;
         this.waveLeaks += 1;
         this.stats.leaks += 1;

@@ -336,6 +336,76 @@ export const SPRITES = {
     ],
   },
 
+  /**
+   * 结构向敌人（0.36.0 · §7.4）：每只一个动词，造型也要能一眼看出「它在干什么」。
+   * 吞噬者 = 一张大嘴；沉默者 = 没嘴、捂住的铃；窃贼 = 背上的袋子；护盾怪 = 厚甲（盾由渲染层另画）。
+   */
+  m_eater: {
+    box: [-20, -18, 40, 34],
+    layers: [
+      { d: ell(0, 12, 14, 3.4), fill: SHADOW },
+      { d: rrect(-9, 7, 5, 6, 2), fill: '@dark', anim: 'walk', amp: 0.5, pivot: [-6.5, 7], spd: 9 },
+      { d: rrect(4, 7, 5, 6, 2), fill: '@dark', anim: 'walk', amp: -0.5, pivot: [6.5, 7], spd: 9 },
+      { d: 'M-17,0Q-18,-13 0,-14Q18,-13 17,0Q13,11 0,12Q-13,11 -17,0Z', fill: '@main', stroke: '@darker', sw: 1.4 },
+      // 大嘴：黑色口腔 + 两排牙
+      { d: 'M-11,1Q0,9 11,1Q0,17 -11,1Z', fill: '#2A1B36', stroke: '@darker', sw: 1 },
+      { d: 'M-8,2.5L-5.4,6.2L-2.8,2.9L-0.2,6.4L2.4,3.1L5,6.6L7.6,3.3', stroke: '#F3ECFB', sw: 1.6 },
+      { d: circ(-6.5, -6, 2.1), fill: '#FFF6C9' },
+      { d: circ(6.5, -6, 2.1), fill: '#FFF6C9' },
+      { d: circ(-6.5, -6, 1), fill: '#2A1B36' },
+      { d: circ(6.5, -6, 1), fill: '#2A1B36' },
+    ],
+  },
+  m_silencer: {
+    box: [-15, -19, 30, 34],
+    layers: [
+      { d: ell(0, 12, 10, 2.8), fill: SHADOW },
+      { d: rrect(-5.4, 4, 3.4, 9, 1.6), fill: '@dark', anim: 'walk', amp: 0.45, pivot: [-3.7, 4], spd: 8 },
+      { d: rrect(2, 4, 3.4, 9, 1.6), fill: '@dark', anim: 'walk', amp: -0.45, pivot: [3.7, 4], spd: 8 },
+      // 斗篷
+      { d: 'M-11,10Q-12,-8 0,-11Q12,-8 11,10Q5,13 0,12Q-5,13 -11,10Z', fill: '@main', stroke: '@darker', sw: 1.3 },
+      { d: 'M-8.5,-3Q0,2 8.5,-3', stroke: '@darker', sw: 1.1 },
+      // 兜帽下的两点冷光（没有嘴：它不说话）
+      { d: circ(-3.4, -6, 1.9), fill: '#C9F0FF' },
+      { d: circ(3.4, -6, 1.9), fill: '#C9F0FF' },
+      // 手里一只被捂住的铃
+      { d: 'M9,-2Q12,-6 15,-2Q12,0 9,-2Z', fill: '#C9A227', stroke: '#6B5410', sw: 0.9 },
+      { d: 'M12,0L12,3', stroke: '#6B5410', sw: 1 },
+    ],
+  },
+  m_thief: {
+    box: [-17, -15, 34, 30],
+    layers: [
+      { d: ell(0, 10, 11, 2.8), fill: SHADOW },
+      { d: rrect(-6, 3, 3, 7, 1.4), fill: '@dark', anim: 'walk', amp: 0.85, pivot: [-4.5, 3], spd: 16 },
+      { d: rrect(3, 3, 3, 7, 1.4), fill: '@dark', anim: 'walk', amp: -0.85, pivot: [4.5, 3], spd: 16 },
+      // 背上的钱袋
+      { d: 'M-4,-6Q-12,-9 -13,0Q-13,7 -5,6Z', fill: '#8C6B1F', stroke: '#4A3708', sw: 1 },
+      { d: 'M-12,-1Q-9,0.5 -6,-0.5', stroke: '#4A3708', sw: 1 },
+      // 身体 + 面罩
+      { d: 'M-8,8Q-9,-7 0,-8Q9,-7 8,8Q4,11 0,10Q-4,11 -8,8Z', fill: '@main', stroke: '@darker', sw: 1.2, anim: 'bob', amp: 0.8, spd: 7 },
+      { d: 'M-4,-3Q0,-6 4,-3Q2,1 -2,1Z', fill: '#5C4508' },
+      { d: circ(1.6, -3.4, 1.1), fill: '#FFF6C9' },
+      { d: circ(4.6, -3.4, 1.1), fill: '#FFF6C9' },
+    ],
+  },
+  m_shielded: {
+    box: [-17, -16, 34, 32],
+    layers: [
+      { d: ell(0, 12, 12, 3), fill: SHADOW },
+      { d: rrect(-8, 5, 5, 7, 2), fill: '@darker', anim: 'walk', amp: 0.3, pivot: [-5.5, 5], spd: 5 },
+      { d: rrect(3, 5, 5, 7, 2), fill: '@darker', anim: 'walk', amp: -0.3, pivot: [5.5, 5], spd: 5 },
+      // 厚甲躯干 + 甲片
+      { d: 'M-12,9Q-13,-8 0,-10Q13,-8 12,9Q6,13 0,12Q-6,13 -12,9Z', fill: '@main', stroke: '@darker', sw: 1.5 },
+      { d: 'M-8,-2Q0,-6 8,-2M-7,2.5Q0,-1 7,2.5', stroke: '@darker', sw: 1.1 },
+      { d: 'M0,-8L0,6', stroke: '@darker', sw: 1.1 },
+      // 头盔
+      { d: ell(0, -9, 6.4, 5.2), fill: '@light', stroke: '@darker', sw: 1.2 },
+      { d: 'M-4.6,-9.5L-1.4,-9.5L-1.4,-7L-4.6,-7Z', fill: '#2C3A44' },
+      { d: 'M1.4,-9.5L4.6,-9.5L4.6,-7L1.4,-7Z', fill: '#2C3A44' },
+    ],
+  },
+
   /** Boss 巨像：熔岩石人 */
   m_boss: {
     box: [-32, -36, 64, 60],
@@ -1247,7 +1317,7 @@ export function svgMarkup(def, o = {}) {
 
 /** 精灵分组，画廊与界面按这个顺序展示 */
 export const SPRITE_GROUPS = [
-  { name: '怪物', keys: ['m_grunt', 'm_runner', 'm_armored', 'm_resist', 'm_flyer', 'm_healer', 'm_splitter', 'm_bomber', 'm_elite', 'm_spawn', 'm_skeleton', 'm_boss', 'm_brood', 'm_void'] },
+  { name: '怪物', keys: ['m_grunt', 'm_runner', 'm_armored', 'm_resist', 'm_flyer', 'm_healer', 'm_splitter', 'm_bomber', 'm_elite', 'm_spawn', 'm_skeleton', 'm_eater', 'm_silencer', 'm_thief', 'm_shielded', 'm_boss', 'm_brood', 'm_void'] },
   { name: '英雄 / 基地', keys: ['hero', 'hero_ranger', 'hero_guardian', 'hero_dead', 'clone', 'keep', 'gate'] },
   { name: '塔（1–3 级）', keys: ['t_arrow_base', 't_arrow_top', 't_cannon_base', 't_cannon_top', 't_ice_base', 't_ice_top', 't_poison_base', 't_poison_top', 't_support_base', 't_support_top', 't_sniper_base', 't_sniper_top', 't_emp_base', 't_emp_top', 't_trap_base', 't_trap_top'] },
   { name: '地图装饰', keys: ['d_tree', 'd_pine', 'd_rock', 'd_bush', 'd_grass', 'd_flower', 'd_shroom', 'd_crystal', 'd_stump'] },

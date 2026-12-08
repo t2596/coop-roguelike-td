@@ -650,6 +650,30 @@ export const MONSTERS = {
   skeleton: {
     id: 'skeleton', name: '骷髅', hp: 30, speed: 46, bounty: 0, leak: 1, melee: 5, r: 8, color: '#E6E0CC',
   },
+
+  // ─────────── 结构向敌人（0.36.0 · §7.4）───────────
+  // 判据：每只一个**动词**，针对塔阵结构而不是伤害类型。
+  // ⚠️ 它们暂时不进 WAVES（波次编排属于 ③-c 的「考题」），但可以是精英词条里的召唤物 / 测试直接生成。
+  /** 吞噬者：路过塔位时吞掉 Lv1–2 的塔（返还 50% 造价），自己获得等量生命 */
+  eater: {
+    id: 'eater', name: '吞噬者', hp: 120, speed: 55, bounty: 20, leak: 1, melee: 10, r: 12,
+    eater: true, color: '#6B4E8E',
+  },
+  /** 沉默者：每 6 秒让射程内最近的一座塔失效 3 秒 —— 逼你把塔位分散 */
+  silencer: {
+    id: 'silencer', name: '沉默者', hp: 90, speed: 50, bounty: 18, leak: 1, melee: 8, r: 10,
+    silencer: true, color: '#4E6B8E',
+  },
+  /** 窃贼：漏掉不扣血改扣 40 金币（不够才扣血）；被击杀双倍赏金 —— 优先击杀目标 */
+  thief: {
+    id: 'thief', name: '窃贼', hp: 80, speed: 90, bounty: 24, leak: 1, melee: 8, r: 9,
+    thief: true, color: '#C9A227',
+  },
+  /** 护盾怪：护盾 = 30% 生命，**只有直接伤害能破盾**（毒 / 灼烧对护盾无效） */
+  shielded: {
+    id: 'shielded', name: '护盾怪', hp: 110, speed: 48, bounty: 16, leak: 1, melee: 12, r: 12,
+    shield: 0.3, color: '#5D8AA8',
+  },
   boss: {
     id: 'boss', name: '巨像', hp: 1600, speed: 28, bounty: 500, leak: 10, melee: 60, r: 22, boss: true,
     quakeEvery: 20, quakeDur: 3, quakeRate: 0.5, color: '#A32D2D',
@@ -869,12 +893,128 @@ export const TRAITS = {
       m.controlImmune = true;
     },
   },
+
+  // ─────────── 行为词条（0.36.0 · §7.4）───────────
+  //
+  // 属性词条（上面 6 个）只改数值，玩家永远只需要「穿甲和魔法都带一点」；
+  // **行为词条才让「该出什么塔」每局不同** —— 它们改的是「这只怪在场时会发生什么」。
+  // 实现全部落在怪物实例的字段上，结算在 game.js 的对应时机读（见各条注释）。
+  summon: {
+    id: 'summon',
+    name: '召唤',
+    desc: '每 10 秒召唤 2 只幼虫',
+    apply: (m) => {
+      // 计时器在 updateMonsters 里，幼虫走常规 spawnMonster（所以吃所有倍率）
+      m.summonEvery = 10;
+      m.summonCount = 2;
+      m.summonType = 'spawn';
+    },
+  },
+  hidden: {
+    id: 'hidden',
+    name: '隐匿',
+    desc: '只被射程 ≤160 的塔或英雄命中',
+    apply: (m) => {
+      m.hidden = true;
+    },
+  },
+  inherit: {
+    id: 'inherit',
+    name: '传承',
+    desc: '死亡时把 50% 生命传给最近的同伴',
+    apply: (m) => {
+      m.inherit = 0.5;
+    },
+  },
+  reflect: {
+    id: 'reflect',
+    name: '反射',
+    desc: '单次受伤超过 5% 最大生命时，让最近的塔攻速 −50%（3 秒）',
+    apply: (m) => {
+      m.reflect = true;
+    },
+  },
+  greedy: {
+    id: 'greedy',
+    name: '贪婪',
+    desc: '死亡时偷走 30 金币',
+    apply: (m) => {
+      m.stealGold = 30;
+    },
+  },
+  shield_in: {
+    id: 'shield_in',
+    name: '入盾',
+    desc: '进入射程时获得一次 20% 生命的护盾',
+    apply: (m) => {
+      m.shieldOnSight = 0.2;
+    },
+  },
 };
 
-/** 精英怪可挂的词条池 */
-export const ELITE_TRAIT_POOL = ['bulwark', 'warded', 'swift', 'regen', 'frenzy_aura', 'control_immune'];
+/**
+ * 精英怪可挂的词条池（0.36.0：6 个属性 + 6 个行为，混抽）。
+ * 行为词条进池之后，第 9 波的精英会随机带上「召唤 / 隐匿 / 传承 / 反射 / 贪婪 / 入盾」——
+ * 这是玩家**不等到 ③-c 的考题波**也能见到新机制的渠道。
+ */
+export const ELITE_TRAIT_POOL = [
+  'bulwark', 'warded', 'swift', 'regen', 'frenzy_aura', 'control_immune',
+  'summon', 'hidden', 'inherit', 'reflect', 'greedy', 'shield_in',
+];
 /** 每只精英挂几个词条 */
 export const ELITE_TRAIT_COUNT = 2;
+
+/**
+ * 「隐匿」词条（0.36.0）：只有射程 ≤ 这个值的塔能锁定它。
+ * 设计意图：狙击塔（射程 280）打不到，逼你留一座近程塔或让英雄去点。
+ */
+export const HIDDEN_MAX_RANGE = 160;
+
+/** 护盾机制（0.36.0）：护盾先吃伤害，**毒 / 灼烧打不动护盾** */
+export const SHIELD = {
+  /** 护盾怪从出生起就有 30% 最大生命的护盾 */
+  monsterFrac: 0.3,
+  /** 破盾时额外扣的「溢出伤害」比例：溢出不进血量（否则远程一发就能连盾带血秒） */
+  overflowMul: 0.5,
+};
+
+/**
+ * 结构向敌人（0.36.0 · §7.4）：每只一个动词，专门针对**塔阵结构**而不是伤害类型。
+ *
+ * 它们**暂时不进 WAVES**（§7.4 的 ③-a 只做怪与机制，波次编排是 ③-c）——
+ * 可以用 `tools/map-preview.html?mon=eater,...` 或 selftest 直接生成来看行为。
+ */
+export const EATER = {
+  /**
+   * 吞塔的判定半径（怪物中心到塔位中心的距离）。
+   * 必须**明显大于「塔位到路径的距离」**（geometric rule 要求 >40，实测 55–90）：
+   * 34 的时候怪走在路上永远够不到塔，这条规则等于没实现（0.36.0 第一次自检就是这么红的）。
+   */
+  radius: 78,
+  /**
+   * 两次吞塔之间的最小间隔（秒）+ 每只最多吞几座。
+   *
+   * ⚠️ 0.36.0 的教训：第一版是「冷却 1.2 秒、不限次数」，结果一只吞噬者能在一次穿图中
+   * 把 AI 的塔吃掉一半 —— balanced 66.0% → **21.3%**。**「路过就吞」必须加次数上限**，
+   * 否则它不是压力，是把玩家这局的塔阵一笔勾销。
+   */
+  cooldown: 6,
+  maxTowers: 1,
+  /** 只吞 1–2 级的塔（避免高阶塔被秒的挫败感） */
+  maxLevel: 2,
+  /** 返还给玩家的造价比例 */
+  refund: 0.6,
+};
+export const SILENCER = {
+  every: 6,
+  range: 160,
+  /** 沉默时长（秒）：塔在这段时间里完全不开火 */
+  dur: 3,
+};
+export const THIEF = {
+  /** 漏掉时偷多少金币（不够才扣血） */
+  steal: 40,
+};
 
 // ───────────────────────── 波次 ─────────────────────────
 
@@ -912,11 +1052,18 @@ export const WAVES = [
     { type: 'flyer', count: 8, interval: 1.0, delay: 0 },
     { type: 'healer', count: 3, interval: 2.5, delay: 3 },
     { type: 'grunt', count: 10, interval: 0.8, delay: 6 },
+    /**
+     * 0.36.0：结构向敌人**临时挂载**在这里（§7.4 的 ③-c「考题波次」会重写整张表）。
+     * 目的只是让玩家先见到它们；数量刻意压得很低（一局 1 只吞噬者 / 2 只沉默者 / 2 只窃贼 / 2 只护盾怪），
+     * 因为「塔被吃掉」这种事件一旦多了，挫败感不是线性的。
+     */
+    { type: 'shielded', count: 2, interval: 2.0, delay: 11 },
   ],
   /* 7 */ [
     { type: 'splitter', count: 6, interval: 1.6, delay: 0 },
     { type: 'armored', count: 5, interval: 1.8, delay: 4 },
     { type: 'runner', count: 6, interval: 0.6, delay: 10 },
+    { type: 'eater', count: 1, interval: 0, delay: 12 },
   ],
   /* 8 */ [
     { type: 'bomber', count: 6, interval: 1.4, delay: 0 },

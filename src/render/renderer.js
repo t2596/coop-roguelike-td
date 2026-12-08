@@ -454,6 +454,55 @@ export class Renderer {
           this.ring(e.x, e.y + 4, 4, 26, '#547A38', 2.2, 0.45);
           this.sparks(e.x, e.y, 4, '#E6E0CC', 80, 1.8, 0.35);
           break;
+        // ── 结构向敌人 / 行为词条（0.36.0）──
+        case 'eaten':
+          // 吞噬者吃掉一座塔：一口下去，暗紫烟 + 向内收的环
+          this.smoke(e.x, e.y + 4, 9, 'rgba(107,78,142,0.6)', 40, 8, 0.55);
+          this.ring(e.x, e.y, 30, 6, '#6B4E8E', 2.6, 0.45);
+          this.sparks(e.x, e.y, 6, '#D9C6F5', 120, 2, 0.35);
+          this.text(e.x, e.y - 18, `−塔`, '#6B4E8E', 0.9, 13);
+          break;
+        case 'silence':
+          // 沉默者：一座塔被“罩住”，灰蓝环 + 向上飘的哑符
+          this.ring(e.x, e.y, 8, 30, '#4E6B8E', 2.4, 0.45);
+          this.ring(e.x, e.y - 2, 4, 22, '#C9F0FF', 1.6, 0.4, 0.06);
+          this.text(e.x, e.y - 26, '沉默', '#4E6B8E', 0.9, 12);
+          break;
+        case 'shieldUp':
+          this.ring(e.x, e.y, 8, 26, '#9BD7FF', 2.4, 0.4);
+          this.flash(e.x, e.y, 22, '#DFF3FF', 0.16);
+          break;
+        case 'shieldBreak':
+          this.ring(e.x, e.y, 22, 6, '#9BD7FF', 2.6, 0.35);
+          this.sparks(e.x, e.y, 7, '#DFF3FF', 140, 2.2, 0.35);
+          for (let i = 0; i < 3; i++) {
+            this.add({
+              kind: 'sprite', name: 'fx_shard', x: e.x, y: e.y,
+              vx: rnd(-80, 80), vy: rnd(-100, -30), grav: 220, rot: rnd(0, 3), vr: rnd(-8, 8),
+              scale: rnd(0.5, 0.8), dur: 0.45, fade: true,
+              palette: { main: '#DFF3FF', dark: '#5D8AA8' },
+            });
+          }
+          break;
+        case 'inherit':
+          // 传承：一道暖光把生命交给最近的同伴
+          this.add({ kind: 'warp', x1: e.x, y1: e.y, x2: e.tx, y2: e.ty, dur: 0.35, color: '#C99A2E' });
+          this.ring(e.tx, e.ty, 6, 22, '#FAC775', 2, 0.35);
+          break;
+        case 'steal': {
+          // 贪婪 / 窃贼：金币被偷走 —— 数字必须是负的，玩家要立刻心疼
+          this.add({
+            kind: 'sprite', name: 'fx_coin', x: e.x, y: e.y,
+            vx: rnd(-10, 10), vy: -70, grav: 170, rot: 0, vr: 0, scale: 1, dur: 0.6, fade: true,
+          });
+          this.text(e.x, e.y - 10, `−${e.amount}`, '#A32D2D', 0.95, 14);
+          break;
+        }
+        case 'reflect':
+          // 反射：一条细线打回塔上，塔顶冒一圈“被压制”的灰环
+          this.add({ kind: 'warp', x1: e.tx, y1: e.ty, x2: e.x, y2: e.y, dur: 0.3, color: '#8D8B83' });
+          this.ring(e.x, e.y, 6, 24, '#8D8B83', 2, 0.35);
+          break;
         case 'freeze':
           // 冰冻（0.32.0 加强）：冰环 + 闪白 + 雪花 + 冰碴
           this.ring(e.x, e.y, 4, (e.r ?? 16) + 10, COL.ice, 2.6, 0.36);
@@ -1535,6 +1584,37 @@ export class Renderer {
         palette: { main: dark ? '#6E6A62' : def.color },
       });
       if (dark) ctx.globalAlpha = 1;
+
+      /**
+       * 护盾（0.36.0）：护盾怪与「入盾」词条的泡泡。
+       * 画法故意做成**半透明蓝色罩子 + 亮边**，因为「盾还在 / 盾破了」直接影响要不要补一发直接伤害。
+       */
+      if (m.shield > 0) {
+        const k = Math.min(1, m.shield / Math.max(1, m.maxHp * 0.3));
+        ctx.beginPath();
+        ctx.arc(p.x, p.y + yOff - 2, r + 6, 0, TAU);
+        ctx.fillStyle = `rgba(120,190,255,${0.08 + 0.12 * k})`;
+        ctx.fill();
+        ctx.strokeStyle = `rgba(150,215,255,${0.55 + 0.35 * k})`;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+
+      /**
+       * 「隐匿」词条（0.36.0）：只被近程塔打得到，所以画成半透明 + 一圈虚线，
+       * 读作「这东西在闪，远程锁定不了」。别画成完全看不见 —— 玩家得知道它在。
+       */
+      if (m.hidden) {
+        ctx.globalAlpha = 0.55;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y + yOff - 2, r + 5, 0, TAU);
+        ctx.setLineDash([3, 5]);
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = 'rgba(40,44,36,0.55)';
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
+      }
 
       /**
        * Boss 的「要放招了」预告（0.30.0）：
