@@ -37,7 +37,7 @@ node server/server.mjs
 ```bash
 node tools/selftest.mjs             # sim 逻辑断言（681 项）
 node tools/balance.mjs --runs 300   # 单机无头 AI 对局，看通关率是否失衡
-node tools/nettest.mjs              # 联机协议 / 防作弊（自己起服务器，70 项）
+node tools/nettest.mjs              # 联机协议 / 防作弊（自己起服务器，75 项）
 node tools/e2e.mjs                  # 真实浏览器冒烟（自己起服务器 + Chrome，209 项）
 node tools/balance.mjs --coop 4     # 联机平衡（1–4 人各跑一次）
 node tools/balance.mjs --runs 300 --shop off   # 关掉 AI 购物再跑一遍，用来判断商店定价是否公平
@@ -51,6 +51,9 @@ node tools/balance.mjs --boss brood --only balanced --runs 150   # 单独量某�
 node tools/shot.mjs --url tools/art-gallery.html --shot gallery   # 全部精灵的 SVG 画廊
 node tools/shot.mjs --url index.html --bot 30000 --shot mid       # 让 bot 自动打 30 秒再截图
 node tools/shot.mjs --url index.html --bot 30000 --fps 3000       # 顺便测帧率
+# 0.32.0：直接摆出「眩晕三态 + 特效样本」，配合 freeze=1 截第一帧（最亮的一瞬间）
+node tools/shot.mjs --url "/tools/map-preview.html?map=gauntlet&stun=ice,shock,bash&slow=1&freeze=1&zoom=1.45" --shot stun-all
+node tools/shot.mjs --url "/tools/map-preview.html?map=standard&fx=1&freeze=1" --shot fx
 ```
 
 无构建步骤、无第三方依赖。浏览器要求支持 ES2022 与 Canvas 2D。
@@ -66,7 +69,7 @@ node tools/shot.mjs --url index.html --bot 30000 --fps 3000       # 顺便测帧
 |---|---|---|
 | 逻辑断言 | `node tools/selftest.mjs`（681 项） | 静默逻辑错误（不报错但机制失效，如某个三元表达式返回 0） |
 | 单机平衡 | `node tools/balance.mjs --runs 300 --stats [--hero <id>] [--grant/--unlock <ids>] [--map <id>] [--only <策略>] [--boss <id>]` | 数值改崩（全策略 0% 或 100%）；`--shop off` 对比商店、`--grant` 验收单组卡有没有效果、`--map` 逐张验地图、`--boss` 单只 Boss 的强度 |
-| **联机协议** | `node tools/nettest.mjs`（70 项） | 指令白名单、pid 伪造、跨路建塔、快照同步、商店库存、选英雄、断线重连 |
+| **联机协议** | `node tools/nettest.mjs`（75 项） | 指令白名单、pid 伪造、跨路建塔、快照同步、商店库存、选英雄、断线重连 |
 | 浏览器接线 | `node tools/e2e.mjs`（209 项） | 渲染 / 坐标换算 / 事件绑定 / 联机接线 / 商店 / 局外成长 / 英雄与地图选择 |
 
 **`selftest.mjs` 是最重要的一道。** 本项目已经吃过一次教训：`heroAtk()` 里一个三元表达式返回了 `0` 而不是 `1`，英雄普攻伤害恒为 0、「狂热」卡永远不生效，但游戏不报错、不崩溃，只是数据悄悄不对。这种 bug 靠肉眼和试玩都很难发现，靠断言一行就能拦住。**新增机制时顺手补断言。**
@@ -170,9 +173,9 @@ server/ws.mjs           零依赖 WebSocket 服务器（手写 RFC 6455 子集�
 server/room.mjs         ★ 房间：座位 / 观战 / 逻辑循环 / 指令校验 / 快照广播 / 断线重连
 server/server.mjs       静态文件 + /api/rooms + /healthz + /ws
 tools/serve.mjs         零依赖静态服务器（单机用）
-tools/selftest.mjs      ★ sim 逻辑断言（646 项）
+tools/selftest.mjs      ★ sim 逻辑断言（686 项）
 tools/balance.mjs       ★ 无头 AI 对局模拟器（单机 6 策略 + `--coop N` 联机 + `--map <id>` 换地图 + `--only` 只跑一个策略 + `--shop off`）
-tools/nettest.mjs       ★ 联机集成测试（70 项，自己起服务器）
+tools/nettest.mjs       ★ 联机集成测试（75 项，自己起服务器）
 tools/e2e.mjs           真实浏览器端到端冒烟测试（209 项，自己起服务器 + Chrome）
 tools/shot.mjs          截图 / 帧率工具（美术验收用，含单机自动打牌 bot）
 tools/art-gallery.html  全部精灵的 SVG 画廊（?size=170 放大看细节）
@@ -226,6 +229,7 @@ docs/CHANGELOG.md       改动记录（append-only）
 | 解锁塔 unlock | 狙击 / 电磁 / 传送陷阱**不在基础塔池里**，要先抽到解锁卡。`config.js` 的 `TOWER_UNLOCK` 是「塔 → 卡 id」，`game.unlockedTowers(pid)` 由 `owned` 派生（**不要另存 `mods` 字段**）。`build()` 会校验；建塔菜单与数字键 1–8 都读这张表。不要直接 import `TOWER_ORDER` 去画建塔菜单（那是**全部** 8 座塔，给美术画廊用的），用 `BASE_TOWER_ORDER` 或 `game.unlockedTowers()` |
 | 传送陷阱 trap | 不攻击，`t.cd` 到 0 时把范围内**最靠前 `maxTargets` 个**地面敌人沿路径往回推 `push × 路径长度`。推送距离按 `t.lane` 的路径长度算；同一敌人 `TRAP_IMMUNE`（15s）内只吃一次，否则慢速怪会被永久锁在陷阱前。Boss 只推 `bossPush`（6%） |
 | 瘫痪 stun | 电磁塔的 `stun` 只停移动（`m.stunUntil`），**不打断近战**——与冰塔 3 级冻结完全同义。`controlImmune` 词条的怪免疫 |
+| 眩晕来源 stunKind（0.32.0） | `m.stunKind`：`'ice'` 冰塔冻结 / 霜冻羁绊、`'shock'` 电磁瘫痪、`'bash'` 英雄震地 / 重锤。**纯表现字段**，只给渲染层换外观用；所有眩晕统一走 `game.applyStun(m, dur, kind)`（新到期时间不早于旧的才覆盖来源）。**新增眩晕来源必须在这里登记 + 在 `drawMonsters` 里加对应外观**，否则又会全部画成冰壳。读不到字段（老快照）时按 `'ice'` 处理 |
 | 词条 trait | `config.js` 的 `TRAITS`。精英从 `ELITE_TRAIT_POOL` 随机挂 `ELITE_TRAIT_COUNT = 2` 个；`game.waveTraits(n)` 按波确定性生成并缓存，**预告与实际出怪一致** |
 | Boss（三只，0.29.0） | `config.js` 的 `MONSTERS.boss / brood / void`，`BOSS_ORDER = ['boss','brood','void']`。**判断「是不是 Boss」一律读 `MONSTERS[x.type].boss`，不要写 `type === 'boss'`**（狙击 ×2 / 献祭减半 / 陷阱 `bossPush` 都已这么写） |
 | Boss 出场 | `game.bossType`：`reset()` 里用 `seed ^ 0x9e3779b9` 派生的独立随机流选一只（**不消耗主 rng**，所以不扰动抽卡）。`game.bossForWave(n)`：标准局恒为 `bossType`；无尽每 `bossEvery` 波按 `BOSS_ORDER` 循环。`waveGroups(n)` 通过 `withBoss()` 把 `WAVES` 里的占位 `'boss'` 换成真 id —— **副本 / 服务器同 seed 必须算出同一只**，否则预告和实际出怪会不一致 |
@@ -248,7 +252,8 @@ docs/CHANGELOG.md       改动记录（append-only）
 | 调色板 palette | 颜色写成 `'@main'` / `'@dark'` / `'@light'` 时从 palette 取；palette 没给就按 `main` 自动推深浅。**怪物与英雄的 `main` 由渲染层传入**（`MONSTERS[type].color` / `PLAYER_COLORS`），所以改配色只改 `config.js` |
 | 塔等级外观 | 塔的 2 / 3 级不是换图，而是图层带 `lv: 2` / `lv: 3`，`drawSprite(..., { level })` 时才画出来 |
 | 背景缓存 | 草地 / 土路 / 鹅卵石 / 装饰物画进一张离屏画布，每帧只 `drawImage` 一次。地图或画布尺寸变了才重画（`renderer.bg`）。装饰物按地图 id 确定性撒点，避开路 / 塔位 / 基地 / 出生点 |
-| 粒子 fx | `renderer.fx` 数组，元素有 `kind`（`proj` 弹道 / `bolt` 闪电 / `ring` / `flash` / `spark` / `puff` / `sprite` / `text` / `decal` 焦痕）。全部由 `consume(events)` 生成，**只读 sim 事件，不改 sim** |
+| 粒子 fx | `renderer.fx` 数组，元素有 `kind`（`proj` 弹道 / `bolt` 闪电 / `beam` 光束 / `ring` / `flash` / `shock` 实心冲击盘 / `spark` / `puff` / `sprite` / `text` / `decal` 焦痕）。全部由 `consume(events)` 生成，**只读 sim 事件，不改 sim** |
+| 特效可读性（0.32.0） | 亮色特效在**浅色草地**上会糊掉，所以三条规矩：① alpha 用缓出 `1 - k²`（线性淡出时效果在生命周期一半就只剩一半亮度）；② 亮环 / 闪白 / 火花 / 闪电 / 光束先垫一层 `rgba(20,24,14,0.2~0.3)` 的**暗衬底**再画亮色；③ 需要「发光」时用 `globalCompositeOperation = 'lighter'` 叠一遍，**画完必须复位成 `source-over`**。所有半径先 `Math.max(0, …)`（负半径会让 `arc` 抛异常，0.25.2 因此卡死过） |
 | 音效 sfx | `src/audio/sfx.js`。`Sfx.consume(events, game)` 把同一批事件翻译成音效；界面操作直接 `sfx.play(name)`。每个音效有最小间隔（节流）与全局发声上限，按事件 x 坐标做左右声像 |
 | 商店 shop | `game.shop = { wave, items: [{id, stock}] }`。每个**备战阶段**刷新一次（`beginShop()`），只有备战阶段能买。货架**全队共享**（金币本来就是共享池） |
 | 商品 item | `config.js` 的 `SHOP_ITEMS`。`effect` 决定结算（card 随机卡 / gear 永久装备 / slot 塔位 / reroll 重随 / hero 英雄属性），价格 = `price × 买家 mods.shop.priceMul × 通胀` |
@@ -486,7 +491,7 @@ git push origin main
 - `balance.mjs --coop N --boss <id>`（0.30.0，150 局）：2 人 70.0 / 74.0 / 68.7、4 人 70.0 / 68.7 / 68.0
   （虫母 2 人局 74.0 贴上限，但 4 人局 68.7，判为噪声 → 没动数值；0.31.0 换成 `COOP.hpByRatio` 之后这条被重测）
 - `balance.mjs --mode endless --only balanced --runs 100`：**12.1 波**（与 0.16.0 基线一致）
-- `nettest.mjs` **70 项**全过（协议升到 **v5**：`bornAt` / `summonTimer` / `blinkTimer`）
+- `nettest.mjs` **75 项**全过（协议升到 **v5**：`bornAt` / `summonTimer` / `blinkTimer`）
 - `e2e.mjs` **209 项**全过（0.31.0 +4：房间地图选择 / 塔位共享；0.30.0 没加 e2e —— Boss 只在第 10 波出现，
   跑一局太久，改由 selftest + `map-preview.html?mon=&tick=&freeze=1` 肉眼核对）
 

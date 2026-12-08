@@ -1105,7 +1105,7 @@ export class Game {
           if (dist2(m.x, m.y, h.x, h.y) > r2) continue;
           this.dealDamage(m, dmg, 'phys', 'hero', pid);
           if (!m.dead && !m.controlImmune) {
-            m.stunUntil = Math.max(m.stunUntil, this.time + ab.stun);
+            this.applyStun(m, ab.stun, 'bash');
           }
         }
         // 「余震」：震完在原地留一块减速区域
@@ -1898,6 +1898,8 @@ export class Game {
       slowUntil: 0,
       slowFactor: 0,
       stunUntil: 0,
+      /** 眩晕来源（0.32.0）：'ice' / 'shock' / 'bash'，只给渲染层换外观用 */
+      stunKind: '',
       poisonStacks: 0,
       poisonDps: 0,
       poisonUntil: 0,
@@ -2082,7 +2084,7 @@ export class Game {
       for (const o of this.monsters) {
         if (o.dead || o === m || o.controlImmune) continue;
         if (dist2(o.x, o.y, m.x, m.y) > r2) continue;
-        o.stunUntil = Math.max(o.stunUntil, this.time + fx.dur);
+        this.applyStun(o, fx.dur, 'ice');
       }
     }
 
@@ -2113,6 +2115,24 @@ export class Game {
     }
 
     this.emit({ t: 'death', x: m.x, y: m.y, r: m.r, monsterType: m.type, boss: !!def.boss });
+  }
+
+  /**
+   * 施加眩晕 / 冻结（0.32.0）。
+   * 之前所有来源都只写 `stunUntil`，渲染层只能一律画成「冰壳」——
+   * 电磁塔的瘫痪、英雄的震地看起来都像被冰住了。
+   * 现在多记一个 `stunKind`（纯表现字段，不影响任何数值），渲染层按来源换外观：
+   *   'ice'   冰塔冻结 / 霜冻羁绊
+   *   'shock' 电磁塔瘫痪
+   *   'bash'  英雄震地 / 重锤
+   * 规则：**新到期时间不早于旧的才覆盖来源**，否则短眩晕会把长冰冻的外观改掉。
+   */
+  applyStun(m, dur, kind) {
+    const until = this.time + dur;
+    if (until >= m.stunUntil) {
+      m.stunUntil = until;
+      m.stunKind = kind;
+    }
   }
 
   applySlow(m, factor, dur, pid = this.viewPid) {
@@ -2221,8 +2241,8 @@ export class Game {
     }
     // 「重锤」：普攻有几率击晕（概率随层数叠加，各自独立判定一次）
     if (mh.stunChance > 0 && !t.dead && !t.controlImmune && this.rng.chance(mh.stunChance)) {
-      t.stunUntil = Math.max(t.stunUntil, this.time + HERO_CARD.hammerStun.dur);
-      this.emit({ t: 'freeze', x: t.x, y: t.y, r: 12 });
+      this.applyStun(t, HERO_CARD.hammerStun.dur, 'bash');
+      this.emit({ t: 'stun', kind: 'bash', x: t.x, y: t.y });
     }
     h.attackCount += 1;
     if (mh.chainLightning && h.attackCount % 4 === 0) {
@@ -2410,8 +2430,8 @@ export class Game {
         this.dealDamage(m, st.dmg, 'magic', 'tower', pid);
         // 瘫痪 = 停移动，与冰塔冻结完全同义（不打断近战），见 config.js 的 emp.stun
         if (!m.dead && !m.controlImmune) {
-          m.stunUntil = Math.max(m.stunUntil, this.time + st.stun);
-          this.emit({ t: 'stun', x: m.x, y: m.y });
+          this.applyStun(m, st.stun, 'shock');
+          this.emit({ t: 'stun', kind: 'shock', x: m.x, y: m.y });
         }
         fx = m.x;
         fy = m.y;
@@ -2447,7 +2467,7 @@ export class Game {
         !target.controlImmune &&
         this.rng.chance(TOWER_LV3.ice.freezeChance)
       ) {
-        target.stunUntil = this.time + TOWER_LV3.ice.freezeDur;
+        this.applyStun(target, TOWER_LV3.ice.freezeDur, 'ice');
         this.emit({ t: 'freeze', x: target.x, y: target.y });
       }
       return;

@@ -354,6 +354,7 @@ section('大招与自动施放（0.14.0）');
     ok('守卫大招（天罚）可以施放', gq.cast('r').ok);
     ok('天罚造成伤害', ma.hp < hp0 || ma.dead);
     ok('天罚眩晕敌人', ma.stunUntil > gq.time);
+    ok('天罚的眩晕来源是 bash（0.32.0）', ma.stunKind === 'bash', String(ma.stunKind));
   }
 
   // —— 自动施放 ——
@@ -395,7 +396,7 @@ section('大招与自动施放（0.14.0）');
   }
 
   // —— 协议 v4：开关要能被客户端发出来、也要能同步回来 ——
-  ok('协议版本 6', PROTOCOL_VERSION === 6, String(PROTOCOL_VERSION));
+  ok('协议版本 7', PROTOCOL_VERSION === 7, String(PROTOCOL_VERSION));
   ok('setAutoCast 在指令白名单里', COMMANDS.setAutoCast === 1);
   {
     const d = new Game({ seed: 1 });
@@ -746,6 +747,7 @@ section('新塔解锁（狙击 / 电磁 / 传送陷阱）');
   ok('电磁塔一次连锁 4 个目标', ms.filter((m) => m.hp < m.maxHp).length === 4,
     `实际 ${ms.filter((m) => m.hp < m.maxHp).length}`);
   ok('连到的目标被瘫痪', ms[0].stunUntil > ge.time && ms[3].stunUntil > ge.time);
+  ok('瘫痪来源是 shock（0.32.0）', ms[0].stunKind === 'shock', String(ms[0].stunKind));
   ok('超出跳跃半径的第 5 个没吃到', ms[4].hp === ms[4].maxHp);
   const ci = ge.spawnMonster('grunt', 0, 1, 0, ['control_immune']);
   ci.x = te.x + 10;
@@ -2042,6 +2044,24 @@ section('三只 Boss（0.29.0）');
     const snap = buildSnapshot(g, []);
     const packed = snap.monsters.find((x) => x.id === v.id);
     ok('快照带上 bornAt / summonTimer / blinkTimer', !!packed && packed.bornAt === v.bornAt && packed.blinkTimer === v.blinkTimer && packed.summonTimer === 0);
+  }
+
+  // —— 协议 v7：眩晕来源要过网络，否则联机客户端只能一律画成冰壳 ——
+  {
+    const g = new Game({ seed: 1 });
+    const m = g.spawnMonster('grunt', 200);
+    g.applyStun(m, 1, 'shock');
+    const snap = buildSnapshot(g, []);
+    const packed = snap.monsters.find((x) => x.id === m.id);
+    ok('快照带上 stunKind', !!packed && packed.stunKind === 'shock', String(packed?.stunKind));
+    const rep = new Game({ seed: 1 });
+    applySnapshot(rep, snap);
+    ok('副本里的 stunKind 一致', rep.monsters[0]?.stunKind === 'shock', String(rep.monsters[0]?.stunKind));
+    // 更长的旧眩晕不该被短眩晕改掉外观
+    const m2 = g.spawnMonster('grunt', 220);
+    g.applyStun(m2, 3, 'ice');
+    g.applyStun(m2, 0.3, 'shock');
+    ok('短眩晕不改长眩晕的来源', m2.stunKind === 'ice' && Math.abs(m2.stunUntil - g.time - 3) < 1e-6);
   }
 }
 

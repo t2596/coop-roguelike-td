@@ -202,7 +202,7 @@ export class Renderer {
     f.life = -(f.delay || 0);
     f.dur = f.dur ?? 0.4;
     this.fx.push(f);
-    if (this.fx.length > 900) this.fx.splice(0, this.fx.length - 900);
+    if (this.fx.length > 1400) this.fx.splice(0, this.fx.length - 1400);
   }
 
   /** 火花：朝四面八方飞的小点 */
@@ -244,28 +244,34 @@ export class Renderer {
     this.add({ kind: 'text', text: str, x, y, color, dur, size });
   }
 
-  /** 命中：一小撮火花 + 一下闪白 */
+  /**
+   * 命中（0.32.0 加强）。
+   * 原来只有 3 颗 1.6px 的火花 + 一个 0.1 秒的 8px 闪白，在浅色草地上几乎看不见。
+   * 现在：火花更多更大、闪白更大更久、再加一圈冲击环。
+   */
   hit(x, y, color, n = 3, big = false) {
-    this.sparks(x, y, n, color, big ? 170 : 110, big ? 2.4 : 1.6, big ? 0.34 : 0.24);
-    this.flash(x, y, big ? 14 : 8, big ? '#FFF1C9' : '#FFFFFF', 0.1);
-    if (big) this.ring(x, y, 4, 20, '#FAC775', 2, 0.28);
+    this.sparks(x, y, n + 2, color, big ? 210 : 140, big ? 3 : 2.2, big ? 0.42 : 0.32);
+    this.flash(x, y, big ? 22 : 13, big ? '#FFF1C9' : '#FFFFFF', big ? 0.2 : 0.16);
+    this.ring(x, y, 3, big ? 26 : 15, color, big ? 2.6 : 1.8, big ? 0.3 : 0.24);
   }
 
   /** 火系命中 */
   fireHit(x, y, k = 1) {
-    this.ring(x, y, 4 * k, 22 * k, '#EF9F27', 2, 0.3);
-    this.flash(x, y, 16 * k, '#FFF1C9', 0.12);
-    this.sparks(x, y, Math.round(4 * k), '#FAC775', 120, 2, 0.3);
-    this.smoke(x, y, Math.round(2 * k), 'rgba(90,70,60,0.35)', 16, 4, 0.4);
+    this.ring(x, y, 4 * k, 26 * k, '#EF9F27', 2.6, 0.34);
+    this.ring(x, y, 3 * k, 15 * k, '#FFF1C9', 1.6, 0.24);
+    this.flash(x, y, 20 * k, '#FFF1C9', 0.18);
+    this.sparks(x, y, Math.round(6 * k), '#FAC775', 150, 2.6, 0.36);
+    this.smoke(x, y, Math.round(2 * k), 'rgba(90,70,60,0.4)', 16, 4, 0.4);
   }
 
-  /** 爆炸：闪光 + 冲击环 + 火花 + 烟 */
+  /** 爆炸：闪光 + 实心冲击盘 + 双冲击环 + 火花 + 烟 */
   explosion(x, y, r, o = {}) {
     const { color = '#EF9F27', smoke = 'rgba(70,60,55,0.42)', sparks = 8, k = 1 } = o;
-    this.flash(x, y, r * 0.8, '#FFF1C9', 0.14);
-    this.ring(x, y, r * 0.25, r, color, 3, 0.36);
-    this.ring(x, y, r * 0.1, r * 0.7, '#FFF1C9', 1.5, 0.24);
-    this.sparks(x, y, Math.round(sparks * k), color, 190, 2.2, 0.4);
+    this.flash(x, y, r * 1.05, '#FFF1C9', 0.2);
+    this.add({ kind: 'shock', x, y, r, color, dur: 0.36 });
+    this.ring(x, y, r * 0.25, r, color, 4, 0.4);
+    this.ring(x, y, r * 0.1, r * 0.72, '#FFF1C9', 2.2, 0.28);
+    this.sparks(x, y, Math.round(sparks * k) + 3, color, 220, 2.8, 0.46);
     this.smoke(x, y, Math.round(5 * k), smoke, r * 0.55, r * 0.16, 0.6);
   }
 
@@ -291,43 +297,55 @@ export class Renderer {
             this.fireAt.set(t.id, now);
           }
           const dist = Math.hypot(e.x2 - e.x1, e.y2 - e.y1);
-          const proj = (name, dur, arc = 0, scale = 1) =>
-            this.add({ kind: 'proj', name, x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2, dur, arc, scale });
+          const proj = (name, dur, arc = 0, scale = 1, trail = '#FFFFFF') =>
+            this.add({ kind: 'proj', name, x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2, dur, arc, scale, trail });
+          /**
+           * 枪口火光（0.32.0）：原来开火只有塔身后坐，没有光。
+           * 「谁在打」是玩家判断战况的第一条信息，所以每次开火都给一下。
+           */
+          const MUZZLE = {
+            arrow: '#F1ECE0', shell: '#EF9F27', ice: COL.ice, poison: COL.poison,
+            chain: '#AFA9EC', arc: '#FAC775', sniper: '#FFFFFF', hero: '#EF9F27', clone: '#EF9F27',
+          };
+          const heavy = e.kind === 'sniper' || e.kind === 'shell';
+          this.flash(e.x1, e.y1, heavy ? 14 : 9, MUZZLE[e.kind] || '#FFFFFF', heavy ? 0.14 : 0.1);
           if (e.kind === 'arrow') {
-            proj('p_arrow', clamp(dist / 900, 0.05, 0.14));
-            this.hit(e.x2, e.y2, e.crit ? '#FAC775' : '#F1ECE0', e.crit ? 6 : 3, !!e.crit);
+            proj('p_arrow', clamp(dist / 900, 0.05, 0.14), 0, 1, '#F1ECE0');
+            this.hit(e.x2, e.y2, e.crit ? '#FAC775' : '#F1ECE0', e.crit ? 7 : 3, !!e.crit);
           } else if (e.kind === 'shell') {
-            proj('p_ball', clamp(dist / 520, 0.1, 0.26), 16);
+            proj('p_ball', clamp(dist / 520, 0.1, 0.26), 16, 1, '#D85A30');
           } else if (e.kind === 'ice') {
-            proj('p_ice', clamp(dist / 800, 0.05, 0.14));
-            this.ring(e.x2, e.y2, 3, 17, COL.ice, 1.6, 0.26);
-            this.add({ kind: 'sprite', name: 'fx_snow', x: e.x2, y: e.y2, vx: 0, vy: 0, grav: 0, rot: 0, vr: 3, scale: 0.75, dur: 0.32, fade: true });
-            this.sparks(e.x2, e.y2, 3, '#E6F1FB', 80, 1.6, 0.26);
+            proj('p_ice', clamp(dist / 800, 0.05, 0.14), 0, 1, COL.ice);
+            this.ring(e.x2, e.y2, 3, 19, COL.ice, 2.2, 0.3);
+            this.flash(e.x2, e.y2, 12, '#E6F1FB', 0.14);
+            this.add({ kind: 'sprite', name: 'fx_snow', x: e.x2, y: e.y2, vx: 0, vy: 0, grav: 0, rot: 0, vr: 3, scale: 0.9, dur: 0.38, fade: true });
+            this.sparks(e.x2, e.y2, 5, '#E6F1FB', 100, 2.2, 0.32);
           } else if (e.kind === 'poison') {
-            proj('p_glob', clamp(dist / 620, 0.08, 0.2), 12);
-            this.ring(e.x2, e.y2, 3, 15, COL.poison, 1.6, 0.3);
-            for (let i = 0; i < 2; i++) {
+            proj('p_glob', clamp(dist / 620, 0.08, 0.2), 12, 1, COL.poison);
+            this.ring(e.x2, e.y2, 3, 18, COL.poison, 2.2, 0.34);
+            this.flash(e.x2, e.y2, 11, '#C0DD97', 0.14);
+            for (let i = 0; i < 3; i++) {
               this.add({
                 kind: 'sprite', name: 'fx_bubble', x: e.x2 + rnd(-5, 5), y: e.y2 + rnd(-4, 4),
-                vx: rnd(-10, 10), vy: rnd(-34, -18), grav: 0, rot: 0, vr: 0, scale: rnd(0.5, 0.8), dur: rnd(0.35, 0.55), fade: true,
+                vx: rnd(-10, 10), vy: rnd(-34, -18), grav: 0, rot: 0, vr: 0, scale: rnd(0.6, 0.95), dur: rnd(0.4, 0.62), fade: true,
               });
             }
           } else if (e.kind === 'chain') {
-            this.add({ kind: 'bolt', x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2, color: '#AFA9EC', dur: 0.2, seed: this.fxSeq++ });
+            this.add({ kind: 'bolt', x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2, color: '#AFA9EC', dur: 0.26, seed: this.fxSeq++ });
             this.hit(e.x2, e.y2, '#CECBF6', 3);
           } else if (e.kind === 'arc') {
             // 电磁塔（0.17.0）：同一条 bolt，配色换成电光黄
-            this.add({ kind: 'bolt', x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2, color: '#FAC775', dur: 0.16, seed: this.fxSeq++ });
+            this.add({ kind: 'bolt', x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2, color: '#FAC775', dur: 0.24, seed: this.fxSeq++ });
             this.hit(e.x2, e.y2, '#FFF1C9', 2);
           } else if (e.kind === 'sniper') {
             // 狙击塔（0.17.0）：一条瞬时直线 + 命中爆点；打 Boss 时是金色
-            this.add({ kind: 'beam', x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2, color: e.boss ? '#FAC775' : '#E8E4D8', dur: 0.13 });
-            this.hit(e.x2, e.y2, e.boss ? '#FAC775' : '#F1ECE0', e.boss ? 8 : 4, true);
-            this.ring(e.x2, e.y2, 3, e.boss ? 26 : 16, e.boss ? '#FAC775' : '#FFFFFF', 1.6, 0.22);
+            this.add({ kind: 'beam', x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2, color: e.boss ? '#FAC775' : '#E8E4D8', dur: 0.22 });
+            this.hit(e.x2, e.y2, e.boss ? '#FAC775' : '#F1ECE0', e.boss ? 9 : 4, true);
+            this.ring(e.x2, e.y2, 3, e.boss ? 30 : 20, e.boss ? '#FAC775' : '#FFFFFF', 2.2, 0.26);
           } else {
             // hero / clone：火弹
             const k = e.kind === 'clone' ? 0.72 : 1;
-            proj('p_fire', clamp(dist / 720, 0.06, 0.16), 0, k);
+            proj('p_fire', clamp(dist / 720, 0.06, 0.16), 0, k, '#EF9F27');
             this.fireHit(e.x2, e.y2, k);
           }
           break;
@@ -408,19 +426,51 @@ export class Renderer {
           this.smoke(e.x, e.y + 6, 4, 'rgba(180,170,150,0.5)', 26, 5, 0.4);
           break;
         case 'freeze':
-          this.ring(e.x, e.y, 4, (e.r ?? 16) + 8, COL.ice, 2, 0.32);
-          this.flash(e.x, e.y, (e.r ?? 16) + 4, '#E6F1FB', 0.14);
-          for (let i = 0; i < 3; i++) {
+          // 冰冻（0.32.0 加强）：冰环 + 闪白 + 雪花 + 冰碴
+          this.ring(e.x, e.y, 4, (e.r ?? 16) + 10, COL.ice, 2.6, 0.36);
+          this.flash(e.x, e.y, (e.r ?? 16) + 6, '#E6F1FB', 0.18);
+          for (let i = 0; i < 4; i++) {
             this.add({
               kind: 'sprite', name: 'fx_snow', x: e.x + rnd(-8, 8), y: e.y + rnd(-8, 8),
-              vx: rnd(-30, 30), vy: rnd(-40, -10), grav: 60, rot: rnd(0, 3), vr: rnd(-4, 4), scale: rnd(0.5, 0.8), dur: 0.5, fade: true,
+              vx: rnd(-30, 30), vy: rnd(-40, -10), grav: 60, rot: rnd(0, 3), vr: rnd(-4, 4), scale: rnd(0.6, 0.95), dur: 0.55, fade: true,
+            });
+          }
+          for (let i = 0; i < 3; i++) {
+            this.add({
+              kind: 'sprite', name: 'fx_shard', x: e.x, y: e.y,
+              vx: rnd(-70, 70), vy: rnd(-90, -30), grav: 220, rot: rnd(0, 3), vr: rnd(-8, 8), scale: rnd(0.5, 0.8), dur: 0.45, fade: true,
+              palette: { main: '#B5D8F7', dark: '#378ADD' },
             });
           }
           break;
         case 'stun':
-          // 电磁塔的瘫痪（0.17.0）：一圈电光，不要和冰塔的雪花混掉
-          this.ring(e.x, e.y, 4, 18, '#FAC775', 1.6, 0.26);
-          this.sparks(e.x, e.y, 3, '#FFF1C9', 70, 1.4, 0.22);
+          // 眩晕（0.32.0）：按来源分开画，别再和冰冻混掉
+          if (e.kind === 'bash') {
+            // 英雄震地 / 重锤：一圈白环 + 几颗金星
+            this.ring(e.x, e.y, 5, 24, '#FFFFFF', 2.6, 0.32);
+            this.flash(e.x, e.y, 17, '#FFF1C9', 0.18);
+            this.sparks(e.x, e.y, 5, '#FAC775', 130, 2.4, 0.32);
+            for (let i = 0; i < 3; i++) {
+              const a = rnd(0, TAU);
+              this.add({
+                kind: 'sprite', name: 'fx_star', x: e.x, y: e.y - 6,
+                vx: Math.cos(a) * 60, vy: Math.sin(a) * 30 - 30, grav: 80, rot: rnd(0, 3), vr: rnd(-6, 6),
+                scale: rnd(0.5, 0.75), dur: 0.5, fade: true, palette: { main: '#FAC775', dark: '#854F0B' },
+              });
+            }
+          } else {
+            // 电磁塔瘫痪（0.17.0）：电光黄 + 几道短电弧
+            this.ring(e.x, e.y, 4, 21, '#FAC775', 2.4, 0.3);
+            this.flash(e.x, e.y, 15, '#FFF1C9', 0.16);
+            this.sparks(e.x, e.y, 5, '#FFF1C9', 110, 2.2, 0.3);
+            for (let i = 0; i < 3; i++) {
+              this.add({
+                kind: 'bolt', x1: e.x, y1: e.y,
+                x2: e.x + rnd(-18, 18), y2: e.y + rnd(-18, 18),
+                color: '#FAC775', dur: 0.2, seed: this.fxSeq++,
+              });
+            }
+          }
           break;
         case 'warp':
           // 传送陷阱（0.17.0）：起点收束 + 终点展开 + 中间虚线
@@ -1269,6 +1319,15 @@ export class Renderer {
       const r = def.r;
       const stunned = game.time < m.stunUntil;
       const slowed = !stunned && game.time < m.slowUntil;
+      /**
+       * 眩晕来源（0.32.0）：'ice' 冰冻 / 'shock' 电磁瘫痪 / 'bash' 震地重锤。
+       * 以前这里只有 `stunned` 一个布尔，**所有眩晕都画成冰壳**——
+       * 电磁塔把怪电住、英雄把它震晕，看起来都像被冰塔冻住了，玩家分不清是谁的功劳。
+       * 读不到 `stunKind`（老快照）时按冰冻处理，保持原样。
+       */
+      const stunKind = m.stunKind || 'ice';
+      /** 电击时身体轻微抖动（纯表现） */
+      const jitter = stunned && stunKind === 'shock' ? Math.sin(now * 60 + m.id) * 1.3 : 0;
 
       // 朝向：只有横向移动时更新
       if (Math.abs(p.dirX) > 0.05) this.face.set(m.id, p.dirX < 0);
@@ -1301,7 +1360,7 @@ export class Renderer {
       const grow = age < 0.35 ? 0.45 + 0.55 * (age / 0.35) : 1;
 
       const sprite = SPRITES[`m_${m.type}`];
-      drawSprite(ctx, sprite, p.x, p.y + yOff, {
+      drawSprite(ctx, sprite, p.x + jitter, p.y + yOff, {
         flip,
         phase: stunned ? 0 : now + m.id * 0.37,
         scale: grow,
@@ -1336,8 +1395,51 @@ export class Renderer {
       }
 
       const cy = p.y + yOff;
-      // 冰冻：罩一层冰壳
-      if (stunned) {
+      if (stunned && stunKind === 'shock') {
+        /**
+         * 电磁瘫痪：身体周围一圈电光 + 三道乱窜的电弧（0.32.0）。
+         * 配色用电磁塔的电光黄，和冰壳的冰蓝一眼可辨。
+         */
+        ctx.beginPath();
+        ctx.arc(p.x, cy, r + 4, 0, TAU);
+        ctx.strokeStyle = 'rgba(20,24,14,0.3)';
+        ctx.lineWidth = 3.6;
+        ctx.stroke();
+        ctx.strokeStyle = '#FAC775';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        for (let i = 0; i < 3; i++) {
+          const a0 = now * 11 + i * 2.1 + m.id;
+          ctx.beginPath();
+          ctx.moveTo(p.x + Math.cos(a0) * (r + 2), cy + Math.sin(a0) * (r + 2));
+          ctx.lineTo(p.x + Math.cos(a0 + 0.5) * (r + 11), cy + Math.sin(a0 + 0.5) * (r + 11));
+          ctx.lineTo(p.x + Math.cos(a0 + 1.0) * (r + 2), cy + Math.sin(a0 + 1.0) * (r + 2));
+          ctx.strokeStyle = i === 0 ? '#FFFFFF' : '#FAC775';
+          ctx.lineWidth = 2.2;
+          ctx.lineJoin = 'round';
+          ctx.stroke();
+        }
+      } else if (stunned && stunKind === 'bash') {
+        /** 震地 / 重锤：头顶一圈转星星（0.32.0） */
+        const hy = cy - r - 5;
+        ctx.beginPath();
+        ctx.ellipse(p.x, hy, r * 0.95, r * 0.34, 0, 0, TAU);
+        ctx.strokeStyle = 'rgba(20,24,14,0.3)';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        for (let i = 0; i < 3; i++) {
+          const a = now * 5 + i * (TAU / 3) + m.id;
+          drawSprite(ctx, SPRITES.fx_star, p.x + Math.cos(a) * r * 0.95, hy + Math.sin(a) * r * 0.34, {
+            scale: 0.6,
+            rot: a,
+            palette: { main: '#FAC775', dark: '#854F0B' },
+          });
+        }
+      } else if (stunned) {
+        // 冰冻：罩一层冰壳
         ctx.beginPath();
         ctx.moveTo(p.x - r - 3, cy + r + 2);
         ctx.lineTo(p.x - r - 1, cy - r * 0.4);
@@ -1615,12 +1717,33 @@ export class Renderer {
       const y = d <= step ? p.ty : p.y + (dy / d) * step;
       const rot = Math.atan2(dy, dx);
       const k = p.small ? 0.7 : 1.15;
-      drawSprite(ctx, SPRITES.p_fire, x, y, { rot, scale: k, phase: now });
+      // 拖尾（0.32.0）：原来只有两粒余烬，陨石 / 火球飞起来看不出轨迹
+      const tl = p.small ? 16 : 30;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x - Math.cos(rot) * tl, y - Math.sin(rot) * tl);
+      ctx.lineTo(x, y);
+      ctx.lineWidth = 7 * k;
+      ctx.strokeStyle = 'rgba(20,24,14,0.24)';
+      ctx.stroke();
+      ctx.lineWidth = 4.4 * k;
+      ctx.strokeStyle = '#EF9F27';
+      ctx.globalAlpha = 0.75;
+      ctx.stroke();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.lineWidth = 2.2 * k;
+      ctx.strokeStyle = '#FFF1C9';
+      ctx.globalAlpha = 0.7;
+      ctx.stroke();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+      ctx.lineCap = 'butt';
+      drawSprite(ctx, SPRITES.p_fire, x, y, { rot, scale: k * 1.1, phase: now });
       // 尾焰
-      for (let i = 1; i <= 2; i++) {
+      for (let i = 1; i <= 3; i++) {
         drawSprite(ctx, SPRITES.fx_ember, x - Math.cos(rot) * i * 8, y - Math.sin(rot) * i * 8, {
-          scale: k * (1 - i * 0.25),
-          alpha: 0.7 - i * 0.2,
+          scale: k * (1.15 - i * 0.22),
+          alpha: 0.85 - i * 0.2,
         });
       }
     }
@@ -1654,12 +1777,20 @@ export class Renderer {
       f.life += dt;
       if (f.life < 0) continue;
       const k = Math.min(1, f.life / f.dur);
-      const a = 1 - k;
+      /**
+       * 0.32.0：alpha 从线性改成**缓出**（1 - k²）。
+       * 线性淡出意味着效果在生命周期一半时只剩 50% 亮度——叠加浅色草地后基本看不见。
+       * 缓出让它在大部分时间里保持饱满，最后一小段才收掉。
+       */
+      const a = 1 - k * k;
 
       switch (f.kind) {
         case 'proj': {
-          const x = f.x1 + (f.x2 - f.x1) * k;
-          const y = f.y1 + (f.y2 - f.y1) * k - (f.arc ? f.arc * 4 * k * (1 - k) : 0);
+          const pos = (t) => [
+            f.x1 + (f.x2 - f.x1) * t,
+            f.y1 + (f.y2 - f.y1) * t - (f.arc ? f.arc * 4 * t * (1 - t) : 0),
+          ];
+          const [x, y] = pos(k);
           const rot = Math.atan2(f.y2 - f.y1, f.x2 - f.x1);
           if (f.arc) {
             ctx.beginPath();
@@ -1667,7 +1798,23 @@ export class Renderer {
             ctx.fillStyle = 'rgba(20,30,10,0.18)';
             ctx.fill();
           }
-          drawSprite(ctx, SPRITES[f.name], x, y, { rot, scale: f.scale ?? 1 });
+          // 拖尾（0.32.0）：原来只有一颗孤零零的弹体，飞得快时几乎看不出轨迹
+          const sc = f.scale ?? 1;
+          const [bx, by] = pos(Math.max(0, k - 0.22));
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(bx, by);
+          ctx.lineTo(x, y);
+          ctx.lineWidth = 5.5 * sc;
+          ctx.strokeStyle = 'rgba(20,24,14,0.26)';
+          ctx.stroke();
+          ctx.lineWidth = 3.2 * sc;
+          ctx.strokeStyle = f.trail || '#FFFFFF';
+          ctx.globalAlpha = 0.8;
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+          ctx.lineCap = 'butt';
+          drawSprite(ctx, SPRITES[f.name], x, y, { rot, scale: sc * 1.12 });
           break;
         }
         case 'bolt': {
@@ -1680,10 +1827,10 @@ export class Renderer {
           const pts = [];
           for (let i = 0; i <= seg; i++) {
             const t = i / seg;
-            const j = i === 0 || i === seg ? 0 : Math.sin((f.seed + i * 7.3 + f.life * 60) * 12.9898) * 9;
+            const j = i === 0 || i === seg ? 0 : Math.sin((f.seed + i * 7.3 + f.life * 60) * 12.9898) * 10;
             pts.push([f.x1 + dx * t + nx * j, f.y1 + dy * t + ny * j]);
           }
-          const stroke = (w, col, al) => {
+          const stroke = (w, col, al, comp = 'source-over') => {
             ctx.beginPath();
             ctx.moveTo(pts[0][0], pts[0][1]);
             for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
@@ -1691,30 +1838,52 @@ export class Renderer {
             ctx.strokeStyle = col;
             ctx.globalAlpha = al;
             ctx.lineJoin = 'round';
+            ctx.lineCap = 'round';
+            ctx.globalCompositeOperation = comp;
             ctx.stroke();
+            ctx.globalCompositeOperation = 'source-over';
             ctx.globalAlpha = 1;
+            ctx.lineCap = 'butt';
           };
           const wide = f.color || '#7F77DD';
           const mid = f.color || '#CECBF6';
-          stroke(5, wide, 0.35 * a);
-          stroke(2, mid, a);
-          stroke(1, '#FFFFFF', a);
+          // 暗衬底 → 外层辉光 → 亮芯 → 白芯 → 叠加发光（0.32.0：原来只有 5 / 2 / 1 三层，太细）
+          stroke(9, 'rgba(20,24,14,0.28)', a * 0.75);
+          stroke(6.5, wide, 0.5 * a);
+          stroke(3.2, mid, a);
+          stroke(1.5, '#FFFFFF', a);
+          stroke(3.4, mid, 0.55 * a, 'lighter');
+          // 落点闪一下
+          ctx.beginPath();
+          ctx.arc(f.x2, f.y2, 8, 0, TAU);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = 0.7 * a;
+          ctx.fill();
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.globalAlpha = 1;
           break;
         }
         case 'beam': {
-          // 狙击弹道（0.17.0）：一条几乎不拖尾的直线，外层柔光 + 内层白芯
-          ctx.beginPath();
-          ctx.moveTo(f.x1, f.y1);
-          ctx.lineTo(f.x2, f.y2);
-          ctx.lineWidth = 3.2;
-          ctx.strokeStyle = f.color;
-          ctx.globalAlpha = 0.28 * a;
-          ctx.stroke();
-          ctx.lineWidth = 1.2;
-          ctx.strokeStyle = '#FFFFFF';
-          ctx.globalAlpha = a;
-          ctx.stroke();
-          ctx.globalAlpha = 1;
+          // 狙击弹道（0.17.0 / 0.32.0 加粗）：外层柔光 + 亮芯 + 叠加发光
+          const line = (w, col, al, comp = 'source-over') => {
+            ctx.beginPath();
+            ctx.moveTo(f.x1, f.y1);
+            ctx.lineTo(f.x2, f.y2);
+            ctx.lineCap = 'round';
+            ctx.lineWidth = w;
+            ctx.strokeStyle = col;
+            ctx.globalAlpha = al;
+            ctx.globalCompositeOperation = comp;
+            ctx.stroke();
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.globalAlpha = 1;
+            ctx.lineCap = 'butt';
+          };
+          line(8, 'rgba(20,24,14,0.24)', a * 0.7);
+          line(6, f.color, 0.5 * a);
+          line(2.4, '#FFFFFF', a);
+          line(4, f.color, 0.5 * a, 'lighter');
           break;
         }
         case 'warp': {
@@ -1723,44 +1892,111 @@ export class Renderer {
           ctx.moveTo(f.x1, f.y1);
           ctx.lineTo(f.x2, f.y2);
           ctx.setLineDash([7, 6]);
-          ctx.lineWidth = 2;
+          ctx.lineWidth = 3.4;
+          ctx.strokeStyle = 'rgba(20,24,14,0.22)';
+          ctx.globalAlpha = 0.7 * a;
+          ctx.stroke();
+          ctx.lineWidth = 2.2;
           ctx.strokeStyle = '#5DCAA5';
-          ctx.globalAlpha = 0.5 * a;
+          ctx.globalAlpha = 0.85 * a;
           ctx.stroke();
           ctx.setLineDash([]);
           ctx.globalAlpha = 1;
           break;
         }
         case 'ring': {
-          const r = f.r0 + (f.r1 - f.r0) * (1 - (1 - k) * (1 - k));
+          // 0.32.0：负半径会让 arc 抛异常（0.25.2 的教训），所以先夹住
+          const r = Math.max(0, f.r0 + (f.r1 - f.r0) * (1 - (1 - k) * (1 - k)));
+          const w = Math.max(0.5, f.width * (1 + (1 - k) * 0.35));
           ctx.beginPath();
           ctx.arc(f.x, f.y, r, 0, TAU);
+          // 暗衬底：浅色草地上的亮环原本几乎看不见
+          ctx.lineWidth = w + 3;
+          ctx.strokeStyle = 'rgba(20,24,14,0.3)';
+          ctx.globalAlpha = a * 0.8;
+          ctx.stroke();
+          ctx.lineWidth = w;
           ctx.strokeStyle = f.color;
           ctx.globalAlpha = a;
-          ctx.lineWidth = f.width;
           ctx.stroke();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.lineWidth = w * 0.7;
+          ctx.strokeStyle = f.color;
+          ctx.globalAlpha = a * 0.55;
+          ctx.stroke();
+          ctx.globalCompositeOperation = 'source-over';
           ctx.globalAlpha = 1;
           break;
         }
         case 'flash': {
+          const r = Math.max(0, f.r * (0.6 + 0.4 * k));
           ctx.beginPath();
-          ctx.arc(f.x, f.y, f.r * (0.6 + 0.4 * k), 0, TAU);
-          ctx.fillStyle = f.color;
-          ctx.globalAlpha = 0.7 * a;
+          ctx.arc(f.x, f.y, r * 1.14, 0, TAU);
+          ctx.fillStyle = 'rgba(20,24,14,0.22)';
+          ctx.globalAlpha = a;
           ctx.fill();
+          ctx.beginPath();
+          ctx.arc(f.x, f.y, r, 0, TAU);
+          ctx.fillStyle = f.color;
+          ctx.globalAlpha = 0.88 * a;
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(f.x, f.y, r * 0.55, 0, TAU);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = 0.8 * a;
+          ctx.fill();
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.globalAlpha = 1;
+          break;
+        }
+        case 'shock': {
+          // 实心冲击盘（0.32.0 新增）：爆炸原来只有环，中间是空的，所以「炸到哪」不明显
+          const r = Math.max(0, f.r * (0.35 + 0.65 * (1 - (1 - k) * (1 - k))));
+          const g = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, r);
+          g.addColorStop(0, 'rgba(255,255,255,0.85)');
+          g.addColorStop(0.55, f.color);
+          g.addColorStop(1, 'rgba(255,255,255,0)');
+          ctx.beginPath();
+          ctx.arc(f.x, f.y, r, 0, TAU);
+          ctx.fillStyle = g;
+          ctx.globalAlpha = 0.55 * a;
+          ctx.fill();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = 0.35 * a;
+          ctx.fill();
+          ctx.globalCompositeOperation = 'source-over';
           ctx.globalAlpha = 1;
           break;
         }
         case 'spark': {
-          f.vy += (f.grav ?? 0) * dt;
-          f.x += f.vx * dt;
+          // 0.32.0：从小圆点改成沿速度方向的短划线，飞得更快也更显眼
+          f.vy = (f.vy ?? 0) + (f.grav ?? 0) * dt;
+          f.x += (f.vx ?? 0) * dt;
           f.y += f.vy * dt;
+          const sz = Math.max(0.4, f.size * (1 - k * 0.35));
+          const tx = f.x - (f.vx ?? 0) * 0.04;
+          const ty = f.y - f.vy * 0.04;
+          ctx.lineCap = 'round';
           ctx.beginPath();
-          ctx.arc(f.x, f.y, f.size * (1 - k * 0.5), 0, TAU);
-          ctx.fillStyle = f.color;
+          ctx.moveTo(tx, ty);
+          ctx.lineTo(f.x, f.y);
+          ctx.lineWidth = sz * 2.4;
+          ctx.strokeStyle = 'rgba(20,24,14,0.28)';
+          ctx.globalAlpha = a * 0.8;
+          ctx.stroke();
+          ctx.lineWidth = sz * 1.7;
+          ctx.strokeStyle = f.color;
           ctx.globalAlpha = a;
-          ctx.fill();
+          ctx.stroke();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.lineWidth = sz;
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.globalAlpha = a * 0.7;
+          ctx.stroke();
+          ctx.globalCompositeOperation = 'source-over';
           ctx.globalAlpha = 1;
+          ctx.lineCap = 'butt';
           break;
         }
         case 'puff': {
