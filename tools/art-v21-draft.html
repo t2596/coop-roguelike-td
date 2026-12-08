@@ -1,0 +1,882 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>美术草案 · v2.1 深度扩展</title>
+<style>
+  body { margin: 0; padding: 20px 24px 48px; background: #f4f2ec; color: #2c2c2a;
+         font: 13px/1.5 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  p.sub { margin: 0 0 14px; color: #5f5e5a; }
+  h2 { font-size: 14px; margin: 26px 0 4px; padding-bottom: 4px; border-bottom: 1px solid #dedbd2; }
+  h2 small { font-weight: 400; color: #5f5e5a; margin-left: 8px; }
+  p.note { margin: 0 0 10px; color: #5f5e5a; }
+  .grid { display: flex; flex-wrap: wrap; gap: 10px; }
+  .cell { background: #fff; border: 1px solid #dedbd2; border-radius: 8px; padding: 10px 12px;
+          display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .cell.grass { background: #cfe2b0; }
+  .cell.dark { background: #3a3a36; }
+  .cell b { font-weight: 500; font-size: 12px; }
+  .cell i { font-style: normal; font-size: 11px; color: #5f5e5a; text-align: center; max-width: 160px; }
+  .cell.dark i { color: #c9c7bf; }
+  .lv { display: flex; gap: 10px; align-items: flex-end; }
+  .lv span { font-size: 10px; color: #5f5e5a; display: block; text-align: center; }
+  .map { background: #fff; border: 1px solid #dedbd2; border-radius: 8px; padding: 10px; width: 340px; }
+  .map b { display: block; margin-top: 6px; font-weight: 500; }
+  .map i { font-style: normal; font-size: 11px; color: #5f5e5a; }
+  code { background: #ece9e0; padding: 1px 4px; border-radius: 3px; }
+</style>
+</head>
+<body>
+<h1>美术草案 · v2.1 深度扩展</h1>
+<p class="sub">对应设计文档 §4.7（跨类配方塔）、§7.4（结构向敌人）、§7.5（地图专属 Boss）、§10.6（新地图）。
+  <b>全部尚未接入游戏</b>：这里只画草案，风格与 <code>src/render/art.js</code> 完全一致（SVG 路径数据 + 图层动画），
+  实现时把 <code>DRAFT</code> 里的条目搬进 <code>SPRITES</code> 即可。</p>
+
+<div id="root"></div>
+
+<script type="module">
+// ───────────────────────── 路径构造器（与 art.js 同一套） ─────────────────────────
+const f = (v) => Math.round(v * 100) / 100;
+const circ = (cx, cy, r) =>
+  `M${f(cx - r)},${f(cy)}a${f(r)},${f(r)} 0 1,0 ${f(2 * r)},0a${f(r)},${f(r)} 0 1,0 ${f(-2 * r)},0Z`;
+const ell = (cx, cy, rx, ry) =>
+  `M${f(cx - rx)},${f(cy)}a${f(rx)},${f(ry)} 0 1,0 ${f(2 * rx)},0a${f(rx)},${f(ry)} 0 1,0 ${f(-2 * rx)},0Z`;
+const poly = (pts) => `M${pts.map(([x, y]) => `${f(x)},${f(y)}`).join('L')}Z`;
+const rrect = (x, y, w, h, r = 0) => {
+  const rr = Math.min(r, w / 2, h / 2);
+  if (rr <= 0) return poly([[x, y], [x + w, y], [x + w, y + h], [x, y + h]]);
+  return (
+    `M${f(x + rr)},${f(y)}H${f(x + w - rr)}A${f(rr)},${f(rr)} 0 0 1 ${f(x + w)},${f(y + rr)}` +
+    `V${f(y + h - rr)}A${f(rr)},${f(rr)} 0 0 1 ${f(x + w - rr)},${f(y + h)}` +
+    `H${f(x + rr)}A${f(rr)},${f(rr)} 0 0 1 ${f(x)},${f(y + h - rr)}` +
+    `V${f(y + rr)}A${f(rr)},${f(rr)} 0 0 1 ${f(x + rr)},${f(y)}Z`
+  );
+};
+const star = (cx, cy, ro, ri, n = 4, rot = -Math.PI / 2) => {
+  const pts = [];
+  for (let i = 0; i < n * 2; i++) {
+    const r = i % 2 === 0 ? ro : ri;
+    const a = rot + (i * Math.PI) / n;
+    pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+  }
+  return poly(pts);
+};
+const runeRing = (cx, cy, r, n, size) => {
+  let d = '';
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 - Math.PI / 2;
+    const px = cx + Math.cos(a) * r;
+    const py = cy + Math.sin(a) * r;
+    d += poly([[px, py - size], [px + size * 0.7, py], [px, py + size], [px - size * 0.7, py]]);
+  }
+  return d;
+};
+const drop = (cx, cy, w, h) =>
+  `M${f(cx)},${f(cy - h)}Q${f(cx + w)},${f(cy - h * 0.15)} ${f(cx + w * 0.7)},${f(cy + h * 0.25)}` +
+  `Q${f(cx)},${f(cy + h * 0.7)} ${f(cx - w * 0.7)},${f(cy + h * 0.25)}` +
+  `Q${f(cx - w)},${f(cy - h * 0.15)} ${f(cx)},${f(cy - h)}Z`;
+
+// ───────────────────────── 颜色工具（与 art.js 同一套） ─────────────────────────
+function parseHex(hex) {
+  if (typeof hex !== 'string' || hex[0] !== '#') return null;
+  const s = hex.slice(1);
+  const full = s.length === 3 ? s.split('').map((c) => c + c).join('') : s;
+  const n = Number.parseInt(full, 16);
+  if (Number.isNaN(n) || full.length !== 6) return null;
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+function shade(hex, amt) {
+  const rgb = parseHex(hex);
+  if (!rgb) return hex;
+  const t = amt < 0 ? 0 : 255;
+  const k = Math.abs(amt);
+  const out = rgb.map((c) => Math.round(c + (t - c) * k));
+  return `#${out.map((c) => c.toString(16).padStart(2, '0')).join('')}`;
+}
+function resolveColor(c, pal) {
+  if (typeof c !== 'string') return c;
+  if (c[0] !== '@') return c;
+  const key = c.slice(1);
+  if (pal[key]) return pal[key];
+  const main = pal.main || '#888780';
+  if (key === 'dark') return shade(main, -0.32);
+  if (key === 'darker') return shade(main, -0.55);
+  if (key === 'light') return shade(main, 0.38);
+  if (key === 'glow') return shade(main, 0.6);
+  return main;
+}
+const SHADOW = 'rgba(20,30,10,0.20)';
+
+/** 塔底座的通用三层石台（与 art.js 的 *_base 同一形状，只换配色） */
+function stoneBase(pal, extra = []) {
+  return {
+    box: [-24, -12, 48, 34],
+    palette: pal,
+    layers: [
+      { d: ell(0, 9, 21, 8), fill: SHADOW },
+      { d: ell(0, 5, 19, 8.4), fill: '@stoneShade', stroke: '@stoneDark', sw: 1.2 },
+      { d: ell(0, 2, 19, 8.4), fill: '@stone', stroke: '@stoneDark', sw: 1.2 },
+      { d: ell(0, 2, 13.5, 5.6), fill: '@stoneShade' },
+      ...extra,
+      { lv: 2, d: ell(0, 2, 19, 8.4), stroke: '@gold', sw: 1.8 },
+      { lv: 3, d: star(0, 2, 5, 2.2, 4), fill: '#FAC775', stroke: '#854F0B', sw: 0.8 },
+    ],
+  };
+}
+
+// ───────────────────────── 草案精灵 ─────────────────────────
+const DRAFT = {};
+
+// ═════════════ 配方塔（§4.7）· 底座 + 炮台 ═════════════
+
+/** 霜矢塔 = 箭塔 + 冰塔：弩臂换成冰钢，箭矢是一根冰棱 */
+DRAFT.t_frostarrow_base = stoneBase(
+  { stone: '#D6E6F2', stoneDark: '#2F6FB5', stoneShade: '#A9CBE4', gold: '#C99A2E' },
+  [
+    { d: poly([[-15, 4], [-12, -3], [-9, 5]]), fill: '#B5D8F7', stroke: '#2F6FB5', sw: 0.8 },
+    { d: poly([[15, 4], [12, -2], [9, 5]]), fill: '#B5D8F7', stroke: '#2F6FB5', sw: 0.8 },
+    { lv: 5, d: ell(0, 2, 21, 9.4), stroke: 'rgba(181,216,247,0.85)', sw: 1.2 },
+    { lv: 6, d: star(-13, -4, 3.2, 1.3, 4), fill: '#E6F1FB', stroke: '#2F6FB5', sw: 0.6 },
+    { lv: 6, d: star(13, -4, 3.2, 1.3, 4), fill: '#E6F1FB', stroke: '#2F6FB5', sw: 0.6 },
+  ],
+);
+DRAFT.t_frostarrow_top = {
+  box: [-22, -20, 44, 40],
+  palette: { steel: '#8FB4D9', steelDark: '#2F5D8C', string: '#FFFFFF', ice: '#CFE8FB', gold: '#FAC775', glow: '#E6F1FB' },
+  layers: [
+    { d: circ(0, -2, 15), fill: 'rgba(133,183,235,0.14)', stroke: 'rgba(133,183,235,0.45)', sw: 1.1, anim: 'pulse', amp: 0.07, spd: 3 },
+    { d: rrect(-10, -3, 20, 6, 2), fill: '@steel', stroke: '@steelDark', sw: 1.1 },
+    { d: 'M3,-12Q12,0 3,12', stroke: '@steelDark', sw: 2.4 },
+    { d: 'M3,-12L-4,0L3,12', stroke: '@string', sw: 0.9 },
+    { d: poly([[4, -3], [18, 0], [4, 3]]), fill: '@ice', stroke: '@steelDark', sw: 0.8 },
+    { d: rrect(-12, -5, 4, 10, 1.2), fill: '@steelDark' },
+    { d: star(-15, -12, 3.2, 1.2, 4), fill: '@glow', anim: 'bob', amp: 2.2, spd: 4 },
+    { d: star(14, -14, 2.8, 1.1, 4), fill: '@glow', anim: 'bob', amp: -2.2, spd: 5 },
+    { lv: 2, d: rrect(-3, -4.2, 4, 8.4, 1.2), fill: '@gold', stroke: '#854F0B', sw: 0.7 },
+    { lv: 3, d: 'M3,-13.5Q13.5,0 3,13.5', stroke: '@gold', sw: 1.1 },
+    { lv: 3, d: poly([[11, -3.4], [20, 0], [11, 3.4]]), fill: '@gold', stroke: '#854F0B', sw: 0.8 },
+    { lv: 5, d: poly([[-6, -9], [-2, -5], [-5, -2], [-9, -5]]), fill: '@ice', stroke: '@steelDark', sw: 0.8 },
+    { lv: 5, d: poly([[6, 9], [2, 5], [5, 2], [9, 5]]), fill: '@ice', stroke: '@steelDark', sw: 0.8 },
+    { lv: 6, d: circ(0, -2, 18), stroke: 'rgba(230,241,251,0.9)', sw: 1.2, anim: 'pulse', amp: 0.05, spd: 2.4 },
+    { lv: 6, d: star(18, -6, 3.4, 1.3, 4), fill: '@glow', anim: 'pulse', amp: 0.3, spd: 4 },
+  ],
+};
+
+/** 瘟疫炮 = 炮塔 + 毒塔：炮管上挂毒罐，炮口滴毒 */
+DRAFT.t_plaguecannon_base = stoneBase(
+  { stone: '#C2C9B4', stoneDark: '#3F4A3A', stoneShade: '#9AA58A', gold: '#C99A2E' },
+  [
+    { d: circ(-12, 6, 2.6), fill: '#6DB457' },
+    { d: circ(13, 5, 2.2), fill: '#6DB457' },
+    { lv: 5, d: ell(0, 3, 15, 6.2), fill: 'rgba(99,153,34,0.35)' },
+    { lv: 6, d: circ(-12, 6, 3.4), fill: '#97C459', anim: 'pulse', amp: 0.3, spd: 4 },
+    { lv: 6, d: circ(13, 5, 3), fill: '#97C459', anim: 'pulse', amp: 0.3, spd: 5 },
+  ],
+);
+DRAFT.t_plaguecannon_top = {
+  box: [-22, -22, 44, 40],
+  palette: { metal: '#5F5E5A', metalDark: '#2C2C2A', metalLight: '#8D8B83', goo: '#639922', gooLight: '#97C459', gold: '#C99A2E' },
+  layers: [
+    { d: circ(0, 0, 9), fill: '@metal', stroke: '@metalDark', sw: 1.3 },
+    { d: circ(0, 0, 5.4), fill: '@metalLight' },
+    { d: rrect(2, -4.6, 15, 9.2, 2.4), fill: '@metal', stroke: '@metalDark', sw: 1.2 },
+    { d: rrect(14, -5.8, 4.6, 11.6, 1.6), fill: '@metalDark' },
+    { d: rrect(5, -2, 8, 2, 1), fill: '@metalLight' },
+    { d: rrect(-7, -13, 11, 6.4, 2.4), fill: '#4A5544', stroke: '#232B20', sw: 1.1 },
+    { d: circ(-1.5, -9.8, 2.2), fill: '@gooLight', anim: 'pulse', amp: 0.3, spd: 5 },
+    { d: circ(16.5, 7.5, 1.8), fill: '@goo', anim: 'bob', amp: 1.6, spd: 5 },
+    { lv: 2, d: rrect(7, -5.2, 3, 10.4, 1), fill: '@gold', stroke: '#854F0B', sw: 0.7 },
+    { lv: 3, d: circ(0, 0, 3.4), fill: '@goo', stroke: '#232B20', sw: 0.8, anim: 'pulse', amp: 0.25, spd: 5 },
+    { lv: 3, d: rrect(14, -6.6, 5.4, 13.2, 1.8), stroke: '@gold', sw: 1.1 },
+    { lv: 5, d: 'M-3,8.5L-3,12M1,8.5L1,12M5,8.5L5,12', stroke: '@goo', sw: 1.8 },
+    { lv: 5, d: circ(-1.5, -9.8, 3.4), fill: '@goo', anim: 'pulse', amp: 0.3, spd: 5 },
+    { lv: 6, d: ell(7, -14, 7.5, 3.6), fill: 'rgba(99,153,34,0.38)', anim: 'pulse', amp: 0.18, spd: 3 },
+  ],
+};
+
+/** 超导塔 = 冰塔 + 电磁塔：双叉线圈夹一颗玻璃球，球外绕霜环 */
+DRAFT.t_superconductor_base = stoneBase(
+  { stone: '#D9D6F0', stoneDark: '#3A3648', stoneShade: '#B4AEE0', gold: '#C99A2E' },
+  [
+    { d: 'M-15,7Q-21,3 -16,-2', stroke: '#534AB7', sw: 1.7 },
+    { d: 'M15,7Q21,3 16,-2', stroke: '#534AB7', sw: 1.7 },
+    { lv: 5, d: ell(0, 2, 16, 6.8), stroke: 'rgba(181,216,247,0.9)', sw: 1.2 },
+    { lv: 6, d: circ(-15, 5, 2.4), fill: '#CECBF6', anim: 'pulse', amp: 0.3, spd: 6 },
+    { lv: 6, d: circ(15, 5, 2.4), fill: '#CECBF6', anim: 'pulse', amp: 0.3, spd: 7 },
+  ],
+);
+DRAFT.t_superconductor_top = {
+  box: [-24, -40, 48, 52],
+  palette: { copper: '#C87B4A', copperDark: '#7A4326', glass: '#CECBF6', spark: '#FAC775', gold: '#FAC775' },
+  layers: [
+    { d: circ(0, -20, 16), fill: 'rgba(175,169,236,0.14)', stroke: 'rgba(127,119,221,0.5)', sw: 1.2, anim: 'pulse', amp: 0.2, spd: 3 },
+    { d: rrect(-9.4, -16, 4.4, 18, 1.6), fill: '@copperDark' },
+    { d: rrect(5, -16, 4.4, 18, 1.6), fill: '@copperDark' },
+    { d: ell(0, -3, 9.4, 2.8), fill: '@copper', stroke: '@copperDark', sw: 0.8 },
+    { d: ell(0, -8, 8.8, 2.6), fill: '@copper', stroke: '@copperDark', sw: 0.8 },
+    { d: ell(0, -13, 8.2, 2.4), fill: '@copper', stroke: '@copperDark', sw: 0.8 },
+    { d: circ(0, -20, 6.4), fill: '@glass', stroke: '#534AB7', sw: 1.2 },
+    { d: circ(-2.2, -22.2, 2.1), fill: 'rgba(255,255,255,0.6)' },
+    { d: ell(0, -20, 11, 4.2), stroke: 'rgba(181,216,247,0.95)', sw: 1.3, anim: 'spin', spd: 0.8, pivot: [0, -20] },
+    { d: 'M-9,-24L-15,-29L-11,-28L-17,-34', stroke: '@spark', sw: 1.1, anim: 'flicker', spd: 9 },
+    { d: 'M9,-24L15,-29L11,-28L17,-34', stroke: '@spark', sw: 1.1, anim: 'flicker', spd: 11 },
+    { lv: 2, d: circ(0, -20, 7.8), stroke: '@gold', sw: 1 },
+    { lv: 3, d: star(0, -31, 4.8, 1.8, 4), fill: '#FFF1C9', stroke: '#534AB7', sw: 0.8, anim: 'pulse', amp: 0.25, spd: 5 },
+    { lv: 5, d: ell(0, -20, 14.5, 5.6), stroke: 'rgba(206,203,246,0.9)', sw: 1.2, anim: 'spin', spd: -0.6, pivot: [0, -20] },
+    { lv: 6, d: circ(0, -20, 13), stroke: 'rgba(206,203,246,0.85)', sw: 1.4, anim: 'pulse', amp: 0.12, spd: 4 },
+  ],
+};
+
+/** 攻城炮 = 狙击塔 + 炮塔：长枪管 + 大制退器，底座带沙袋 */
+DRAFT.t_siegecannon_base = stoneBase(
+  { stone: '#B9B7AE', stoneDark: '#44443F', stoneShade: '#8D8B83', gold: '#C99A2E' },
+  [
+    { d: ell(-15, 4, 7, 4), fill: '#BDAA7C', stroke: '#6B5A33', sw: 0.9 },
+    { d: ell(15, 4, 7, 4), fill: '#BDAA7C', stroke: '#6B5A33', sw: 0.9 },
+    { lv: 5, d: rrect(-16, -3, 3, 5, 0) + rrect(-7.5, -3, 3, 5, 0) + rrect(1, -3, 3, 5, 0) + rrect(9.5, -3, 3, 5, 0), fill: '#44443F' },
+    { lv: 6, d: ell(0, 2, 19, 8.4), stroke: '#EF9F27', sw: 1.2 },
+  ],
+);
+DRAFT.t_siegecannon_top = {
+  box: [-28, -20, 58, 40],
+  palette: { steel: '#8D8B83', steelDark: '#3A3A36', steelLight: '#C9C7BF', glass: '#85B7EB', gold: '#C99A2E', core: '#EF9F27' },
+  layers: [
+    { d: rrect(-26, -5, 13, 10, 2.2), fill: '#7A5A38', stroke: '#42301C', sw: 1 },
+    { d: rrect(-14, -3.2, 34, 6.4, 1.8), fill: '@steel', stroke: '@steelDark', sw: 1.1 },
+    { d: rrect(19, -6.6, 7.5, 13.2, 2), fill: '@steelDark' },
+    { d: 'M21,-3.4L24.5,-3.4M21,0L24.5,0M21,3.4L24.5,3.4', stroke: '@steelLight', sw: 1.1 },
+    { d: rrect(-10, -10.4, 15, 5, 2.2), fill: '#5F5E5A', stroke: '#2C2C2A', sw: 1 },
+    { d: circ(6.5, -7.9, 2.5), fill: '@glass', stroke: '#2C2C2A', sw: 0.8 },
+    { d: 'M-2,4L-9,11M-2,4L5,11', stroke: '@steelDark', sw: 1.8 },
+    { d: circ(-18, 7, 2.2), fill: '@core', stroke: '#854F0B', sw: 0.7 },
+    { d: circ(-13, 8.4, 2.2), fill: '@core', stroke: '#854F0B', sw: 0.7 },
+    { lv: 2, d: rrect(6, -4, 3, 8, 1), fill: '@gold', stroke: '#854F0B', sw: 0.7 },
+    { lv: 3, d: rrect(19, -7.4, 8.3, 14.8, 2.2), stroke: '@gold', sw: 1.1 },
+    { lv: 5, d: rrect(-14, -4.4, 34, 8.8, 2), stroke: '@gold', sw: 0.9 },
+    { lv: 6, d: star(26, -9, 4.2, 1.7, 4), fill: '#FFF1C9', stroke: '#854F0B', sw: 0.8, anim: 'pulse', amp: 0.25, spd: 5 },
+  ],
+};
+
+/** 磁暴陷阱 = 传送陷阱 + 电磁塔：符文环上立一根线圈 */
+DRAFT.t_magtrap_base = {
+  box: [-24, -12, 48, 34],
+  palette: { stone: '#C6C4CC', stoneDark: '#2F2B3F', stoneShade: '#9C99A8', gold: '#C99A2E', glow: '#7F77DD' },
+  layers: [
+    { d: ell(0, 9, 21, 8), fill: SHADOW },
+    { d: ell(0, 5, 20, 8.8), fill: '@stoneShade', stroke: '@stoneDark', sw: 1.2 },
+    { d: ell(0, 2, 19, 8.4), fill: '@stone', stroke: '@stoneDark', sw: 1.2 },
+    { d: ell(0, 2, 12, 5.2), fill: '#191528', stroke: '@glow', sw: 1.2 },
+    { d: ell(0, 2, 8, 3.2), fill: 'rgba(127,119,221,0.35)' },
+    { d: 'M-15,7Q-21,3 -16,-2', stroke: '#534AB7', sw: 1.7 },
+    { d: 'M15,7Q21,3 16,-2', stroke: '#534AB7', sw: 1.7 },
+    { lv: 2, d: ell(0, 2, 19, 8.4), stroke: '@gold', sw: 1.8 },
+    { lv: 3, d: star(0, 2, 5, 2.2, 4), fill: '#FAC775', stroke: '#854F0B', sw: 0.8 },
+    { lv: 5, d: ell(0, 2, 15.5, 6.6), stroke: 'rgba(175,169,236,0.9)', sw: 1.1 },
+    { lv: 6, d: circ(-15, 5, 2.2), fill: '#FAC775', anim: 'flicker', spd: 9 },
+    { lv: 6, d: circ(15, 5, 2.2), fill: '#FAC775', anim: 'flicker', spd: 11 },
+  ],
+};
+DRAFT.t_magtrap_top = {
+  box: [-26, -36, 52, 48],
+  palette: { ring: '#AFA9EC', ringDark: '#3A3480', glow: '#E6E3FB', copper: '#C87B4A', copperDark: '#7A4326', spark: '#FAC775' },
+  layers: [
+    { d: ell(0, 0, 15, 8), fill: 'rgba(127,119,221,0.16)', stroke: '@ring', sw: 1.6, anim: 'pulse', amp: 0.12, spd: 2.6 },
+    { d: runeRing(0, 0, 11.5, 6, 2.3), fill: '@glow', stroke: '@ringDark', sw: 0.6, anim: 'spin', spd: 0.9 },
+    { d: ell(0, -5, 9.5, 6.5), fill: 'rgba(127,119,221,0.28)', stroke: 'rgba(230,227,251,0.7)', sw: 0.8 },
+    { d: rrect(-1.7, -17, 3.4, 11, 1.2), fill: '@copperDark' },
+    { d: ell(0, -8, 5.6, 2.2), fill: '@copper', stroke: '@copperDark', sw: 0.7 },
+    { d: circ(0, -19, 3.8), fill: '#CECBF6', stroke: '#534AB7', sw: 1 },
+    { d: 'M-5,-20L-10,-25L-7,-24L-11,-29', stroke: '@spark', sw: 1, anim: 'flicker', spd: 10 },
+    { d: 'M5,-20L10,-25L7,-24L11,-29', stroke: '@spark', sw: 1, anim: 'flicker', spd: 12 },
+    { lv: 2, d: ell(0, 0, 18, 9.6), stroke: '@ring', sw: 1.1, anim: 'spin', spd: -0.5 },
+    { lv: 3, d: star(0, -25, 5, 2, 6), fill: '#FAC775', stroke: '@ringDark', sw: 0.9, anim: 'pulse', amp: 0.2, spd: 3.4 },
+    { lv: 5, d: runeRing(0, 0, 15.5, 8, 1.8), fill: '@ring', stroke: '@ringDark', sw: 0.5, anim: 'spin', spd: -0.7 },
+    { lv: 6, d: circ(0, -19, 7), stroke: 'rgba(250,199,117,0.9)', sw: 1.2, anim: 'pulse', amp: 0.2, spd: 5 },
+  ],
+};
+
+/** 增幅形态 = 辅助塔 + 任意战斗塔：不新增塔类型，只把战旗换成聚焦棱镜 */
+DRAFT.t_empower_base = stoneBase(
+  { stone: '#E4DCC6', stoneDark: '#854F0B', stoneShade: '#C4B78F', gold: '#C99A2E' },
+  [
+    { d: rrect(-14, 3, 28, 2.6, 1.2), fill: '#C99A2E', stroke: '#854F0B', sw: 0.7 },
+    { lv: 5, d: ell(0, 2, 16, 6.8), stroke: 'rgba(250,199,117,0.9)', sw: 1.2 },
+    { lv: 6, d: star(-13, 5, 3, 1.2, 4), fill: '#FFF1C9', anim: 'pulse', amp: 0.3, spd: 5 },
+    { lv: 6, d: star(13, 5, 3, 1.2, 4), fill: '#FFF1C9', anim: 'pulse', amp: 0.3, spd: 6 },
+  ],
+);
+DRAFT.t_empower_top = {
+  box: [-26, -38, 58, 50],
+  palette: { wood: '#7A5230', woodDark: '#4A3018', flag: '#EF9F27', flagDark: '#854F0B', orb: '#FAC775', lens: '#FFF1C9' },
+  layers: [
+    { d: poly([[6, -22], [30, -29], [30, -15]]), fill: 'rgba(250,199,117,0.25)', anim: 'pulse', amp: 0.12, spd: 3 },
+    { d: circ(0, -22, 12), fill: 'rgba(239,159,39,0.12)', stroke: 'rgba(239,159,39,0.5)', sw: 1.2, anim: 'pulse', amp: 0.2, spd: 2.4 },
+    { d: rrect(-2, -20, 4, 22, 1.6), fill: '@wood', stroke: '@woodDark', sw: 1 },
+    { d: ell(0, -22, 11.5, 4.6), stroke: 'rgba(239,159,39,0.75)', sw: 1.2, anim: 'spin', spd: 0.8, pivot: [0, -22] },
+    { d: poly([[-8, -22], [0, -31], [8, -22], [0, -13]]), fill: '@lens', stroke: '@flagDark', sw: 1.2 },
+    { d: poly([[-8, -22], [0, -31], [0, -22]]), fill: 'rgba(255,255,255,0.55)' },
+    { d: circ(0, -22, 3.2), fill: '@orb', stroke: '@flagDark', sw: 0.9, anim: 'pulse', amp: 0.15, spd: 3 },
+    { lv: 2, d: rrect(-3.4, -8, 6.8, 3, 1.2), fill: '@flag', stroke: '@flagDark', sw: 0.8 },
+    { lv: 3, d: star(0, -34, 5, 2, 4), fill: '#FFF1C9', stroke: '@flagDark', sw: 0.8, anim: 'pulse', amp: 0.2, spd: 4 },
+    { lv: 5, d: poly([[6, -22], [30, -34], [30, -10]]), fill: 'rgba(250,199,117,0.18)', anim: 'pulse', amp: 0.15, spd: 3 },
+    { lv: 6, d: circ(0, -22, 15), stroke: 'rgba(255,241,201,0.9)', sw: 1.3, anim: 'pulse', amp: 0.1, spd: 3 },
+  ],
+};
+
+// ═════════════ 结构向敌人（§7.4）· 面朝 +x ═════════════
+
+/** 吞噬者：嘴里叼着一块塔的碎石 */
+DRAFT.m_devourer = {
+  box: [-20, -18, 40, 36],
+  palette: { main: '#7A4E9E' },
+  layers: [
+    { d: ell(0, 12, 13, 3.4), fill: SHADOW },
+    { d: rrect(-8, 6, 5, 7, 2), fill: '@dark', anim: 'walk', amp: 0.4, pivot: [-5.5, 6], spd: 7 },
+    { d: rrect(2, 6, 5, 7, 2), fill: '@dark', anim: 'walk', amp: -0.4, pivot: [4.5, 6], spd: 7 },
+    { d: ell(-2, 0, 13, 10.5), fill: '@main', stroke: '@darker', sw: 1.4 },
+    { d: 'M4,-8Q19,-9 17,-1Q10,3 4,2Z', fill: '#3A1F52', stroke: '@darker', sw: 1.2 },
+    { d: poly([[6, -7.4], [8, -3.4], [10, -7.6]]), fill: '#FFFFFF' },
+    { d: poly([[11, -7.2], [12.6, -3.6], [14.6, -6.6]]), fill: '#FFFFFF' },
+    { d: poly([[6, 1.8], [8, -1.6], [10, 1.8]]), fill: '#FFFFFF' },
+    { d: poly([[11, 1.6], [12.6, -1.4], [14.4, 1.2]]), fill: '#FFFFFF' },
+    { d: rrect(12, -2.6, 4.4, 4.4, 1), fill: '#CFCBC0', stroke: '#5F5E5A', sw: 0.7 },
+    { d: circ(-6, -5, 2.4), fill: '#FFFFFF' },
+    { d: circ(-5.4, -4.8, 1.1), fill: '#2C2C2A' },
+    { d: ell(-4, -8.4, 4, 2), fill: 'rgba(255,255,255,0.25)' },
+  ],
+};
+
+/** 沉默者：兜帽幽灵，头顶一枚禁魔环 */
+DRAFT.m_silencer = {
+  box: [-20, -30, 40, 46],
+  palette: { main: '#4A6FA5' },
+  layers: [
+    { d: ell(0, 13, 9, 2.6), fill: SHADOW },
+    { d: 'M-9,-8Q-10,8 -6,12Q0,15 6,12Q10,8 9,-8Z', fill: '@main', stroke: '@darker', sw: 1.3 },
+    { d: 'M-9,-8Q0,-18 9,-8Q0,-4 -9,-8Z', fill: '@dark', stroke: '@darker', sw: 1.2 },
+    { d: ell(0, -6, 5.4, 4), fill: '#1C2733' },
+    { d: circ(-2, -6.4, 1.2), fill: '#9FE3FF', anim: 'flicker', spd: 5 },
+    { d: circ(2.4, -6.4, 1.2), fill: '#9FE3FF', anim: 'flicker', spd: 6 },
+    { d: circ(0, -21, 6.4), fill: 'rgba(159,227,255,0.14)', stroke: '#9FE3FF', sw: 1.4, anim: 'pulse', amp: 0.14, spd: 3 },
+    { d: 'M-4.4,-25.4L4.4,-16.6', stroke: '#9FE3FF', sw: 1.8 },
+    { d: 'M-11,4L-15,9M11,4L15,9', stroke: '@darker', sw: 1.6 },
+  ],
+};
+
+/** 窃贼：背着钱袋的小贼 */
+DRAFT.m_thief = {
+  box: [-18, -18, 36, 34],
+  palette: { main: '#2F6B62' },
+  layers: [
+    { d: ell(0, 11, 9, 2.6), fill: SHADOW },
+    { d: rrect(-5, 5, 3.6, 6, 1.4), fill: '@darker', anim: 'walk', amp: 0.7, pivot: [-3.2, 5], spd: 14 },
+    { d: rrect(1.4, 5, 3.6, 6, 1.4), fill: '@darker', anim: 'walk', amp: -0.7, pivot: [3.2, 5], spd: 14 },
+    { d: ell(-9, 3, 6.4, 6), fill: '#B98A3E', stroke: '#6B4A1A', sw: 1.1, anim: 'sway', amp: 0.25, pivot: [-5, -2], spd: 9 },
+    { d: 'M-9,-3L-11,-6M-9,-3L-7,-6', stroke: '#6B4A1A', sw: 1.2 },
+    { d: circ(-9, 3.6, 1.8), fill: '#FAC775' },
+    { d: ell(1, 0, 7.6, 7), fill: '@main', stroke: '@darker', sw: 1.2 },
+    { d: 'M-6,-5Q1,-14 8,-5Z', fill: '@dark', stroke: '@darker', sw: 1.1 },
+    { d: rrect(-3.4, -4.4, 9, 3, 1.4), fill: '#1C2A28' },
+    { d: circ(1.4, -3, 1), fill: '#FFFFFF' },
+    { d: circ(4.6, -3, 1), fill: '#FFFFFF' },
+  ],
+};
+
+/** 护盾怪：罩着一层只吃直接伤害的护盾 */
+DRAFT.m_shielded = {
+  box: [-22, -22, 44, 42],
+  palette: { main: '#5F7A8C' },
+  layers: [
+    { d: ell(0, 13, 10, 3), fill: SHADOW },
+    { d: rrect(-5.6, 7, 4.6, 6.4, 1.6), fill: '@darker', anim: 'walk', amp: 0.4, pivot: [-3.3, 7], spd: 8 },
+    { d: rrect(1, 7, 4.6, 6.4, 1.6), fill: '@darker', anim: 'walk', amp: -0.4, pivot: [3.3, 7], spd: 8 },
+    { d: rrect(-8, -6, 16, 15, 5), fill: '@main', stroke: '@darker', sw: 1.3 },
+    { d: 'M-7,-6Q-7,-15 0,-15Q7,-15 7,-6Z', fill: '@light', stroke: '@darker', sw: 1.2 },
+    { d: rrect(-4.4, -10.4, 9, 3, 1.4), fill: '#2C2C2A' },
+    { d: circ(1, -9, 0.9), fill: '#FAC775' },
+    { d: circ(4.2, -9, 0.9), fill: '#FAC775' },
+    { d: circ(0, 0, 17), fill: 'rgba(120,220,255,0.16)', stroke: '#78DCFF', sw: 1.8, anim: 'pulse', amp: 0.05, spd: 3 },
+    { d: 'M-12,-9Q-6,-16 2,-15', stroke: 'rgba(255,255,255,0.75)', sw: 1.4 },
+  ],
+};
+
+/** 巨盾：身体藏在一人高的塔盾后面 */
+DRAFT.m_bulwark = {
+  box: [-22, -24, 44, 44],
+  palette: { main: '#6B6B66' },
+  layers: [
+    { d: ell(0, 15, 13, 3.4), fill: SHADOW },
+    { d: rrect(-7, 8, 5, 7, 1.6), fill: '@darker', anim: 'walk', amp: 0.3, pivot: [-4.5, 8], spd: 5 },
+    { d: rrect(1, 8, 5, 7, 1.6), fill: '@darker', anim: 'walk', amp: -0.3, pivot: [3.5, 8], spd: 5 },
+    { d: ell(-4, 0, 8, 9), fill: '@main', stroke: '@darker', sw: 1.2 },
+    { d: circ(-5, -6, 4.6), fill: '@light', stroke: '@darker', sw: 1.1 },
+    { d: rrect(2, -18, 9, 32, 3), fill: '#9A988F', stroke: '#3A3A36', sw: 1.5 },
+    { d: rrect(4, -14, 5, 24, 1.6), fill: '#C9C7BF' },
+    { d: 'M6.5,-10L6.5,6M4,-2L9,-2', stroke: '#A32D2D', sw: 1.6 },
+    { d: poly([[11, -14], [15, -12], [11, -10]]), fill: '#3A3A36' },
+    { d: poly([[11, 8], [15, 10], [11, 12]]), fill: '#3A3A36' },
+  ],
+};
+
+/** 集群：一只小甲虫（成群出现，所以画得很小） */
+DRAFT.m_swarm = {
+  box: [-10, -10, 20, 20],
+  palette: { main: '#B0553A' },
+  layers: [
+    { d: ell(0, 6, 5.4, 1.6), fill: SHADOW },
+    { d: 'M-4,2L-7,5M4,2L7,5M-4,-1L-7,-3M4,-1L7,-3', stroke: '@darker', sw: 1 },
+    { d: ell(0, 0, 5.2, 4.2), fill: '@main', stroke: '@darker', sw: 1 },
+    { d: ell(-1.4, -1.4, 2, 1.2), fill: 'rgba(255,255,255,0.3)' },
+    { d: circ(2.6, -0.6, 0.9), fill: '#2C2C2A' },
+  ],
+};
+
+/** 停顿怪：背着时钟壳的蜗牛 */
+DRAFT.m_staller = {
+  box: [-20, -20, 40, 36],
+  palette: { main: '#9A7B2E' },
+  layers: [
+    { d: ell(0, 12, 13, 3), fill: SHADOW },
+    { d: 'M-14,8Q-6,11 8,9Q14,8 15,4Q14,1 10,2L-10,4Q-15,5 -14,8Z', fill: '@light', stroke: '@darker', sw: 1.2 },
+    { d: circ(-2, -3, 10), fill: '@main', stroke: '@darker', sw: 1.4 },
+    { d: circ(-2, -3, 7), fill: '#F4EBD0', stroke: '@darker', sw: 1 },
+    { d: 'M-2,-3L-2,-8M-2,-3L3,-1', stroke: '#3A3A36', sw: 1.4, anim: 'spin', spd: 1.2, pivot: [-2, -3] },
+    { d: circ(-2, -3, 1.2), fill: '#3A3A36' },
+    { d: 'M12,2L14,-5M15,2L18,-4', stroke: '@darker', sw: 1.3 },
+    { d: circ(14, -6, 1.5), fill: '@darker' },
+    { d: circ(18, -5, 1.5), fill: '@darker' },
+  ],
+};
+
+// ═════════════ 地图专属 Boss（§7.5） ═════════════
+
+/** 死灵法师（墓园）：长袍骷髅 + 魂火法杖 */
+DRAFT.m_necro = {
+  box: [-34, -46, 68, 76],
+  palette: { main: '#3F5A4A' },
+  layers: [
+    { d: ell(0, 24, 20, 5.4), fill: SHADOW },
+    { d: 'M-16,-8Q-18,14 -20,22Q0,27 20,22Q18,14 16,-8Z', fill: '@main', stroke: '@darker', sw: 1.6 },
+    { d: 'M-10,-8Q0,2 10,-8L8,20Q0,23 -8,20Z', fill: '@dark' },
+    { d: 'M-14,-10Q-15,-30 0,-31Q15,-30 14,-10Q0,-4 -14,-10Z', fill: '@dark', stroke: '@darker', sw: 1.6 },
+    { d: ell(0, -17, 8.4, 8.8), fill: '#E8E3D0', stroke: '@darker', sw: 1.2 },
+    { d: circ(-3.4, -18, 2.4), fill: '#1C1C1A' },
+    { d: circ(3.4, -18, 2.4), fill: '#1C1C1A' },
+    { d: circ(-3.4, -18, 1.1), fill: '#7FE08A', anim: 'flicker', spd: 5 },
+    { d: circ(3.4, -18, 1.1), fill: '#7FE08A', anim: 'flicker', spd: 6 },
+    { d: 'M-3,-11.6L3,-11.6M-1.6,-11.6L-1.6,-9M1.6,-11.6L1.6,-9', stroke: '@darker', sw: 1 },
+    { d: rrect(21, -34, 3, 56, 1.4), fill: '#5A3E22', stroke: '#2C1E10', sw: 1 },
+    { d: circ(22.5, -37, 6), fill: 'rgba(127,224,138,0.2)', stroke: '#7FE08A', sw: 1.2, anim: 'pulse', amp: 0.2, spd: 3.4 },
+    { d: drop(22.5, -37, 3.6, 5.4), fill: '#7FE08A', anim: 'flicker', spd: 7 },
+    { d: circ(-22, 2, 6.4), fill: 'rgba(127,224,138,0.16)', stroke: '#7FE08A', sw: 1.2, anim: 'pulse', amp: 0.16, spd: 3 },
+    { d: 'M-25,2L-19,2M-22,-1L-22,5', stroke: '#7FE08A', sw: 1.6 },
+  ],
+};
+
+/** 沼泽巨兽（沼泽）：苔背大蟾蜍，脚下回血光环 */
+DRAFT.m_swampbeast = {
+  box: [-38, -36, 76, 70],
+  palette: { main: '#5E7A3A' },
+  layers: [
+    { d: ell(0, 26, 30, 7), fill: SHADOW },
+    { d: rrect(-26, 14, 12, 13, 4), fill: '@dark', stroke: '@darker', sw: 1.3, anim: 'walk', amp: 0.2, pivot: [-20, 14], spd: 3 },
+    { d: rrect(14, 14, 12, 13, 4), fill: '@dark', stroke: '@darker', sw: 1.3, anim: 'walk', amp: -0.2, pivot: [20, 14], spd: 3 },
+    { d: 'M-32,2Q-34,-20 -8,-24Q16,-26 30,-10Q36,6 28,18Q0,24 -28,18Q-34,10 -32,2Z', fill: '@main', stroke: '@darker', sw: 1.7 },
+    { d: 'M-24,-14Q-10,-26 8,-22Q18,-18 12,-10Q-4,-12 -24,-14Z', fill: '#8FA85A', stroke: '@darker', sw: 1 },
+    { d: circ(-8, -18, 3), fill: '#A9C46C' },
+    { d: circ(2, -17, 2.2), fill: '#A9C46C' },
+    { d: 'M4,4Q22,2 30,8Q20,16 4,12Z', fill: '#2A3620', stroke: '@darker', sw: 1.3 },
+    { d: poly([[8, 4.4], [10, 8.4], [12, 4.4]]), fill: '#F4F1E4' },
+    { d: poly([[14, 4.6], [16, 8.6], [18, 5]]), fill: '#F4F1E4' },
+    { d: poly([[21, 5.4], [22.6, 9], [24.4, 6]]), fill: '#F4F1E4' },
+    { d: circ(-2, -8, 4.4), fill: '#F4F1E4', stroke: '@darker', sw: 1.1 },
+    { d: circ(-1.2, -7.6, 2), fill: '#2C2C2A' },
+    { d: circ(12, -12, 3.6), fill: '#F4F1E4', stroke: '@darker', sw: 1.1 },
+    { d: circ(12.6, -11.6, 1.7), fill: '#2C2C2A' },
+    { d: ell(0, 24, 34, 8), stroke: 'rgba(127,224,138,0.75)', sw: 1.6, anim: 'pulse', amp: 0.06, spd: 2.6 },
+    { d: circ(-20, -26, 3.4), fill: '#97C459', stroke: '#3F4A3A', sw: 0.8, anim: 'bob', amp: 2.4, spd: 4 },
+    { d: circ(24, -24, 2.6), fill: '#97C459', stroke: '#3F4A3A', sw: 0.8, anim: 'bob', amp: -2.4, spd: 5 },
+  ],
+};
+
+/** 钻地巨虫（矿坑）：从土堆里钻出，钻头会抖 */
+DRAFT.m_burrower = {
+  box: [-36, -42, 72, 70],
+  palette: { main: '#8A6A4A' },
+  layers: [
+    { d: ell(0, 26, 30, 7), fill: SHADOW },
+    { d: 'M-32,26Q-22,10 -8,16Q0,8 10,16Q24,10 32,26Z', fill: '#6B4A2E', stroke: '#3A2616', sw: 1.4 },
+    { d: circ(-10, 6, 12), fill: '@dark', stroke: '@darker', sw: 1.4 },
+    { d: circ(-4, -8, 12), fill: '@main', stroke: '@darker', sw: 1.4 },
+    { d: circ(4, -22, 11), fill: '@main', stroke: '@darker', sw: 1.4 },
+    { d: 'M-10,-2Q-4,2 2,-2M-2,-16Q4,-12 10,-16', stroke: '@darker', sw: 1.2 },
+    { d: poly([[2, -30], [18, -40], [20, -24], [12, -18]]), fill: '#C9C7BF', stroke: '#3A3A36', sw: 1.3, anim: 'sway', amp: 0.12, pivot: [12, -24], spd: 9 },
+    { d: 'M6,-30L18,-36M8,-24L19,-28', stroke: '#3A3A36', sw: 1.2 },
+    { d: circ(8, -28, 2.6), fill: '#FF6B4A', anim: 'flicker', spd: 6 },
+    { d: circ(-24, 14, 3), fill: '#8D8B83', stroke: '#3A3A36', sw: 0.8, anim: 'bob', amp: 2, spd: 6 },
+    { d: circ(24, 12, 2.4), fill: '#8D8B83', stroke: '#3A3A36', sw: 0.8, anim: 'bob', amp: -2, spd: 7 },
+  ],
+};
+
+/** 收税官（税关）：高礼帽胖商人，一手账本一手钱袋 */
+DRAFT.m_taxman = {
+  box: [-36, -48, 72, 78],
+  palette: { main: '#7A4A6A' },
+  layers: [
+    { d: ell(0, 25, 22, 6), fill: SHADOW },
+    { d: rrect(-11, 14, 8, 11, 2.4), fill: '@darker', anim: 'walk', amp: 0.25, pivot: [-7, 14], spd: 4 },
+    { d: rrect(3, 14, 8, 11, 2.4), fill: '@darker', anim: 'walk', amp: -0.25, pivot: [7, 14], spd: 4 },
+    { d: 'M-20,4Q-22,-14 0,-16Q22,-14 20,4Q22,18 0,20Q-22,18 -20,4Z', fill: '@main', stroke: '@darker', sw: 1.6 },
+    { d: 'M-6,-14Q0,10 6,-14Z', fill: '#F4EBD0', stroke: '@darker', sw: 1 },
+    { d: 'M-20,2Q0,10 20,2', stroke: '#C99A2E', sw: 2.4 },
+    { d: circ(0, -22, 9), fill: '#E8C9A8', stroke: '@darker', sw: 1.3 },
+    { d: rrect(-12, -32, 24, 4, 1.6), fill: '#2C2C2A' },
+    { d: rrect(-8.4, -46, 16.8, 15, 2), fill: '#2C2C2A', stroke: '#000000', sw: 0.8 },
+    { d: rrect(-8.4, -36, 16.8, 3.4, 0), fill: '#C99A2E' },
+    { d: circ(-3, -22, 1.3), fill: '#2C2C2A' },
+    { d: circ(3.4, -22, 1.3), fill: '#2C2C2A' },
+    { d: 'M-4,-17Q0,-14 4,-17', stroke: '@darker', sw: 1.2 },
+    { d: ell(24, 6, 9, 10), fill: '#B98A3E', stroke: '#6B4A1A', sw: 1.3, anim: 'sway', amp: 0.15, pivot: [20, -4], spd: 4 },
+    { d: circ(24, 7, 3), fill: '#FAC775', stroke: '#854F0B', sw: 0.7 },
+    { d: rrect(-32, -4, 12, 15, 1.6), fill: '#F4EBD0', stroke: '@darker', sw: 1.1 },
+    { d: 'M-29,0L-23,0M-29,4L-23,4M-29,8L-25,8', stroke: '#5F5E5A', sw: 1 },
+  ],
+};
+
+/** 暗影（迷雾）：无腿的烟状身体，外圈虚线表示「未照明时不可锁定」 */
+DRAFT.m_shadow = {
+  box: [-32, -44, 64, 74],
+  palette: { main: '#2B2B3A' },
+  layers: [
+    { d: ell(0, 26, 18, 5), fill: SHADOW },
+    { d: 'M-16,-12Q-20,8 -12,18Q-6,26 0,20Q6,28 12,18Q20,8 16,-12Z', fill: '@main', stroke: '#000000', sw: 1.2 },
+    { d: 'M-12,20Q-8,28 -4,22M4,22Q8,30 12,20', stroke: '@dark', sw: 2, anim: 'sway', amp: 0.2, pivot: [0, 18], spd: 3 },
+    { d: 'M-16,-12Q-14,-32 0,-34Q14,-32 16,-12Q0,-6 -16,-12Z', fill: '@main', stroke: '#000000', sw: 1.2 },
+    { d: 'M-9,-20Q-5,-24 -1,-20Q-5,-17 -9,-20Z', fill: '#C9A7FF', anim: 'flicker', spd: 4 },
+    { d: 'M1,-20Q5,-24 9,-20Q5,-17 1,-20Z', fill: '#C9A7FF', anim: 'flicker', spd: 5 },
+    { d: 'M-16,-6Q-26,-2 -24,8', stroke: '@main', sw: 4, anim: 'sway', amp: 0.25, pivot: [-16, -6], spd: 3 },
+    { d: 'M16,-6Q26,-2 24,8', stroke: '@main', sw: 4, anim: 'sway', amp: -0.25, pivot: [16, -6], spd: 3.4 },
+    { d: circ(0, -6, 26), stroke: 'rgba(201,167,255,0.5)', sw: 1.2, anim: 'pulse', amp: 0.05, spd: 2.2 },
+  ],
+};
+
+/** 折跃者（传送门）：一圈符文环包着一颗折跃核心 */
+DRAFT.m_warper = {
+  box: [-36, -42, 72, 72],
+  palette: { main: '#5B4A9E' },
+  layers: [
+    { d: ell(0, 26, 16, 4.4), fill: SHADOW },
+    { d: circ(0, -6, 24), fill: 'rgba(127,119,221,0.12)', stroke: '@main', sw: 2.4 },
+    { d: runeRing(0, -6, 24, 8, 3.4), fill: '#CECBF6', stroke: '#2E2470', sw: 0.7, anim: 'spin', spd: 0.7, pivot: [0, -6] },
+    { d: circ(0, -6, 16), fill: '#191528', stroke: '#AFA9EC', sw: 1.4 },
+    { d: circ(0, -6, 11), fill: 'rgba(175,169,236,0.35)', anim: 'pulse', amp: 0.14, spd: 3 },
+    { d: star(0, -6, 8, 3.4, 4), fill: '#E6E3FB', stroke: '#2E2470', sw: 0.9, anim: 'spin', spd: -1.4, pivot: [0, -6] },
+    { d: circ(0, -6, 2.6), fill: '#FAC775' },
+    { d: poly([[-30, -26], [-24, -30], [-22, -22]]), fill: '@main', stroke: '#2E2470', sw: 0.9, anim: 'bob', amp: 3, spd: 3 },
+    { d: poly([[30, -24], [25, -30], [23, -21]]), fill: '@main', stroke: '#2E2470', sw: 0.9, anim: 'bob', amp: -3, spd: 3.6 },
+    { d: poly([[-26, 14], [-20, 18], [-21, 9]]), fill: '@main', stroke: '#2E2470', sw: 0.9, anim: 'bob', amp: -2.4, spd: 4 },
+    { d: poly([[26, 14], [20, 18], [21, 9]]), fill: '@main', stroke: '#2E2470', sw: 0.9, anim: 'bob', amp: 2.4, spd: 4.4 },
+  ],
+};
+
+// ═════════════ 新地图示意（§10.6）· 只表达规则与美术方向，不是最终几何 ═════════════
+const mapSvg = (o) => {
+  const W = 340;
+  const H = 200;
+  const path = o.path.map(([x, y]) => `${x},${y}`).join(' ');
+  const slots = o.slots
+    .map(([x, y]) => `<circle cx="${x}" cy="${y}" r="6.5" fill="#E4DCC6" stroke="#854F0B" stroke-width="1.2"/>`)
+    .join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+  <rect width="${W}" height="${H}" rx="6" fill="${o.ground}"/>
+  ${o.under || ''}
+  <polyline points="${path}" fill="none" stroke="${o.road}" stroke-width="16" stroke-linejoin="round" stroke-linecap="round"/>
+  ${o.over || ''}
+  ${slots}
+  <g transform="translate(${o.gate[0]} ${o.gate[1]})">
+    <rect x="-7" y="-12" width="14" height="24" rx="3" fill="#5F5E5A" stroke="#2C2C2A"/>
+    <rect x="-3" y="-6" width="6" height="18" fill="#2C2C2A"/>
+  </g>
+  <g transform="translate(${o.keep[0]} ${o.keep[1]})">
+    <rect x="-11" y="-9" width="22" height="18" rx="2" fill="#CFCBC0" stroke="#5F5E5A"/>
+    <rect x="-11" y="-14" width="5" height="6" fill="#CFCBC0" stroke="#5F5E5A"/>
+    <rect x="-2.5" y="-14" width="5" height="6" fill="#CFCBC0" stroke="#5F5E5A"/>
+    <rect x="6" y="-14" width="5" height="6" fill="#CFCBC0" stroke="#5F5E5A"/>
+    <rect x="-3" y="-1" width="6" height="10" fill="#854F0B"/>
+  </g>
+</svg>`;
+};
+
+const MAP_THUMBS = [
+  {
+    name: '沼泽',
+    rule: '规则：减速 / 冻结 / 瘫痪 ×0.5，毒伤 +50% —— 控制流废，毒与爆发强（传送陷阱不受影响）',
+    svg: mapSvg({
+      ground: '#7F9A63',
+      road: '#C7B98A',
+      path: [[0, 50], [90, 50], [90, 140], [190, 140], [190, 60], [290, 60], [290, 150], [340, 150]],
+      slots: [[45, 95], [135, 105], [240, 100], [320, 110], [60, 172], [235, 178]],
+      gate: [8, 50],
+      keep: [326, 150],
+      under:
+        '<ellipse cx="70" cy="168" rx="55" ry="20" fill="#4E8C8A" opacity="0.85"/>' +
+        '<ellipse cx="250" cy="38" rx="48" ry="16" fill="#4E8C8A" opacity="0.85"/>' +
+        '<ellipse cx="205" cy="182" rx="36" ry="12" fill="#3F7A78" opacity="0.85"/>',
+      over:
+        '<circle cx="60" cy="162" r="4" fill="#97C459"/><circle cx="78" cy="172" r="3" fill="#97C459"/>' +
+        '<circle cx="240" cy="34" r="3.5" fill="#97C459"/><circle cx="262" cy="42" r="2.6" fill="#97C459"/>' +
+        '<path d="M30,150L28,138M36,152L36,140M42,151L45,140" stroke="#3F5A2A" stroke-width="1.6"/>' +
+        '<path d="M215,30L213,20M221,31L221,21M227,30L230,21" stroke="#3F5A2A" stroke-width="1.6"/>',
+    }),
+  },
+  {
+    name: '迷雾',
+    rule: '规则：只有照明范围内（英雄 / 辅助塔 / 照明塔）的怪可被锁定；飞行怪不受影响',
+    svg: mapSvg({
+      ground: '#8E9AA0',
+      road: '#C9C3B4',
+      path: [[0, 150], [80, 150], [80, 60], [180, 60], [180, 140], [270, 140], [270, 60], [340, 60]],
+      slots: [[40, 110], [125, 105], [225, 105], [310, 105], [130, 178], [240, 178]],
+      gate: [8, 150],
+      keep: [326, 60],
+      over:
+        '<ellipse cx="90" cy="80" rx="70" ry="34" fill="#FFFFFF" opacity="0.5"/>' +
+        '<ellipse cx="235" cy="125" rx="80" ry="36" fill="#FFFFFF" opacity="0.45"/>' +
+        '<ellipse cx="165" cy="40" rx="60" ry="22" fill="#FFFFFF" opacity="0.4"/>' +
+        '<circle cx="225" cy="105" r="46" fill="rgba(255,241,201,0.35)" stroke="#FAC775" stroke-width="1.6"/>',
+    }),
+  },
+  {
+    name: '传送门',
+    rule: '规则：路径 40% 处瞬移到 65% 处（跳过 25% 路程）；推回不跨门 —— 门前门后都得有塔',
+    svg: mapSvg({
+      ground: '#7C7896',
+      road: '#CFC9B4',
+      path: [[0, 60], [100, 60], [100, 150], [200, 150], [200, 60], [300, 60], [300, 160], [340, 160]],
+      slots: [[50, 105], [150, 105], [250, 105], [320, 115], [60, 180], [250, 182]],
+      gate: [8, 60],
+      keep: [326, 160],
+      over:
+        '<path d="M100,105L200,105" stroke="#E6E3FB" stroke-width="3" stroke-dasharray="6 6"/>' +
+        '<circle cx="100" cy="105" r="13" fill="rgba(127,119,221,0.35)" stroke="#AFA9EC" stroke-width="2"/>' +
+        '<circle cx="200" cy="105" r="13" fill="rgba(127,119,221,0.35)" stroke="#AFA9EC" stroke-width="2"/>' +
+        '<path d="M40,170L46,158L52,170Z M262,180L268,168L274,180Z" fill="#AFA9EC" opacity="0.8"/>',
+    }),
+  },
+];
+
+// ───────────────────────── 渲染 ─────────────────────────
+const root = document.getElementById('root');
+const BIG = Number(new URLSearchParams(location.search).get('size')) || 0;
+const REG = [];
+
+function parts(def, level, prefix) {
+  const pal = def.palette || {};
+  const map = {};
+  const markup = def.layers
+    .filter((L) => (L.lv ?? 1) <= level)
+    .map((L, i) => {
+      const key = `${prefix}${i}`;
+      map[key] = L;
+      const attrs = [`d="${L.d}"`, `fill="${L.fill ? resolveColor(L.fill, pal) : 'none'}"`];
+      if (L.stroke) {
+        attrs.push(`stroke="${resolveColor(L.stroke, pal)}"`, `stroke-width="${L.sw ?? 1}"`,
+          'stroke-linejoin="round" stroke-linecap="round"');
+      }
+      if (L.alpha != null) attrs.push(`opacity="${L.alpha}"`);
+      return `<g data-k="${key}"><path ${attrs.join(' ')}/></g>`;
+    })
+    .join('');
+  return { markup, map };
+}
+
+function spriteSvg(key, o = {}) {
+  const def = DRAFT[key];
+  const box = def.box;
+  const size = o.size || BIG || 96;
+  const k = size / Math.max(box[2], box[3]);
+  const { markup, map } = parts(def, o.level ?? 1, 's');
+  return {
+    map,
+    html: `<svg xmlns="http://www.w3.org/2000/svg" width="${f(box[2] * k)}" height="${f(box[3] * k)}" viewBox="${box.map(f).join(' ')}">${markup}</svg>`,
+  };
+}
+
+function towerSvg(baseKey, topKey, o = {}) {
+  const b = DRAFT[baseKey];
+  const t = DRAFT[topKey];
+  const bb = b.box;
+  const tb = t.box;
+  const box = [Math.min(bb[0], tb[0]), Math.min(bb[1], tb[1]), 0, 0];
+  box[2] = Math.max(bb[0] + bb[2], tb[0] + tb[2]) - box[0];
+  box[3] = Math.max(bb[1] + bb[3], tb[1] + tb[3]) - box[1];
+  const size = o.size || BIG || 76;
+  const k = size / Math.max(box[2], box[3]);
+  const level = o.level ?? 1;
+  const pb = parts(b, level, 'b');
+  const pt = parts(t, level, 't');
+  return {
+    map: { ...pb.map, ...pt.map },
+    html: `<svg xmlns="http://www.w3.org/2000/svg" width="${f(box[2] * k)}" height="${f(box[3] * k)}" viewBox="${box.map(f).join(' ')}"><g>${pb.markup}</g><g>${pt.markup}</g></svg>`,
+  };
+}
+
+function section(title, sub, note) {
+  const h = document.createElement('h2');
+  h.innerHTML = `${title}<small>${sub || ''}</small>`;
+  root.appendChild(h);
+  if (note) {
+    const p = document.createElement('p');
+    p.className = 'note';
+    p.innerHTML = note;
+    root.appendChild(p);
+  }
+  const grid = document.createElement('div');
+  grid.className = 'grid';
+  root.appendChild(grid);
+  return grid;
+}
+
+function addCell(grid, inner, name, verb, cls = '') {
+  const el = document.createElement('div');
+  el.className = `cell ${cls}`;
+  el.innerHTML = `${inner}<b>${name}</b>${verb ? `<i>${verb}</i>` : ''}`;
+  grid.appendChild(el);
+  return el;
+}
+
+function put(el, svg) {
+  el.insertAdjacentHTML('afterbegin', svg.html);
+  REG.push({ el, map: svg.map });
+}
+
+// ── 1. 配方塔 ──
+const RECIPES = [
+  { id: 'frostarrow', name: '霜矢塔', src: '箭塔 + 冰塔', verb: '控制绑在输出上：每次命中自带减速' },
+  { id: 'plaguecannon', name: '瘟疫炮', src: '炮塔 + 毒塔', verb: '毒从单体叠层变群体' },
+  { id: 'superconductor', name: '超导塔', src: '冰塔 + 电磁塔', verb: '冻结范围化 + 冻结期间易伤' },
+  { id: 'siegecannon', name: '攻城炮', src: '狙击塔 + 炮塔', verb: '一座塔覆盖两段路' },
+  { id: 'magtrap', name: '磁暴陷阱', src: '传送陷阱 + 电磁塔', verb: '推回 + 眩晕，时间控制叠两层' },
+  { id: 'empower', name: '增幅形态', src: '辅助塔 + 任意战斗塔', verb: '光环从团队增益变成赌一座塔' },
+];
+{
+  const grid = section('配方塔（§4.7）', '6 座 · Lv1 / Lv3 / Lv6 三档外观',
+    '底座沿用现有石台（Lv2 金环、Lv3 星标），<b>Lv5 / Lv6 是新加的超阶外观</b>（对应设计里的 P≥5 / P=6）。' +
+    '「增幅形态」按设计<b>不新增塔类型</b>，只画一个聚焦棱镜炮台替换战旗。');
+  for (const r of RECIPES) {
+    const el = addCell(grid, '', r.name, `${r.src}<br>${r.verb}`);
+    const lv = document.createElement('div');
+    lv.className = 'lv';
+    for (const level of [1, 3, 6]) {
+      const wrap = document.createElement('div');
+      const s = towerSvg(`t_${r.id}_base`, `t_${r.id}_top`, { level });
+      wrap.innerHTML = `${s.html}<span>Lv${level}</span>`;
+      REG.push({ el: wrap, map: s.map });
+      lv.appendChild(wrap);
+    }
+    el.insertBefore(lv, el.firstChild);
+  }
+}
+
+// ── 2. 结构向敌人 ──
+const MONSTER_LIST = [
+  { key: 'm_devourer', name: '吞噬者', verb: '路过塔位时吞掉那座塔' },
+  { key: 'm_silencer', name: '沉默者', verb: '周期让范围内一座塔失效' },
+  { key: 'm_thief', name: '窃贼', verb: '漏掉扣金币而不是基地血' },
+  { key: 'm_shielded', name: '护盾怪', verb: '护盾只吃直接伤害，毒与灼烧无效' },
+  { key: 'm_bulwark', name: '巨盾', verb: '身后的怪免疫远程与 AOE' },
+  { key: 'm_swarm', name: '集群', verb: '一次 20 只、血薄、间隔极短' },
+  { key: 'm_staller', name: '停顿怪', verb: '每走一段停 2 秒，停顿时周围加速' },
+];
+{
+  const grid = section('结构向敌人（§7.4）', '7 只 · 每只一个针对塔阵结构的动词',
+    '现有 11 种怪只针对<b>伤害类型</b>，这 7 只针对<b>塔阵结构</b>。配色在实现时要改由 <code>config.js</code> 的 <code>MONSTERS[x].color</code> 决定，这里先给草案色。');
+  for (const m of MONSTER_LIST) {
+    if (!DRAFT[m.key]) continue;
+    const el = addCell(grid, '', m.name, m.verb, 'grass');
+    put(el, spriteSvg(m.key, { size: BIG || 96 }));
+  }
+}
+
+// ── 3. 地图专属 Boss ──
+const BOSS_LIST = [
+  { key: 'm_necro', name: '死灵法师', map: '墓园', verb: '每 12 秒复活路径上最近 3 具尸体' },
+  { key: 'm_swampbeast', name: '沼泽巨兽', map: '沼泽', verb: '免疫毒 + 周围怪每秒回血' },
+  { key: 'm_burrower', name: '钻地巨虫', map: '矿坑', verb: '从地下钻出，直接跳过 30% 路程' },
+  { key: 'm_taxman', name: '收税官', map: '税关', verb: '每漏一只怪 +20% 移速' },
+  { key: 'm_shadow', name: '暗影', map: '迷雾', verb: '未被照明时无法被锁定' },
+  { key: 'm_warper', name: '折跃者', map: '传送门', verb: '每 8 秒把路径上所有怪一起往前传' },
+];
+{
+  const grid = section('地图专属 Boss（§7.5）', '6 只 · 与地图规则一一配对',
+    '每只 Boss 检验「这张图的打法你到底会不会」。三只现有 Boss（巨像 / 虫母 / 虚空行者）的阶段化外观另画。');
+  for (const b of BOSS_LIST) {
+    if (!DRAFT[b.key]) continue;
+    const el = addCell(grid, '', `${b.name}（${b.map}）`, b.verb, 'grass');
+    put(el, spriteSvg(b.key, { size: BIG || 132 }));
+  }
+}
+
+// ── 4. 新地图示意 ──
+{
+  const grid = section('新地图示意（§10.6）', '3 张 · 每图一条规则',
+    '只是<b>规则与美术方向示意</b>，不是最终几何——地图几何要按 <code>map.js</code> 的路 / 塔位数据结构写，并单独扫 <code>hpMul</code>。');
+  for (const m of MAP_THUMBS) {
+    const el = document.createElement('div');
+    el.className = 'map';
+    el.innerHTML = `${m.svg}<b>${m.name}</b><i>${m.rule}</i>`;
+    grid.appendChild(el);
+  }
+}
+
+// ───────────────────────── 动画（与 art.js 的 applyAnim 同一套数学） ─────────────────────────
+const ANIMS = [];
+for (const { el, map } of REG) {
+  el.querySelectorAll('g[data-k]').forEach((g) => {
+    const L = map[g.dataset.k];
+    if (L && L.anim) ANIMS.push({ g, L });
+  });
+}
+const r2 = (v) => Math.round(v * 100) / 100;
+function tick(t) {
+  const ph = t / 1000;
+  for (const { g, L } of ANIMS) {
+    const spd = L.spd ?? 6;
+    const amp = L.amp ?? 0.2;
+    const pv = L.pivot || [0, 0];
+    let tr = '';
+    switch (L.anim) {
+      case 'bob':
+        tr = `translate(0 ${r2(Math.sin(ph * spd) * amp)})`;
+        break;
+      case 'walk':
+      case 'sway':
+        tr = `rotate(${r2((Math.sin(ph * spd) * amp * 180) / Math.PI)} ${pv[0]} ${pv[1]})`;
+        break;
+      case 'flap':
+        tr = `translate(0 ${pv[1]}) scale(1 ${r2(1 + Math.sin(ph * spd) * amp)}) translate(0 ${-pv[1]})`;
+        break;
+      case 'pulse': {
+        const k = 1 + Math.sin(ph * spd) * amp;
+        tr = `translate(${pv[0]} ${pv[1]}) scale(${r2(k)} ${r2(k)}) translate(${-pv[0]} ${-pv[1]})`;
+        break;
+      }
+      case 'spin':
+        tr = `rotate(${r2(((ph * spd * 180) / Math.PI) % 360)} ${pv[0]} ${pv[1]})`;
+        break;
+      case 'flicker':
+        g.style.opacity = (0.55 + 0.45 * Math.abs(Math.sin(ph * spd))).toFixed(3);
+        continue;
+      default:
+        continue;
+    }
+    g.setAttribute('transform', tr);
+  }
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+window.__draftReady = true;
+</script>
+</body>
+</html>

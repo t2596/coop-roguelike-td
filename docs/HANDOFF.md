@@ -176,6 +176,8 @@ tools/nettest.mjs       ★ 联机集成测试（70 项，自己起服务器）
 tools/e2e.mjs           真实浏览器端到端冒烟测试（209 项，自己起服务器 + Chrome）
 tools/shot.mjs          截图 / 帧率工具（美术验收用，含单机自动打牌 bot）
 tools/art-gallery.html  全部精灵的 SVG 画廊（?size=170 放大看细节）
+tools/art-v21-draft.html  ★ v2.1 深度扩展的**美术草案**（配方塔 6 / 结构向怪 7 / 地图 Boss 6 / 新地图示意 3），
+                         自带一份 `DRAFT` 精灵表，**尚未接入 `src/render/art.js`**；实现时把条目搬进 SPRITES 即可
 tools/tower-showcase.html  开发工具：真实 Game + Renderer 里直接建出三座解锁塔（截图 / 特效验收，不是游戏入口）
 e2e-shots/              e2e 截图输出（可随时删）
 shots/                  shot.mjs 截图输出（可随时删）
