@@ -15,7 +15,7 @@ import {
   SHOP, SHOP_ITEMS, SHOP_ORDER, META, HEROES, HERO_ORDER, MAP_RULES, MAP_RULE_ORDER,
   HIDDEN_MAX_RANGE, SHIELD, EATER, SILENCER, THIEF,
   EXAMS, EXAM_ORDER, EXAM_WAVES, EXAM_SKELETON, EXAM_COUNT_MUL,
-  MAP_BOSSES, ALL_BOSSES, RECIPES, recipeKey, RECIPE_OPEN, BLUEPRINTS, TOWER_SUPER, FUSION_CORE, RELICS, RELIC_MAX, RELIC_BOX, REFORGE,
+  MAP_BOSSES, ALL_BOSSES, RECIPES, recipeKey, RECIPE_OPEN, BLUEPRINTS, TOWER_SUPER, FUSION_CORE, RELICS, RELIC_MAX, RELIC_BOX, REFORGE, BOSS_LOOT,
   ACTS, actOf, INTERMISSION,
 } from '../src/sim/config.js';
 import {
@@ -516,7 +516,7 @@ section('大招与自动施放（0.14.0）');
   }
 
   // —— 协议 v4：开关要能被客户端发出来、也要能同步回来 ——
-  ok('协议版本 12', PROTOCOL_VERSION === 12, String(PROTOCOL_VERSION));
+  ok('协议版本 13', PROTOCOL_VERSION === 13, String(PROTOCOL_VERSION));
   ok('setAutoCast 在指令白名单里', COMMANDS.setAutoCast === 1);
   {
     const d = new Game({ seed: 1 });
@@ -2348,6 +2348,49 @@ section('结构向敌人与行为词条');
       '四只结构向怪的精灵都在画廊里',
       ['m_eater', 'm_silencer', 'm_thief', 'm_shielded'].every((k) => !!SPRITES[k]),
     );
+  }
+}
+
+// ───────────────────────── Boss 掉落（0.48.0 · §7.5） ─────────────────────────
+section('Boss 掉落');
+{
+  const g = new Game({ seed: 1 });
+  g.wave = 10;
+  g.phase = 'combat';
+  g.spawnQueue = [];
+  g.gold = 0;
+  const boss = g.spawnMonster('boss', 300);
+  g.events.length = 0;
+  g.dealDamage(boss, 1e9, 'true', 'tower', 0);
+  const loot = g.lastLoot;
+  ok('击杀 Boss 有掉落记录', !!loot);
+  ok('掉落里有一张传说卡或折算金币', loot.cards.length > 0 || loot.converted > 0, JSON.stringify(loot));
+  ok('掉落给融合核心', (g.players[0].fusionCores || 0) >= 1, String(g.players[0].fusionCores));
+  ok('掉落金币进了共享池', g.gold >= BOSS_LOOT.gold, `${g.gold}`);
+  ok('掉了 loot 事件', g.events.some((e) => e.t === 'loot'));
+
+  // 传说卡拿满时折算金币
+  {
+    const g2 = new Game({ seed: 2 });
+    g2.wave = 10;
+    g2.phase = 'combat';
+    g2.spawnQueue = [];
+    for (const c of CARDS) if (c.rarity === 'legend') g2.players[0].owned[c.id] = c.max;
+    const b2 = g2.spawnMonster('boss', 300);
+    g2.gold = 0;
+    g2.dealDamage(b2, 1e9, 'true', 'tower', 0);
+    ok('没有可拿的传说卡时折算成金币', g2.lastLoot.converted > 0, JSON.stringify(g2.lastLoot));
+  }
+
+  // 终局 Boss 额外掉遗物
+  {
+    const g3 = new Game({ seed: 3 });
+    g3.wave = g3.waveMax;
+    g3.phase = 'combat';
+    g3.spawnQueue = [];
+    const b3 = g3.spawnMonster('boss', 300);
+    g3.dealDamage(b3, 1e9, 'true', 'tower', 0);
+    ok('终局 Boss 掉一个遗物（三选一）', Array.isArray(g3.pendingRelic) && g3.pendingRelic.length > 0, JSON.stringify(g3.pendingRelic));
   }
 }
 

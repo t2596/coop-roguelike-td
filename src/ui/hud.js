@@ -1250,9 +1250,19 @@ export class Hud {
             })
             .join('')}</div>`
         : '';
+      /** Boss 掉落（0.48.0 · §7.5）：最近一次掉落的明细 —— 玩家要看见「打 Boss 是赚的」 */
+      const loot = g.lastLoot;
+      const lootLine = loot
+        ? `<p class="wave-loot"><b>Boss 掉落</b> 金币 +${loot.gold + (loot.converted || 0)}${
+            loot.cores ? ` · 融合核心 ×${loot.cores}` : ''
+          }${(loot.cards || []).length ? ` · ${CARD_BY_ID[loot.cards[0]]?.name || '传说卡'}` : ''}${
+            loot.relic ? ' · 遗物三选一' : ''
+          }</p>`
+        : '';
       this.el.waveInfo.innerHTML = `
         <h3>${label} <em>第 ${showWave} 波${actTag}</em></h3>
         <div class="wave-tags">${tags}</div>
+        ${lootLine}
         ${relicLine}
         ${actLine}
         ${examLine}

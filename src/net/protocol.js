@@ -36,7 +36,7 @@
  *   前两个给「出场缩放」「召唤前的卵囊发光」用，后一个给「瞬移前的塌缩预告」用。
  *   都是纯表现/预告字段，服务端仍是唯一权威，客户端只读。
  */
-export const PROTOCOL_VERSION = 12;
+export const PROTOCOL_VERSION = 13;
 
 /** 服务器逻辑帧率（tick/s），与 sim 的 DT 对应 */
 export const TICK_RATE = 20;
@@ -212,6 +212,8 @@ export function buildSnapshot(game, events = []) {
     relics: game.relics || [],
     /** 遗物匣的三选一（0.46.0）：界面要渲染这个选择 */
     pendingRelic: game.pendingRelic || null,
+    /** Boss 掉落（0.48.0 · §7.5）：最后一次掉落的明细，界面要弹提示 */
+    lastLoot: game.lastLoot || null,
     /** 跨人融合请求队列（0.45.0）：谁在等谁同意 */
     fuseReq: (game.fuseReq || []).filter((r) => r.state === 'pending'),
     players: game.players.map(packPlayer),
@@ -262,6 +264,7 @@ export function applySnapshot(replica, snap) {
   /** 遗物 / 遗物匣 / 跨人融合队列（0.46.0 · 0.45.0） */
   replica.relics = Array.isArray(snap.relics) ? [...snap.relics] : [];
   replica.pendingRelic = snap.pendingRelic || null;
+  replica.lastLoot = snap.lastLoot || null;
   replica.fuseReq = Array.isArray(snap.fuseReq) ? snap.fuseReq.map((r) => ({ ...r })) : [];
   // 商店货架：整体替换即可（没有别处持有它的引用）
   if (snap.shop) replica.shop = snap.shop;

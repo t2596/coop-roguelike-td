@@ -809,9 +809,28 @@ export const RELIC_MAX = 2;
 /** 商店「遗物匣」：600 金、每局 1 次、三选一 */
 export const RELIC_BOX = { price: 600, choices: 3, runLimit: 1 };
 /** 重铸（§6.8）：两张同稀有度 → 一张高一级的随机卡；消耗 1 次重随、每局 3 次 */
-export const REFORGE = { max: 3, cost: 'reroll' };
-/** 稀有度阶梯（重铸用） */
+export const REFORGE = { max: 3, cost: 'reroll' };/** 稀有度阶梯（重铸用） */
 export const RARITY_LADDER = ['common', 'rare', 'epic', 'legend'];
+
+// ───────────────────────── Boss 掉落（0.48.0 · §7.5） ─────────────────────────
+//
+// §7.5 原话：「融合核心（§4.6 的 Lv6 材料）/ 一张传说卡 / 大量金币，联机按贡献分。风险 = 回报。」
+//
+// 为什么必须给得重：Boss 是「用一整波容错换来的」，只掉一点金币的话，玩家会宁可放它过去。
+// 它同时补齐了融合核心与遗物的第三个来源（前两个是商店与幕间整备）。
+export const BOSS_LOOT = {
+  /** 每次击杀 Boss 进的共享金币 */
+  gold: 260,
+  /** 融合核心个数（拿不到就走折算金币） */
+  cores: 1,
+  /** 传说卡张数（没有可拿的传说卡时折算成金币） */
+  legendCards: 1,
+  /** 一张传说卡 / 一个融合核心折算多少金币 */
+  legendGold: 300,
+  coreGold: 200,
+  /** 第 20 波（终局 Boss）额外掉一个遗物 */
+  relicOnFinal: true,
+};
 /** 升级费用 = 造价 × 系数（升 2 / 3 / 4 级） */
 export const TOWER_UPGRADE_COST = [0.8, 1.5, 2.6];
 

@@ -39,6 +39,7 @@ import {
   FUSE_TIER,
   TOWER_SUPER,
   RELICS,
+  BOSS_LOOT,
   RELIC_MAX,
   RELIC_BOX,
   REFORGE,
@@ -1150,6 +1151,52 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
   /** 全队共享的遗物判定 */
   hasRelic(id) {
     return this.relics.includes(id);
+  }
+
+  /**
+   * Boss 掉落（0.48.0 · §7.5）：「融合核心 / 一张传说卡 / 大量金币，联机按贡献分。风险 = 回报。」
+   *
+   * 金币进**共享池**（本来就是全队的）；融合核心与传说卡归**击杀者** —— 这就是「按贡献分」：
+   * 谁打死的谁拿卡，而钱全队一起花。第 20 波的终局 Boss 额外掉一个遗物（§6.7 的第三个来源）。
+   */
+  dropBossLoot(m, pid = this.viewPid) {
+    const p = this.players[pid] || this.players[0];
+    if (!p) return;
+    const loot = { gold: BOSS_LOOT.gold, cores: 0, cards: [], converted: 0, relic: false };
+
+    /** 融合核心 */
+    for (let i = 0; i < BOSS_LOOT.cores; i++) {
+      p.fusionCores = (p.fusionCores || 0) + 1;
+      loot.cores += 1;
+    }
+
+    /** 一张传说卡：优先传奇卡里还能叠的；没有就折算成金币（不能让 Boss 掉个空） */
+    for (let i = 0; i < BOSS_LOOT.legendCards; i++) {
+      const pool = CARDS.filter(
+        (c) => c.rarity === 'legend' && (p.owned[c.id] || 0) < c.max && (!c.heroOnly || c.heroOnly === p.heroId),
+      );
+      if (!pool.length) {
+        loot.converted += BOSS_LOOT.legendGold;
+        continue;
+      }
+      const pick = this.rng.weighted(pool.map((c) => ({ w: this.rarityWeight(c), c }))).c;
+      this.applyCardTo(pid, pick.id);
+      loot.cards.push(pick.id);
+    }
+
+    const total = loot.gold + loot.converted;
+    this.gold += total;
+    this.stats.goldEarned += total;
+    p.stats.goldEarned += total;
+
+    /** 终局 Boss 额外掉一个遗物（三选一，全队共享） */
+    if (BOSS_LOOT.relicOnFinal && this.wave >= this.waveMax && this.relics.length < RELIC_MAX) {
+      this.openRelicBox();
+      loot.relic = true;
+    }
+
+    this.lastLoot = { ...loot, wave: this.wave, pid };
+    this.emit({ t: 'loot', x: m.x, y: m.y, ...loot, pid });
   }
 
   /** 商店「遗物匣」：开出三选一（`pendingRelic` 由界面渲染，选完调 `pickRelic`） */
@@ -3370,6 +3417,9 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
         this.emit({ t: 'gold', x: h.x, y: h.y - 20, amount: bonus, streak: true });
       }
     }
+
+    /** Boss 掉落（0.48.0 · §7.5）：必须在 m.dead 之后、其它分叉之前结算 */
+    if (MONSTERS[m.type]?.boss) this.dropBossLoot(m, pid);
 
     if (m.split > 0) {
       for (let i = 0; i < m.split; i++) {
