@@ -2121,7 +2121,7 @@ section('地图（数据驱动，CHANGELOG 0.5.0）');
   ok('0.31.0：联机也吃地图选择（共享地图）', new Game({ seed: 1, players: 2, map: 'serpent' }).map.id === 'serpent');
 ok('联机也能选多人专用大图', new Game({ seed: 1, players: 2, map: 'coop3' }).map.id === 'coop3' && new Game({ seed: 1, players: 2, map: 'coop3' }).map.lanes.length === 3);
   ok('单机图与标准局的 hpMul 恒为 1（平衡基线不许动）', createMap('standard').hpMul === 1 && new Game({ seed: 1 }).map.hpMul === 1);
-ok('多人专用大图自带几何 hpMul（0.31.0 从 COOP.hpMul 下沉）', coopMapDef(2).hpMul === 1.3 && coopMapDef(3).hpMul === 1.74 && coopMapDef(4).hpMul === 1.18);
+ok('多人专用大图自带几何 hpMul（0.31.0 下沉；0.49.2 重扫：1.25 / 1.40 / 1.08）', coopMapDef(2).hpMul === 1.25 && coopMapDef(3).hpMul === 1.4 && coopMapDef(4).hpMul === 1.08);
   {
     // 地图难度倍率真的乘进了怪物生命（不是只写在数据里）
     const hpStd = new Game({ seed: 1 }).spawnMonster('grunt').hp;
@@ -3621,14 +3621,14 @@ section('联机：多玩家 / 分路 / 作用域 / 贡献');
     g.players[1].hero.x === g.map.lanes[1].heroSpawn.x + 24 && g.players[1].hero.y === g.map.lanes[1].heroSpawn.y,
     `${g.players[1].hero.x},${g.players[1].hero.y} vs ${g.map.lanes[1].heroSpawn.x},${g.map.lanes[1].heroSpawn.y}`,
   );
-  ok('人数 = 路数时不再额外加生命（几何难度已写进地图 hpMul）', g.coopHpMul === 1 && g.map.hpMul === 1.3, `${g.coopHpMul} / ${g.map.hpMul}`);
+  ok('人数 = 路数时不再额外加生命（几何难度已写进地图 hpMul）', g.coopHpMul === 1 && g.map.hpMul === 1.25, `${g.coopHpMul} / ${g.map.hpMul}`);
 
   // —— 0.31.0 新模型：所有人共守**一张**地图（这里 4 个人守标准局的单路图） ——
   const shared = new Game({ seed: 1, players: 4, map: 'standard' });
   ok('共守标准局：地图仍是 1 路', shared.map.lanes.length === 1 && shared.map.id === 'standard');
   ok('共守：金币按人数 ×4（每人一份资源）', shared.gold === ECON.startGold * 4, `实际 ${shared.gold}`);
   ok('共守：基地血按路数（不随人数膨胀）', shared.baseHp === BASE_HP, `baseHp=${shared.baseHp}`);
-  near('共守：怪物生命按「每人分到几条路」查表（4 人 1 路 → 3.5）', shared.coopHpMul, COOP.hpByRatio[4], 1e-9);
+  near('共守：怪物生命按「每人分到几条路」查表（4 人 1 路 → 2.0）', shared.coopHpMul, COOP.hpByRatio[4], 1e-9);
   ok('共守：4 名玩家的英雄出生点互不重叠', new Set(shared.players.map((p) => `${p.hero.x},${p.hero.y}`)).size === 4);
   ok(
     '共守：塔位共享，谁都能在空位建塔（先到先得）',
@@ -3652,7 +3652,7 @@ section('联机：多玩家 / 分路 / 作用域 / 贡献');
   ok('奇数列水平镜像（入口在右边缘外）', l1.path[0].x > g4.map.w, `x=${l1.path[0].x}`);
   ok('奇数列出口在地图中间', l1.base.x < g4.map.w / 2 + 60 && l1.base.x > 900, `x=${l1.base.x}`);
   ok('镜像不改变路径长度', Math.abs(l0.pathLen - l1.pathLen) < 0.5);
-  ok('4 人局生命倍率：人数 = 路数 → 1（几何在 map.hpMul）', g4.coopHpMul === 1 && g4.map.hpMul === 1.18, `${g4.coopHpMul} / ${g4.map.hpMul}`);
+  ok('4 人局生命倍率：人数 = 路数 → 1（几何在 map.hpMul）', g4.coopHpMul === 1 && g4.map.hpMul === 1.08, `${g4.coopHpMul} / ${g4.map.hpMul}`);
   ok('3 人局与 4 人局同尺寸', new Game({ seed: 1, players: 3, map: 'coop3' }).map.w === 1920);
 
   // —— 3 人局：T 形（上左 / 上右 / 下中） ——
@@ -3668,7 +3668,7 @@ section('联机：多玩家 / 分路 / 作用域 / 贡献');
   ok('T 形：三路长度差 < 5%（联机公平性）', Math.max(...g3t.map.lanes.map((l) => l.pathLen)) / Math.min(...g3t.map.lanes.map((l) => l.pathLen)) < 1.05);
   ok('3 人局没有空着的象限（每路 14 塔位）', g3t.map.lanes.every((l) => l.slots.length === 14));
   ok('3 人局地图 1920×1440', g3t.map.w === 1920 && g3t.map.h === 1440);
-  ok('3 人局生命倍率：人数 = 路数 → 1', g3t.coopHpMul === 1 && g3t.map.hpMul === 1.74, `${g3t.coopHpMul} / ${g3t.map.hpMul}`);
+  ok('3 人局生命倍率：人数 = 路数 → 1', g3t.coopHpMul === 1 && g3t.map.hpMul === 1.4, `${g3t.coopHpMul} / ${g3t.map.hpMul}`);
 
   // —— 塔位共享（0.31.0 删掉了「只能建自己那路」） ——
   const lane1Slot = g.map.lanes[1].slots[0].id;

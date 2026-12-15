@@ -20,7 +20,7 @@
 import { Game } from '../src/sim/game.js';
 import { CARD_BY_ID, SYNERGIES } from '../src/sim/cards.js';
 import { TOWERS, TAGS, COOP, SHOP_ITEMS, HEROES, HERO_ORDER, TOWER_UNLOCK, MAX_TOWER_LEVEL, TOWER_TIER_MAX, FUSE_TIER, FUSE_TIER_MAX, EXAMS, EXAM_ORDER, ALL_BOSSES } from '../src/sim/config.js';
-import { MAP_DEFS } from '../src/sim/map.js';
+import { MAP_DEFS, COOP_GEO_HP } from '../src/sim/map.js';
 
 const args = process.argv.slice(2);
 function arg(name, def) {
@@ -520,6 +520,18 @@ if (MAP_HP !== null) {
 }
 
 /**
+ * 临时覆盖**联机大图**（coop2/3/4）的几何生命倍率（0.49.2 联机曲线重扫时加的）。
+ * 例：--coop 3 --coophp 1.3
+ * `coopMapDef(n)` 生成的图不在 MAP_DEFS 里，所以 `--maphp` 够不着它们。
+ * 只用于找数值，定值之后要写回 `src/sim/map.js` 的 `coopMapDef` 里。
+ */
+const COOP_HP = arg('coophp', null);
+if (COOP_HP !== null) {
+  COOP_GEO_HP.override = Number(COOP_HP);
+  console.log(`（--coophp：联机大图几何生命倍率临时设为 ${COOP_HP}）`);
+}
+
+/**
  * 摘掉地图规则再跑（0.34.0，§10.6 的验收方法：「新图先摘掉规则跑一遍，
  * 确认难度变化确实来自规则」）。
  * 只影响本次进程内的地图定义，不改 src/。
@@ -777,9 +789,19 @@ function runCoopMain() {
   let fuseSum = 0;
   const shareSum = new Array(n).fill(0);
   const usage = {};
+  /** 两幕诊断（0.49.2）：联机同样有 20 波两幕，需要单独看「过第一幕 / 二幕条件通关」 */
+  let reachedAct2 = 0;
+  let wonAfterAct2 = 0;
+  let act2Waves = 0;
 
   for (let i = 0; i < RUNS; i++) {
     const g = runCoop(SEED0 + i, strategy, n, mapId);
+    const reached = g.wave > 10 || (g.result === 'victory' && g.wave >= 10);
+    if (reached) {
+      reachedAct2 += 1;
+      act2Waves += Math.max(0, g.wave - 10);
+      if (g.result === 'victory') wonAfterAct2 += 1;
+    }
     if (g.result === 'victory') wins++;
     waveSum += g.wave;
     hpSum += g.baseHp;
@@ -798,9 +820,14 @@ function runCoopMain() {
       `基地 ${probe.baseHp} 血，融合 ${FUSE_MODE}，耗时 ${((Date.now() - t0) / 1000).toFixed(1)}s\n`,
   );
   console.log(`通关率        ${((wins / RUNS) * 100).toFixed(1)}%`);
-  console.log(`平均到达波次  ${(waveSum / RUNS).toFixed(2)} / 10`);
+  console.log(`平均到达波次  ${(waveSum / RUNS).toFixed(2)} / ${probe.waveMax}`);
   console.log(`平均剩余基地  ${(hpSum / RUNS).toFixed(1)} / ${probe.baseHp}`);
   console.log(`平均时长      ${(timeSum / RUNS / 60).toFixed(1)} min`);
+  console.log(
+    `两幕诊断      过第一幕 ${((reachedAct2 / RUNS) * 100).toFixed(1)}%  过一幕后的通关率 ${
+      reachedAct2 ? ((wonAfterAct2 / reachedAct2) * 100).toFixed(1) : '0.0'
+    }%  第二幕平均多走 ${reachedAct2 ? (act2Waves / reachedAct2).toFixed(2) : '0.00'} 波`,
+  );
   // 人均指标：判断「资源是否按人数线性放大」最直接的证据。
   // 如果联机设计是对的，这三行在 1/2/3/4 人之间应该基本持平。
   console.log(`\n人均累计收入  ${(goldSum / RUNS / n).toFixed(0)}`);
@@ -812,9 +839,10 @@ function runCoopMain() {
   for (const [k, v] of Object.entries(usage).sort((a, b) => b[1] - a[1])) {
     console.log(`  ${TOWERS[k].name}  ${v}`);
   }
-  console.log('\n参考：单机 balanced 300 局通关率见 --only balanced --runs 300（0.17.0 实测 55.7%）。');
+  console.log('\n参考：单机 balanced 300 局通关率见 --runs 300（0.49.1 实测 42.7%）。');
   console.log('联机人数越多每人分到的金币越少，但怪也更多路——目标是各人数通关率都在 45%–75%。');
-  console.log('偏离太多就调 src/sim/config.js 的 COOP.hpByRatio（或那张图的 hpMul）。\n');
+  console.log('偏离太多：人数 = 路数时调 src/sim/map.js 的 coopMapDef 几何倍率（扫参用 --coophp）；');
+  console.log('人数 ≠ 路数时调 src/sim/config.js 的 COOP.hpByRatio（扫参用 --hpmul）。\n');
 }
 
 // ═══════════════════════════ 单机主流程 ═══════════════════════════
