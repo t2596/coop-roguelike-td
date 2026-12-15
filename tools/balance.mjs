@@ -19,7 +19,7 @@
 
 import { Game } from '../src/sim/game.js';
 import { CARD_BY_ID, SYNERGIES } from '../src/sim/cards.js';
-import { TOWERS, TAGS, COOP, SHOP_ITEMS, HEROES, HERO_ORDER, TOWER_UNLOCK, MAX_TOWER_LEVEL, TOWER_TIER_MAX, FUSE_TIER, FUSE_TIER_MAX, EXAMS, EXAM_ORDER, ALL_BOSSES } from '../src/sim/config.js';
+import { TOWERS, TAGS, COOP, SHOP_ITEMS, HEROES, HERO_ORDER, TOWER_UNLOCK, MAX_TOWER_LEVEL, TOWER_TIER_MAX, FUSE_TIER, FUSE_TIER_MAX, EXAMS, EXAM_ORDER, ALL_BOSSES, MONSTERS, WAVES, ACTS } from '../src/sim/config.js';
 import { MAP_DEFS, COOP_GEO_HP } from '../src/sim/map.js';
 
 const args = process.argv.slice(2);
@@ -498,6 +498,50 @@ const BOSS_ID = arg('boss', null);
 if (BOSS_ID && !ALL_BOSSES.includes(BOSS_ID)) throw new Error(`--boss 只能是 ${ALL_BOSSES.join(' / ')}，收到 ${BOSS_ID}`);
 
 /**
+ * 临时整体缩放 Boss 基础生命（0.49.6 扫「第 10 波 Boss 是否过难」时加的）。
+ * 例：--only balanced --runs 300 --bosshp 0.7
+ * 只改本进程内的 `MONSTERS[id].hp`，定值后写回 `src/sim/config.js`。
+ * ⚠️ 同时影响第 10 / 15 / 20 波的所有 Boss；要只调第一幕得另加波次系数。
+ */
+const BOSS_HP_MUL = arg('bosshp', null);
+if (BOSS_HP_MUL !== null) {
+  for (const id of ALL_BOSSES) MONSTERS[id].hp = Math.max(1, Math.round(MONSTERS[id].hp * Number(BOSS_HP_MUL)));
+  console.log(`（--bosshp：Boss 基础生命 ×${BOSS_HP_MUL}）`);
+}
+
+/**
+ * 只改第一幕 Boss 的生命折扣（0.49.6）。
+ * 例：--only balanced --runs 300 --act1boss 0.6
+ * 对应 `ACTS[0].bossHpMul`（生产默认 0.5）；第二幕 Boss 不受影响。
+ */
+const ACT1_BOSS = arg('act1boss', null);
+if (ACT1_BOSS !== null) {
+  ACTS[0].bossHpMul = Number(ACT1_BOSS);
+  console.log(`（--act1boss：第一幕 Boss 生命 ×${ACT1_BOSS}）`);
+}
+
+/**
+ * 临时改第 10 波的编排（0.49.6 扫「Boss 被小怪挡住」时加的）。
+ *   --w10 solo    只有 Boss（与第 15 / 20 波的 Boss 波一致）
+ *   --w10 light   4 只小兵 + Boss（保留一点波次感，但不再用 18 只小怪挡枪）
+ * 只影响本进程的 WAVES[9]；定值后要写回 src/sim/config.js。
+ */
+const W10_MODE = arg('w10', null);
+if (W10_MODE) {
+  if (W10_MODE === 'solo') {
+    WAVES[9] = [{ type: 'boss', count: 1, interval: 0, delay: 0 }];
+  } else if (W10_MODE === 'light') {
+    WAVES[9] = [
+      { type: 'grunt', count: 4, interval: 1.2, delay: 0 },
+      { type: 'boss', count: 1, interval: 0, delay: 4 },
+    ];
+  } else {
+    throw new Error(`--w10 只支持 solo / light，收到 ${W10_MODE}`);
+  }
+  console.log(`（--w10：第 10 波编排切到 ${W10_MODE}）`);
+}
+
+/**
  * 从 JSON 文件读一张地图定义，注册成 `custom` 再跑（0.13.0 调地图几何时用）。
  * 例：--mapdef %TEMP%\map.json  →  等价于 --map custom
  * 只在开发时用：正式地图都写在 src/sim/map.js 的 MAP_DEFS 里。
@@ -567,6 +611,15 @@ function runOne(seed, strategy) {
    * 存在 game 上而不是返回值里，这样老的调用方一行都不用改。
    */
   game.waveLog = [];
+  /**
+   * Boss 诊断（0.49.6）：第 10 / 15 / 20 波分别记录击杀 / 漏过 / 漏血。
+   * 用户反馈「第 10 波 Boss 必定掉血」，需要知道是第一幕 Boss 的问题，还是所有 Boss 都这样。
+   */
+  game.bossWaves = {
+    10: { killed: 0, leaked: 0, dmg: 0 },
+    15: { killed: 0, leaked: 0, dmg: 0 },
+    20: { killed: 0, leaked: 0, dmg: 0 },
+  };
   let lastWave = 0;
   while (game.phase !== 'victory' && game.phase !== 'defeat' && guard++ < 200000) {
     if (game.phase === 'prep' && game.wave !== lastWave) {
@@ -588,6 +641,17 @@ function runOne(seed, strategy) {
     }
     aiHero(game);
     game.tick();
+    // 事件在下一次 tick 前必须消费掉；这里读取 10 / 15 / 20 波的 Boss 结果。
+    const bossWave = game.bossWaves[game.wave];
+    if (bossWave) {
+      for (const ev of game.events) {
+        if (ev.t === 'death' && ev.boss) bossWave.killed += 1;
+        else if (ev.t === 'leak' && ALL_BOSSES.includes(ev.monsterType)) {
+          bossWave.leaked += 1;
+          bossWave.dmg += ev.dmg || 0;
+        }
+      }
+    }
     game.events.length = 0;
     if (VERBOSE && game.tickCount % 100 === 0) {
       console.log(
@@ -867,6 +931,12 @@ for (const strategy of STRATEGIES) {
   let hpSum = 0;
   let timeSum = 0;
   let killsSum = 0;
+  /** Boss 诊断（0.49.6）：第 10 / 15 / 20 波的击杀 / 漏过 / 漏血 */
+  const bossStats = {
+    10: { runs: 0, killed: 0, leaked: 0, dmg: 0 },
+    15: { runs: 0, killed: 0, leaked: 0, dmg: 0 },
+    20: { runs: 0, killed: 0, leaked: 0, dmg: 0 },
+  };
   /** 两幕诊断（0.47.0 · ⑤-c）：活过第一幕的局数 / 其中的通关数 / 第二幕平均多走几波 */
   let reachedAct2 = 0;
   let wonAfterAct2 = 0;
@@ -901,6 +971,13 @@ for (const strategy of STRATEGIES) {
     if (g.reachedAct2) reachedAct2++;
     if (g.reachedAct2 && g.result === 'victory') wonAfterAct2++;
     act2Waves += Math.max(0, g.wave - 10);
+    for (const w of [10, 15, 20]) {
+      if (g.wave < w) continue;
+      bossStats[w].runs += 1;
+      bossStats[w].killed += g.bossWaves?.[w]?.killed || 0;
+      bossStats[w].leaked += g.bossWaves?.[w]?.leaked || 0;
+      bossStats[w].dmg += g.bossWaves?.[w]?.dmg || 0;
+    }
     waveSum += g.wave;
     hpSum += g.baseHp;
     timeSum += g.time;
@@ -936,6 +1013,7 @@ for (const strategy of STRATEGIES) {
     act2Rate: (reachedAct2 / RUNS) * 100,
     act2Win: reachedAct2 > 0 ? (wonAfterAct2 / reachedAct2) * 100 : 0,
     act2Waves: reachedAct2 > 0 ? act2Waves / reachedAct2 : 0,
+    bossWaves: bossStats,
     avgWave: waveSum / RUNS,
     midWave: waves[Math.floor(waves.length / 2)] ?? 0,
     bestWave: waves[waves.length - 1] ?? 0,
@@ -991,6 +1069,23 @@ if (ENDLESS) {
       );
     }
     console.log('参考：过一幕后的通关率 55%–75% 算「第二幕有存在感但不劝退」；>85% 说明第二幕太软。\n');
+    /**
+     * 第 10 波 Boss 单独看（0.49.6）：它跟「过第一幕」不是同一件事 ——
+     * 很多局是「过了第 10 波但 Boss 漏进家」，用户体感就是「Boss 打不死、必定掉血」。
+     */
+    console.log('Boss 诊断     到达该波的局   击杀率   漏过率   平均漏血/局');
+    for (const s of summary) {
+      for (const w of [10, 15, 20]) {
+        const b = s.bossWaves[w];
+        const n = b.runs || 0;
+        console.log(
+          `${(w === 10 ? s.strategy : '').padEnd(11)} 第 ${String(w).padStart(2)} 波 ${String(n).padStart(8)}   ` +
+            `${n ? ((b.killed / n) * 100).toFixed(1).padStart(5) : '  0.0'}%   ` +
+            `${n ? ((b.leaked / n) * 100).toFixed(1).padStart(5) : '  0.0'}%   ${(n ? b.dmg / n : 0).toFixed(2).padStart(10)}`,
+        );
+      }
+    }
+    console.log('参考：击杀率 < 60% 或漏过率 > 35% 说明 Boss 对当前玩家强度太硬（0.49.6 起因用户反馈加入这项诊断）。\n');
   }
 }
 

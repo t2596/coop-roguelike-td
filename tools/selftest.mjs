@@ -3003,6 +3003,8 @@ section('Boss 阶段化');
     g.phase = 'combat';
     g.spawnQueue = [];
     const m = g.spawnMonster('boss', 300);
+    near('第 10 波 Boss 生命 ×0.5（0.49.6）', m.maxHp, MONSTERS.boss.hp * g.waveHpMul(10) * 0.5);
+    ok('第 10 波 Boss 漏怪伤害 10→5（0.49.6）', m.leak === 5, String(m.leak));
     ok('巨像 P1', m.phase === 1);
     m.poisonStacks = 3;
     m.slowFactor = 0.5;
@@ -3019,6 +3021,12 @@ section('Boss 阶段化');
     g.updateBossPhase(m, MONSTERS.boss);
     ok('掉到 30% 进 P3', m.phase === 3);
     near('P3 巨像移速 ×1.5', m.speed, m.baseSpeed * 1.5);
+    // 第二幕 Boss 不吃第一幕折扣
+    const g15 = new Game({ seed: 1, boss: 'boss' });
+    g15.wave = 15;
+    const m15 = g15.spawnMonster('boss', 300);
+    near('第 15 波 Boss 保持原始生命', m15.maxHp, MONSTERS.boss.hp * g15.waveHpMul(15));
+    ok('第 15 波 Boss 漏怪伤害仍为 10', m15.leak === 10, String(m15.leak));
     ok('P3 震地间隔 20s → 12s', m.quakeEvery === 12);
     // P2 震地会额外震晕 1–2 座塔
     const g2 = new Game({ seed: 1, boss: 'boss' });

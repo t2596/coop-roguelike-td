@@ -2988,6 +2988,15 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
    */
   spawnMonster(type, dist = 0, hpScale = 1, lane = 0, traits = null) {
     const def = MONSTERS[type];
+    /**
+     * 第一幕 Boss 折扣（0.49.6）：**只对单机第 10 波的 Boss** 生效（生命 ×0.5 / 漏怪伤害 ×0.5）。
+     * 第 15 / 20 波、联机（人数 > 1）与其它沙盒里的 Boss 保持原始数值 ——
+     * 联机的难度由 `coopHpMul` / 地图 `hpMul` 单独负责，不能再叠一层折扣（否则 2/3/4 人直接 84–88%）。
+     * 数据：第 10 波 Boss 只有 18.5% 被击杀、80% 漏进家；第 15 / 20 波是 68% / 77% ——
+     * 不是 Boss 整体太强，是第一幕玩家战力接不住同档 Boss。
+     */
+    const bossTune = def.boss && this.wave === 10 && this.playerCount === 1 ? ACTS[0] : null;
+    const bossHpMul = bossTune?.bossHpMul ?? 1;
     const hpMul =
       this.waveHpMul(this.wave) *
       hpScale *
@@ -3008,8 +3017,8 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       id: this.nextId++,
       type,
       lane,
-      hp: def.hp * hpMul,
-      maxHp: def.hp * hpMul,
+      hp: def.hp * hpMul * bossHpMul,
+      maxHp: def.hp * hpMul * bossHpMul,
       dist,
       x: p.x,
       y: p.y,
@@ -3020,7 +3029,8 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       magicResist: def.magicResist || 0,
       flying: !!def.flying,
       bounty: def.bounty,
-      leak: def.leak,
+      /** 第一幕 Boss 漏怪伤害折扣（0.49.6）；非第 10 波 Boss / 第二幕回退 1 */
+      leak: def.boss ? Math.max(1, Math.round(def.leak * (bossTune?.bossLeakMul ?? 1))) : def.leak,
       melee: def.melee || 0,
       r: def.r,
       /** 出生时刻（0.30.0）：渲染层用它做「冒出来」的入场缩放，也随快照发给客户端 */
