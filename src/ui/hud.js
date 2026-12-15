@@ -706,7 +706,7 @@ export class Hud {
       .map((r) => `${r.id}:${Math.ceil(r.until - g.time)}`)
       .join(',');
     const sig = tower
-      ? `T|${tower.id}|${tower.level}|${tower.fused ?? 0}|${g.gold}|${g.canBuild}|${g.architectUsed}|${g.phase}|${tower.owner}|${myTowers}|${unlocked}|${partners.map((p) => p.id).join(",")}|${recipePartners.map((r) => r.tower.id).join(",")}|${myReqs}`
+      ? `T|${tower.id}|${tower.level}|${tower.fused ?? 0}|${g.gold}|${g.canBuild}|${g.architectUsed}|${g.phase}|${tower.owner}|${tower.crossFrom ?? ''}|${myTowers}|${unlocked}|${partners.map((p) => p.id).join(",")}|${recipePartners.map((r) => r.tower.id).join(",")}|${myReqs}`
       : slot >= 0
         ? `S|${slot}|${g.gold}|${g.canBuild}|${myTowers}|${g.mods.build.slotCap}|${g.mods.build.costMul}|${unlocked}|${g.isRock(slot) ? g.excavateCost(slot) : ''}`
         : 'N';
@@ -716,8 +716,8 @@ export class Hud {
         const def = TOWERS[tower.type];
         const st = g.towerStats(tower);
         const up = g.upgradeCost(tower);
-        // 属性读塔主的 mods（塔卡只强化自己那路的塔）
-        const mt = g.players[tower.owner ?? 0].mods.tower;
+        // 跨人融合塔（0.49.7）要合并拥有者 + 队友的塔卡；普通塔仍是塔主自己的
+        const mt = g.towerMods(tower);
         const mine = tower.owner === g.viewPid;
         const rows = [];
         if (tower.type === 'trap') {
@@ -840,7 +840,8 @@ export class Hud {
           ? `<div class="fuse-box recipe">
               <div class="fuse-head">跨人融合 <em>借用队友的塔 · 只能配方</em></div>
               <p class="hint">用你的${TOWERS[myMatch.type].name}（${slotLabel(myMatch.slot)}）和他的${def.name}合体：
-              结果归你；他被吞的那座按 70% 折成共享金币，并获得本局商店 9 折（协锻）。对方要在 30 秒内同意。</p>
+          结果归你；他被吞的那座按 70% 折成共享金币，并获得本局商店 9 折（协锻）。
+          结果塔会<b>同时吃你们两人的塔卡加成</b>。对方要在 30 秒内同意。</p>
               <button class="btn" data-act="requestFuse" data-arg="${myMatch.id}" data-arg2="${tower.id}" ${!g.canBuild ? 'disabled' : ''}>请求融合</button>
             </div>`
           : '';
@@ -854,7 +855,8 @@ export class Hud {
               return `<div class="fuse-box recipe">
                 <div class="fuse-head">收到融合请求 <em>${left} 秒后自动拒绝</em></div>
                 <p class="hint">队友想用他的塔 + 你的${TOWERS[theirType]?.name || '塔'}
-                  融成「${TOWERS[r.recipe]?.name || r.recipe}」。同意的话你那座塔会消失，你拿 70% 金币 + 本局商店 9 折。</p>
+          融成「${TOWERS[r.recipe]?.name || r.recipe}」。同意的话你那座塔会消失，你拿 70% 金币 + 本局商店 9 折；
+          结果塔会<b>同时吃你们两人的塔卡加成</b>。</p>
                 <div class="fuse-list">
                   <button class="btn primary" data-act="respondFuse" data-arg="${r.id}" data-arg2="1">同意</button>
                   <button class="btn" data-act="respondFuse" data-arg="${r.id}" data-arg2="0">拒绝</button>
@@ -870,6 +872,7 @@ export class Hud {
           <div class="stat-rows">
             ${rows.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('')}
             <div><span>特性</span><b>${def.desc}</b></div>
+            ${tower.crossFrom != null ? `<div><span>协锻</span><b>与 ${g.players[tower.crossFrom]?.name || `P${tower.crossFrom + 1}`} 共享塔卡加成</b></div>` : ''}
             ${tier >= 3 ? `<div><span>3 级质变</span><b>${TOWER_LV3[tower.type].desc}</b></div>` : ''}
             ${perks.p5 ? `<div><span>超阶（P5）</span><b>${perks.p5.desc}</b></div>` : ''}
             ${perks.p6 ? `<div><span>终极（P6）</span><b>${perks.p6.desc}</b></div>` : ''}

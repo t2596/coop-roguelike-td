@@ -1525,6 +1525,17 @@ async function main() {
       const snapC = mate.lastSnap();
       const fa = snapC.towers.find((t) => t.type === 'frostarrow');
       check('快照：结果塔归发起者且是配方塔', fa && fa.owner === 0 && fa.crafted === true, JSON.stringify(fa));
+      check('快照：跨人融合塔记录队友 id（客户端要合并两人的卡）', fa && fa.crossFrom === 1, JSON.stringify(fa?.crossFrom));
+      // 塔信息面板要能说清「这座塔吃了两张图纸」
+      await cdp.key('Escape');
+      await sleep(120);
+      const faPt = await cdp.toClient(MAP2, MAP2I.slots[fa.slot].x, MAP2I.slots[fa.slot].y);
+      await cdp.click(faPt.x, faPt.y);
+      await sleep(250);
+      const faCtx = await cdp.text('#sec-context');
+      check('跨人融合塔面板标明「协锻 / 共享塔卡」', faCtx.includes('协锻') && faCtx.includes('共享塔卡'), faCtx.slice(0, 160));
+      await cdp.key('Escape');
+      await sleep(120);
       check('快照：被吞的冰塔消失', !snapC.towers.some((t) => t.owner === 1 && t.type === 'ice'));
       check(
         '快照：70% 造价进共享金币池',

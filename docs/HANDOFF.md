@@ -37,10 +37,10 @@ node server/server.mjs
 改完代码必须跑这四道关（见 §3.0）：
 
 ```bash
-node tools/selftest.mjs             # sim 逻辑断言（1042 项）
+node tools/selftest.mjs             # sim 逻辑断言（1046 项）
 node tools/balance.mjs --runs 300   # 单机无头 AI 对局，看通关率是否失衡
 node tools/nettest.mjs              # 联机协议 / 防作弊（自己起服务器，109 项）
-node tools/e2e.mjs                  # 真实浏览器冒烟（自己起服务器 + Chrome，270 项）
+node tools/e2e.mjs                  # 真实浏览器冒烟（自己起服务器 + Chrome，272 项）
 node tools/balance.mjs --coop 4     # 联机平衡（1–4 人各跑一次）
 node tools/balance.mjs --coop 3 --coophp 1.4 --runs 200   # 扫联机大图几何倍率（0.49.2，--maphp 够不着生成图）
 node tools/balance.mjs --coop 3 --map standard --hpmul 1.8 --runs 200   # 扫 COOP.hpByRatio（人数 ≠ 路数）
@@ -71,10 +71,10 @@ node tools/shot.mjs --url "/tools/map-preview.html?map=standard&fx=1&freeze=1" -
 
 | 关卡 | 命令 | 拦什么 |
 |---|---|---|
-| 逻辑断言 | `node tools/selftest.mjs`（1042 项） | 静默逻辑错误（不报错但机制失效，如某个三元表达式返回 0） |
+| 逻辑断言 | `node tools/selftest.mjs`（1046 项） | 静默逻辑错误（不报错但机制失效，如某个三元表达式返回 0） |
 | 单机平衡 | `node tools/balance.mjs --runs 300 --stats [--hero <id>] [--grant/--unlock <ids>] [--map <id>] [--only <策略>] [--boss <id>]` | 数值改崩（全策略 0% 或 100%）；`--shop off` 对比商店、`--grant` 验收单组卡有没有效果、`--map` 逐张验地图、`--boss` 单只 Boss 的强度 |
 | **联机协议** | `node tools/nettest.mjs`（109 项） | 指令白名单、参数类型、pid 伪造、跨路建塔、快照同步、商店库存、选英雄、拆解 / 跨人融合 / 遗物与重铸指令、断线重连 |
-| 浏览器接线 | `node tools/e2e.mjs`（270 项） | 渲染 / 坐标换算 / 事件绑定 / 联机接线 / 商店 / 局外成长 / 英雄与地图选择 / 融合拆解 / 跨人融合弹窗 / 遗物三选一 / 卡重铸 / Boss 掉落 |
+| 浏览器接线 | `node tools/e2e.mjs`（272 项） | 渲染 / 坐标换算 / 事件绑定 / 联机接线 / 商店 / 局外成长 / 英雄与地图选择 / 融合拆解 / 跨人融合弹窗 / 遗物三选一 / 卡重铸 / Boss 掉落 |
 
 **`selftest.mjs` 是最重要的一道。** 本项目已经吃过一次教训：`heroAtk()` 里一个三元表达式返回了 `0` 而不是 `1`，英雄普攻伤害恒为 0、「狂热」卡永远不生效，但游戏不报错、不崩溃，只是数据悄悄不对。这种 bug 靠肉眼和试玩都很难发现，靠断言一行就能拦住。**新增机制时顺手补断言。**
 
@@ -177,10 +177,10 @@ server/ws.mjs           零依赖 WebSocket 服务器（手写 RFC 6455 子集�
 server/room.mjs         ★ 房间：座位 / 观战 / 逻辑循环 / 指令校验 / 快照广播 / 断线重连
 server/server.mjs       静态文件 + /api/rooms + /healthz + /ws
 tools/serve.mjs         零依赖静态服务器（单机用）
-tools/selftest.mjs      ★ sim 逻辑断言（1042 项）
+tools/selftest.mjs      ★ sim 逻辑断言（1046 项）
 tools/balance.mjs       ★ 无头 AI 对局模拟器（单机 6 策略 + `--coop N` 联机 + `--map <id>` 换地图 + `--only` 只跑一个策略 + `--shop off`）
 tools/nettest.mjs       ★ 联机集成测试（109 项，自己起服务器）
-tools/e2e.mjs           真实浏览器端到端冒烟测试（270 项，自己起服务器 + Chrome）
+tools/e2e.mjs           真实浏览器端到端冒烟测试（272 项，自己起服务器 + Chrome）
 tools/shot.mjs          截图 / 帧率工具（美术验收用，含单机自动打牌 bot）
 tools/art-gallery.html  全部精灵的 SVG 画廊（?size=170 放大看细节）
 tools/art-v21-draft.html  v2.1 深度扩展的**美术草案**（历史页：条目已在 0.36–0.39 搬进 src/render/art.js）
@@ -239,6 +239,7 @@ docs/CHANGELOG.md       改动记录（append-only）
 | 结构向敌人（0.36.0） | `MONSTERS.eater / silencer / thief / shielded`。吞塔（`EATER`：半径**必须 > 塔位到路径的距离**，实测定 78；最多 1 座、返还 60%）、沉默（`SILENCER`：6 秒一次、160px、3 秒）、偷钱（`THIEF`：漏掉扣 40 金币）、护盾（`SHIELD`：30% 盾 + DoT 打不动 + 溢出减半）。**每只都必须有 `m_<type>` 精灵**，selftest 有兜底断言 |
 | Boss（三只，0.29.0） | `config.js` 的 `MONSTERS.boss / brood / void`，`BOSS_ORDER = ['boss','brood','void']`。**判断「是不是 Boss」一律读 `MONSTERS[x.type].boss`，不要写 `type === 'boss'`**（狙击 ×2 / 献祭减半 / 陷阱 `bossPush` 都已这么写） |
 | 第一幕 Boss 折扣（0.49.6） | `ACTS[0].bossHpMul = 0.5` / `bossLeakMul = 0.5`，在 `spawnMonster` 里只对**单机 `wave === 10` 的 `def.boss`** 生效：生命 ×0.5、漏怪伤害 10→5。第 15 / 20 波和联机（`playerCount > 1`）不吃折扣 —— 联机由 `coopHpMul` / 地图 `hpMul` 负责，再叠折扣会把 2/3/4 人推到 84–88%。改后必须看 `balance.mjs` 新增的「Boss 诊断」三行（10 / 15 / 20 波击杀率 / 漏过率 / 平均漏血） |
+| 跨人融合卡牌合并（0.49.7） | 跨人融合塔记 `t.crossFrom`；`towerMods(t)` = 发起者 + 队友的 `mods.tower`：乘区按「额外部分相加」（1+(A−1)+(B−1)），加法区相加，布尔取或，`poisonBurst` 对象取发起者，`controlMul`（地图规则）跳过。`towerOwned(t)` 合并双方 `owned`（霜矢精通 / 神铸共鸣）；`superTierNeed` 取双方较高的 forge 阶级。`crossFrom` 进快照 → **协议 v14**。AI 不会跨人融合，所以 AI 基线不变 |
 | Boss 出场 | `game.bossType`：`reset()` 里用 `seed ^ 0x9e3779b9` 派生的独立随机流选一只（**不消耗主 rng**，所以不扰动抽卡）。`game.bossForWave(n)`：标准局恒为 `bossType`；无尽每 `bossEvery` 波按 `BOSS_ORDER` 循环。`waveGroups(n)` 通过 `withBoss()` 把 `WAVES` 里的占位 `'boss'` 换成真 id —— **副本 / 服务器同 seed 必须算出同一只**，否则预告和实际出怪会不一致 |
 | 虫母召唤 brood | `MONSTERS.brood.summonEvery / summonCount / summonType`。计时在 `updateMonsters` 里，幼虫**先收集再生成**（不能在遍历 `monsters` 时 push）。幼虫走常规 `spawnMonster`，所以吃 `HP_GROWTH` / 地图 / 联机倍率。数量 × 单只血量就是它的全部强度 —— 改这两个值必须重跑 `--boss brood` |
 | 虚空瞬移 void | `MONSTERS.void.blinkEvery / blinkPct`：每 10s `dist += pathLen × 0.15`（封顶 99%）。只改 `dist`，坐标在帧末统一重算。`slowImmune: true` 由 `applySlow()` 统一拦截 —— **所有减速都必须走 `applySlow`**，否则免疫会漏 |
@@ -402,7 +403,7 @@ git push origin main
 ## 7. 当前状态
 
 **⚠️ 本节的历史段落（0.26–0.28 的界面 / 0.8–0.28 的系统）保留原样，数字只代表当时的版本；
-最新的现状是 v2.1 完成后的 0.49.6 —— 下面的「单机」「联机」两段与文末「验证状态」已更新到最新。**
+最新的现状是 v2.1 完成后的 0.49.7 —— 下面的「单机」「联机」两段与文末「验证状态」已更新到最新。**
 
 **阶段四已做完：商店 / 局外成长 / 多英雄（含专属卡）/ 多地图全部落地。v2.1 深度扩展（融合 / 配方 / 敌人机制与考题 /
 锻造卡 + 遗物 + 重铸 / 地图规则 / 20 波两幕 / 94 张卡）也已全部落地。单机与联机都可以完整玩一局。**
@@ -433,6 +434,11 @@ git push origin main
 因此**单机第 10 波 Boss 生命 ×0.5、漏怪伤害 10→5**（`ACTS[0].bossHpMul / bossLeakMul`；第 15/20 波与联机不变）。
 调整后 balanced **72.7%**，第 10 波 Boss **59.2% 击杀 / 40.8% 漏过 / 平均漏血 2.04**；代价是二幕条件通关升到
 **87.6%**（偏软，已列入 §8）。
+
+**跨人融合的卡牌归属（0.49.7）**：以前结果塔只吃**发起者**的塔卡，队友的塔卡不参与（队友只拿 70% 金币 + 商店 9 折）。
+现在改为合并**双方 `mods.tower`**：乘区额外部分相加、加法区相加、布尔取或；状态类卡（毒扩散 / 灼烧爆炸 / 霜冻新星）
+通过怪物身上的触发标记结算，击杀者不是塔主也能触发。塔信息面板会写「与 XXX 共享塔卡加成」。实现上 `crossFrom` 进快照，
+**协议 v14**；AI 不会跨人融合，所以 §8 的 AI 基线不变，收益只体现在玩家协作上限。
 
 **设计决策已定稿**（2026-12-04，设计文档 v0.2）：固定塔位、固定路径、扁平矢量美术、短局（标准局 20 波两幕 / 约 10–12 分钟）+ 无尽 + Plus 模式、1/2/3/4 人 = 1/2/3/4 路、**联机金币共享**。详见设计文档 §13.3 与 CHANGELOG 0.4.0。
 
@@ -628,7 +634,13 @@ AI 因此少了一条「Lv3 白嫖超阶」的路径，混搭 45.3% → **43.3%*
 **吞噬者的第一版把 balanced 打到 21.3%**（冷却 1.2 秒、不限次数 → 一次穿图吃掉半个塔阵）：
 「路过就吞」必须加次数上限，这条写进了 config 的注释。
 
-**验证状态**（2026-12-15，CHANGELOG 0.49.6）：
+**验证状态**（2026-12-15，CHANGELOG 0.49.7）：
+- `selftest.mjs` **1046 项**（+4：跨人融合记录队友、双方塔伤合并 1.7、布尔卡取或、合并属性进 `towerStats`）
+  / `nettest.mjs` **109 项**（协议 v14 快照带 `crossFrom`）/ `e2e.mjs` **272 项**（+2：快照 `crossFrom === 1`、塔面板显示「协锻 / 共享塔卡」）全过
+- 卡牌合并：乘区 1+(A−1)+(B−1)，加法区相加，布尔取或；状态类卡通过怪物标记结算（毒扩散 / 灼烧爆炸 / 霜冻新星）
+- AI 基线不变（AI 不会跨人融合）：balanced 72.7% / 联机 57.3 / 57.7 / 53.7%；这是玩家协作上限，没有 AI 数据可量
+
+**验证状态（2026-12-15，CHANGELOG 0.49.6 —— 历史记录）**：
 - 第 10 波 Boss：击杀 **18.5% → 59.2%**，漏过 **80.0% → 40.8%**，平均漏血 **8.00 → 2.04**（漏一次 10→5）；
   第 15 / 20 波 Boss 的数值未改（到达该波的局变多，诊断 72.1% / 85.2% 击杀）
 - `balance.mjs --runs 300`：混搭 **72.7%** / 英雄 46.0 / 塔防 56.7 / 随机 52.3 / 羁绊 47.0 / 经济 44.3；
@@ -812,10 +824,11 @@ balanced 回到 **63.0%**，与 0.13.0 的 63.7 在噪声范围内 —— 提升
 
 ## 8. 已知问题与待办
 
-> **0.49.6 注**：本节下面关于数字 / 基线的段落是 0.18–0.31 时代的审计记录（当时的数字与结论只对当时有效）。
+> **0.49.7 注**：本节下面关于数字 / 基线的段落是 0.18–0.31 时代的审计记录（当时的数字与结论只对当时有效）。
 > **当前基线（300 局，0.49.6 实测）**：单机混搭 **72.7%** / 英雄 46.0 / 塔防 56.7 / 随机 52.3 / 羁绊 47.0 / 经济 44.3；
 > 第 10 波 Boss 击杀 59.2% / 漏过 40.8% / 平均漏血 2.04（漏一次 5 血）。
 > 两幕诊断：过第一幕 83.0% / 二幕条件通关 **87.6%**（偏软，待扫）。联机（人数 = 路数）2 / 3 / 4 人仍是 57.3 / 57.7 / 53.7%。
+> 0.49.7 的跨人融合卡牌合并只影响玩家操作，AI 不会跨人融合，所以以上基线不变。
 
 **✅ 0.49.1 发现的联机曲线缺口已由 0.49.2 重扫解决**
 - **联机（人数 = 路数，各 300 局）**：2 / 3 / 4 人 **57.3 / 57.7 / 53.7%**（原 42.0 / 6.7 / 22.0%，目标 45–75%）。

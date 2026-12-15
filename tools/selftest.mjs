@@ -516,7 +516,7 @@ section('大招与自动施放（0.14.0）');
   }
 
   // —— 协议 v4：开关要能被客户端发出来、也要能同步回来 ——
-  ok('协议版本 13', PROTOCOL_VERSION === 13, String(PROTOCOL_VERSION));
+  ok('协议版本 14', PROTOCOL_VERSION === 14, String(PROTOCOL_VERSION));
   ok('setAutoCast 在指令白名单里', COMMANDS.setAutoCast === 1);
   {
     const d = new Game({ seed: 1 });
@@ -2644,6 +2644,19 @@ section('拆解与跨人融合');
     ok('被吞的那座消失', !g5.towers.includes(theirsT));
     ok('70% 造价进共享金币池', g5.gold > goldBefore, `${goldBefore} → ${g5.gold}`);
     near('协锻：对方拿到商店 9 折', g5.players[1].mods.shop.priceMul, 0.9, 1e-9);
+    // 0.49.7：跨人融合塔的卡牌 = 拥有者 + 队友（乘区额外部分相加）
+    g5.players[0].mods.tower.dmgMul = 1.2;
+    g5.players[1].mods.tower.dmgMul = 1.5;
+    g5.players[1].mods.tower.poisonSpread = true;
+    ok('跨人融合记录队友 id', mineT.crossFrom === 1, String(mineT.crossFrom));
+    near('塔伤卡合并：1+(0.2)+(0.5)', g5.towerMods(mineT).dmgMul, 1.7, 1e-9);
+    ok('布尔卡取或（队友的毒扩散生效）', g5.towerMods(mineT).poisonSpread === true);
+    near(
+      '合并后的属性进入 towerStats',
+      g5.towerStats(mineT).dmg,
+      TOWERS.frostarrow.dmg * 1.7,
+      1e-6,
+    );
   }
   {
     // 同类塔不能跨人融合

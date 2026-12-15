@@ -36,7 +36,7 @@
  *   前两个给「出场缩放」「召唤前的卵囊发光」用，后一个给「瞬移前的塌缩预告」用。
  *   都是纯表现/预告字段，服务端仍是唯一权威，客户端只读。
  */
-export const PROTOCOL_VERSION = 13;
+export const PROTOCOL_VERSION = 14;
 
 /** 服务器逻辑帧率（tick/s），与 sim 的 DT 对应 */
 export const TICK_RATE = 20;
@@ -147,6 +147,8 @@ function packTower(t) {
     /** 配方塔标记 + 来源（0.45.0）：拆解 / 「配方」徽标要读 */
     crafted: t.crafted || false,
     recipeFrom: t.recipeFrom || null,
+    /** 跨人融合的队友（0.49.7）：客户端重算塔属性时要合并两人的塔卡 */
+    crossFrom: t.crossFrom ?? null,
     /** 增幅形态盯住的那座塔（0.42.0） */
     focusId: t.focusId ?? null,
     invested: t.invested,
