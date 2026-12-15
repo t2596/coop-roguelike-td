@@ -40,7 +40,7 @@ node server/server.mjs
 node tools/selftest.mjs             # sim 逻辑断言（1038 项）
 node tools/balance.mjs --runs 300   # 单机无头 AI 对局，看通关率是否失衡
 node tools/nettest.mjs              # 联机协议 / 防作弊（自己起服务器，109 项）
-node tools/e2e.mjs                  # 真实浏览器冒烟（自己起服务器 + Chrome，267 项）
+node tools/e2e.mjs                  # 真实浏览器冒烟（自己起服务器 + Chrome，270 项）
 node tools/balance.mjs --coop 4     # 联机平衡（1–4 人各跑一次）
 node tools/balance.mjs --coop 3 --coophp 1.4 --runs 200   # 扫联机大图几何倍率（0.49.2，--maphp 够不着生成图）
 node tools/balance.mjs --coop 3 --map standard --hpmul 1.8 --runs 200   # 扫 COOP.hpByRatio（人数 ≠ 路数）
@@ -74,7 +74,7 @@ node tools/shot.mjs --url "/tools/map-preview.html?map=standard&fx=1&freeze=1" -
 | 逻辑断言 | `node tools/selftest.mjs`（1038 项） | 静默逻辑错误（不报错但机制失效，如某个三元表达式返回 0） |
 | 单机平衡 | `node tools/balance.mjs --runs 300 --stats [--hero <id>] [--grant/--unlock <ids>] [--map <id>] [--only <策略>] [--boss <id>]` | 数值改崩（全策略 0% 或 100%）；`--shop off` 对比商店、`--grant` 验收单组卡有没有效果、`--map` 逐张验地图、`--boss` 单只 Boss 的强度 |
 | **联机协议** | `node tools/nettest.mjs`（109 项） | 指令白名单、参数类型、pid 伪造、跨路建塔、快照同步、商店库存、选英雄、拆解 / 跨人融合 / 遗物与重铸指令、断线重连 |
-| 浏览器接线 | `node tools/e2e.mjs`（267 项） | 渲染 / 坐标换算 / 事件绑定 / 联机接线 / 商店 / 局外成长 / 英雄与地图选择 / 融合拆解 / 跨人融合弹窗 / 遗物三选一 / 卡重铸 / Boss 掉落 |
+| 浏览器接线 | `node tools/e2e.mjs`（270 项） | 渲染 / 坐标换算 / 事件绑定 / 联机接线 / 商店 / 局外成长 / 英雄与地图选择 / 融合拆解 / 跨人融合弹窗 / 遗物三选一 / 卡重铸 / Boss 掉落 |
 
 **`selftest.mjs` 是最重要的一道。** 本项目已经吃过一次教训：`heroAtk()` 里一个三元表达式返回了 `0` 而不是 `1`，英雄普攻伤害恒为 0、「狂热」卡永远不生效，但游戏不报错、不崩溃，只是数据悄悄不对。这种 bug 靠肉眼和试玩都很难发现，靠断言一行就能拦住。**新增机制时顺手补断言。**
 
@@ -180,7 +180,7 @@ tools/serve.mjs         零依赖静态服务器（单机用）
 tools/selftest.mjs      ★ sim 逻辑断言（1038 项）
 tools/balance.mjs       ★ 无头 AI 对局模拟器（单机 6 策略 + `--coop N` 联机 + `--map <id>` 换地图 + `--only` 只跑一个策略 + `--shop off`）
 tools/nettest.mjs       ★ 联机集成测试（109 项，自己起服务器）
-tools/e2e.mjs           真实浏览器端到端冒烟测试（267 项，自己起服务器 + Chrome）
+tools/e2e.mjs           真实浏览器端到端冒烟测试（270 项，自己起服务器 + Chrome）
 tools/shot.mjs          截图 / 帧率工具（美术验收用，含单机自动打牌 bot）
 tools/art-gallery.html  全部精灵的 SVG 画廊（?size=170 放大看细节）
 tools/art-v21-draft.html  v2.1 深度扩展的**美术草案**（历史页：条目已在 0.36–0.39 搬进 src/render/art.js）
@@ -401,7 +401,7 @@ git push origin main
 ## 7. 当前状态
 
 **⚠️ 本节的历史段落（0.26–0.28 的界面 / 0.8–0.28 的系统）保留原样，数字只代表当时的版本；
-最新的现状是 v2.1 完成后的 0.49.4 —— 下面的「单机」「联机」两段与文末「验证状态」已更新到最新。**
+最新的现状是 v2.1 完成后的 0.49.5 —— 下面的「单机」「联机」两段与文末「验证状态」已更新到最新。**
 
 **阶段四已做完：商店 / 局外成长 / 多英雄（含专属卡）/ 多地图全部落地。v2.1 深度扩展（融合 / 配方 / 敌人机制与考题 /
 锻造卡 + 遗物 + 重铸 / 地图规则 / 20 波两幕 / 94 张卡）也已全部落地。单机与联机都可以完整玩一局。**
@@ -621,7 +621,13 @@ AI 因此少了一条「Lv3 白嫖超阶」的路径，混搭 45.3% → **43.3%*
 **吞噬者的第一版把 balanced 打到 21.3%**（冷却 1.2 秒、不限次数 → 一次穿图吃掉半个塔阵）：
 「路过就吞」必须加次数上限，这条写进了 config 的注释。
 
-**验证状态**（2026-12-15，CHANGELOG 0.49.4）：
+**验证状态**（2026-12-15，CHANGELOG 0.49.5）：
+- 手机商店：390×844 下每条描述都能看全（不再单行省略），抽屉宽度 > 视口 60%；
+  `e2e` 新增 3 条断言（手机描述换行 / 不被裁、抽屉宽度；桌面描述不被省略）
+- `selftest.mjs` **1038 项** / `nettest.mjs` **109 项** / `e2e.mjs` **270 项** 全过
+- 纯 UI / 表现层：**没有改任何 sim 数值**，平衡基线仍是 0.49.2 的 42.7% / 联机 57.3 / 57.7 / 53.7%
+
+**验证状态（2026-12-15，CHANGELOG 0.49.4 —— 历史记录）**：
 - 缩放稳定性：同一块世界区域 1× vs 2× 的像素差异 **33.92 → 1.74**（12,490 → 526 像素）；
   缩放中 / 缩放后的截图差异 0.37%（没有地景跳变）；桌面 / 手机手势均 60.2 fps（最慢 16.8ms）
 - `selftest.mjs` **1038 项** / `nettest.mjs` **109 项** / `e2e.mjs` **267 项** 全过

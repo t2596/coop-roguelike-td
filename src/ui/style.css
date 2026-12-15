@@ -614,6 +614,15 @@ html, body {
 
 /* 商品图标用暖色底，和建塔菜单的草地绿底区分开：一眼能看出这是「买」不是「建」 */
 .shop-item .ico { background: #f6ead2; border-color: #e0cba3; }
+.shop-item .info .nm { display: block; }
+.shop-item .info small {
+  /* 商店条目必须能看全「这东西是干什么的」：不再单行省略。
+     桌面上抽屉 264px 也放得下两行；手机窄屏在下面的媒体查询里再加宽抽屉。 */
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.4;
+}
 .shop-item .cost {
   display: flex;
   flex-direction: column;
@@ -1592,6 +1601,29 @@ html, body {
   .toast { font-size: calc(12px * var(--ui)); top: calc(var(--hud-h, 40px) + 122px); }
   /* 竖屏提示别压住右下那排按钮 */
   .rotate-tip { bottom: 96px; }
+
+  /* 手机上的商店要能看全描述：抽屉放宽到「一屏减掉标签与边距」，
+     描述换到第二行、横跨整行；条目变高时抽屉本身可滚动，不会把按钮挤出去。 */
+  .drawer-body {
+    width: min(calc(320px * var(--ui)), calc(100vw - 44px));
+    max-height: min(72vh, 560px);
+  }
+  .shop-item .info small { font-size: 12px; word-break: break-word; }
+  .shop-item {
+    display: grid;
+    grid-template-columns: 34px minmax(0, 1fr) auto;
+    grid-template-areas:
+      'ico name cost'
+      '.   desc desc';
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 3px;
+  }
+  .shop-item .ico { grid-area: ico; margin-top: 0; }
+  .shop-item .info { display: contents; }
+  .shop-item .info .nm { grid-area: name; min-width: 0; }
+  .shop-item .info small { grid-area: desc; }
+  .shop-item .cost { grid-area: cost; align-self: start; }
 }
 
 @media (max-width: 520px) {
@@ -1600,7 +1632,6 @@ html, body {
   .team { left: 6px; width: calc(178px * var(--ui)); }
   .hud-right { right: 6px; bottom: 6px; }
   .zoom-badge { left: 6px; top: calc(var(--hud-h, 40px) + 12px); }
-  .drawer-body { width: calc(208px * var(--ui)); }
   .sheet { padding: 16px 14px; border-radius: 12px; }
   .sheet h1 { font-size: 19px; }
   .start-actions .btn.big { flex: 1 1 100%; }

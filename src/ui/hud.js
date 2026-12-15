@@ -986,7 +986,7 @@ export class Hud {
           return `
             <button class="btn build-item shop-item" data-act="buy" data-arg="${i}" data-item="${it.id}" ${dis ? 'disabled' : ''}>
               <span class="ico">${svgMarkup(SPRITES[it.icon], { size: 32, palette: { main: it.color } })}</span>
-              <span class="info">${it.name}<small>${it.desc}</small></span>
+              <span class="info"><span class="nm">${it.name}</span><small>${it.desc}</small></span>
               <span class="cost ${sold || limited ? 'off' : ''}">${sold ? '—' : price}${
                 state ? `<b class="shop-state">${state}</b>` : ''
               }</span>

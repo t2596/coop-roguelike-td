@@ -654,6 +654,28 @@ async function main() {
         '点「商店」标签展开商店抽屉',
         (await cdp.eval(`getComputedStyle(document.getElementById('sec-shop')).display !== 'none'`)) === true,
       );
+      // 0.49.5：手机上商店描述必须看得到全部（不再单行省略）
+      const mobileShop = await cdp.eval(`(() => {
+        const body = document.getElementById('sec-shop');
+        const smalls = [...body.querySelectorAll('[data-act="buy"] .info small')];
+        return {
+          n: smalls.length,
+          wrap: smalls.every((e) => getComputedStyle(e).whiteSpace === 'normal' && getComputedStyle(e).textOverflow === 'clip'),
+          noClip: smalls.every((e) => e.scrollHeight <= e.clientHeight + 1 && e.scrollWidth <= e.clientWidth + 1),
+          width: Math.round(body.getBoundingClientRect().width),
+          vw: window.innerWidth,
+        };
+      })()`);
+      check(
+        '手机商店描述允许换行且没有被裁掉',
+        mobileShop.n > 0 && mobileShop.wrap && mobileShop.noClip,
+        JSON.stringify(mobileShop),
+      );
+      check(
+        '手机商店抽屉用到足够宽度（> 视口 60%）',
+        mobileShop.width > mobileShop.vw * 0.6,
+        `${mobileShop.width} / ${mobileShop.vw}`,
+      );
       await cdp.clickEl('[data-act="drawer"][data-arg="owned"]');
       await sleep(200);
       check(
@@ -1160,6 +1182,13 @@ async function main() {
       check(
         '每件商品都标了价格',
         (await cdp.eval(`Array.from(document.querySelectorAll('#sec-shop [data-act="buy"] .cost')).every(e => /\\d/.test(e.textContent))`)) === true,
+      );
+      check(
+        '商店描述允许换行、没有被单行省略',
+        (await cdp.eval(`Array.from(document.querySelectorAll('#sec-shop [data-act="buy"] .info small')).every((e) => {
+          const s = getComputedStyle(e);
+          return s.whiteSpace === 'normal' && s.textOverflow === 'clip' && e.scrollWidth <= e.clientWidth + 1 && e.scrollHeight <= e.clientHeight + 1;
+        })`)) === true,
       );
       await cdp.shot('05b-shop');
 
@@ -1749,4 +1778,3 @@ main().catch((e) => {
   console.error('\n端到端测试出错：', e.message);
   process.exit(1);
 });
-

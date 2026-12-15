@@ -5120,3 +5120,34 @@ node tools/balance.mjs --coop 2/3/4 --map standard --runs 200 → 58.0 / 51.5 / 
 - 手势帧率：桌面 60.2 fps（最慢一帧 16.8ms）、手机 390×844 60.2 fps（最慢 16.8ms）。
 - 四道关：`selftest 1038` / `nettest 109` / `e2e 267` 全过（e2e 的滚轮 / 复位 / 点塔位测试都仍通过）。
 - 纯表现层：**没有改任何 sim 数值**，平衡基线不变。
+
+---
+
+## [0.49.5] 2026-12-15 — 手机商店看全描述
+
+用户反馈：**手机上商店看不到全部描述，不知道卖的东西是干什么的**。
+
+### 根因
+
+`.build-item .info small` 全局是 `white-space: nowrap; overflow: hidden; text-overflow: ellipsis`（单行省略，建塔菜单用）；
+手机抽屉只有 `208px × --ui`（390 屏 ≈ 177px），再被图标 + 价格 + 「第 N 张」状态一挤，描述只剩十几个像素 ——
+每件商品都显示成「随机获得…」「选卡重随…」。
+
+### 修法
+
+- **商店描述不再单行省略**：`.shop-item .info small` 改为 `white-space: normal; overflow: visible; text-overflow: clip`，
+  桌面 / 手机都允许换行（建塔菜单不受影响）。
+- **手机商店改成两行网格**（`@media (max-width: 720px)`）：
+  第一行「图标 + 名称 + 价格」，第二行描述横跨整行；条目变高时抽屉自己滚动。
+- **抽屉加宽**：手机 `width: min(320px × --ui, 100vw − 44px)`、`max-height: 72vh`（原来是 208px × --ui / 62vh）。
+- 商品名称包一层 `<span class="nm">`，给上面的网格布局用；桌面仍是原来的 flex 行。
+- 描述字号在手机上提到 12px，长英文 / 数字加 `word-break: break-word`。
+
+### 验证
+
+- 390×844：每条描述都完整显示（含「所有塔攻速 +8%（永久，不占塔位；可重复购买，越买越贵）」这种长句）；
+  抽屉宽度 273 / 390 ≈ 70% 视口；截图 `shots/shop-mobile-before.png` / `shop-mobile-after2.png`。
+- 600×900 与 1440×900 也检查过，描述均可读。
+- `e2e` 新增 3 条断言（手机：描述换行且不裁、抽屉宽度 > 60% 视口；桌面：描述不再单行省略）：
+  **270 项全过**；`selftest 1038` / `nettest 109` 不变。
+- 纯 UI 改动：**没有改任何 sim 数值**。
