@@ -193,6 +193,8 @@ export class Renderer {
     this.face = new Map();
     /** 背景缓存 */
     this.bg = null;
+    /** 整图底图缓存（0.49.4）：z=1 时把「地图 + 信箱留边」整张画一遍，手势中当兜底 */
+    this.bgBase = null;
     this.decor = [];
     /** 飘落的叶子 */
     this.leaves = [];
@@ -215,6 +217,7 @@ export class Renderer {
     if (this.map === map) return;
     this.map = map;
     this.bg = null;
+    this.bgBase = null;
     this.aim.clear();
     this.fireAt.clear();
     this.face.clear();
@@ -238,6 +241,7 @@ export class Renderer {
       this.canvas.width = w;
       this.canvas.height = h;
       this.bg = null;
+      this.bgBase = null;
     }
     if (this.cam) this.clampCam();
     this.computeXf();
@@ -260,6 +264,11 @@ export class Renderer {
     const oy = ch / 2 - this.cam.cy * s;
     this.baseS = base;
     this.xf = { s, ox, oy, z: this.cam.z, base };
+    /**
+     * 相机最后一次变化的时刻（0.49.4）：背景缓存用它判断「手是不是还在动」。
+     * 手指没停就一直复用旧缓存做缩放，停了才重画 —— 避免缩放中途反复重画背景造成闪烁。
+     */
+    this.camAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     return this.xf;
   }
 
@@ -931,13 +940,42 @@ export class Renderer {
 
   // ───────────────────────── 背景（离屏缓存） ─────────────────────────
 
+  /**
+   * 背景内容的固定世界范围（0.49.4）。
+   *
+   * ⚠️ 这是「缩放时背景乱变」的根因修复：以前地表色斑与装饰物直接按**当前可视范围**撒点，
+   * 一缩放 / 平移，可视范围的起点（`b.x0/b.y0`）就变，网格起点、抽样数量和随机序列跟着全变 ——
+   * 同一棵树会瞬移到别处，看起来就是「背景重排」。
+   *
+   * 现在内容只依赖「地图 + 画布尺寸」：取 z=1（整张图刚好装下）时的可见范围一次性撒满。
+   * 此后任何缩放 / 平移都只是看它的一个子集，树 / 石头 / 水塘不会移动。
+   * 画布尺寸变化（换窗口 / 转屏）才会换一批 —— 那是重新布局，不是缩放。
+   */
+  backgroundBounds(map) {
+    const cw = this.canvas.width || 1;
+    const ch = this.canvas.height || 1;
+    const base = Math.min(cw / map.w, ch / map.h) || 1;
+    const vw = cw / base;
+    const vh = ch / base;
+    const cx = map.w / 2;
+    const cy = map.h / 2;
+    return { x0: cx - vw / 2, y0: cy - vh / 2, x1: cx + vw / 2, y1: cy + vh / 2 };
+  }
+
   buildBackground(map) {
     const key = `${map.id}|${this.canvas.width}x${this.canvas.height}|${this.xf.s.toFixed(3)}|${this.xf.ox.toFixed(1)}|${this.xf.oy.toFixed(1)}`;
     if (this.bg && this.bg.key === key) return this.bg;
-    // 缩放 / 平移过程中每帧重建背景太贵（几百个装饰），所以：
-    // 离上次重建不到 90ms 就先拿旧图按「变换差」顶着，等手停下来再重建。
+    /**
+     * 缩放 / 平移过程中每帧重建背景太贵（几百个装饰），所以：
+     * **相机一动就先复用旧图按「变换差」顶着，手停下来 120ms 后再重建。**
+     *
+     * ⚠️ 旧版是「离上次重建超过 90ms 就重画一次」—— 手势持续时每 90ms 重建一次，
+     * 背景会在「糊 → 锐 → 糊」之间反复跳；加上当时装饰按可视范围重排，看起来就是背景乱变。
+     * 现在内容锚定在世界坐标（`backgroundBounds`），手势中只缩放旧图，结束时只重建一次。
+     */
     const t = performance.now();
-    if (this.bg && this.bg.mapId === map.id && t - (this.bg.at || 0) < 90) {
+    const movedRecently = t - (this.camAt || 0) < 120;
+    if (this.bg && this.bg.mapId === map.id && movedRecently) {
       this.bg.stale = true;
       return this.bg;
     }
@@ -947,18 +985,64 @@ export class Renderer {
     const c = cv.getContext('2d');
     const { s, ox, oy } = this.xf;
     c.setTransform(s, 0, 0, s, ox, oy);
-    // 画布比地图高 / 宽时（信箱留边），把草地与装饰也铺到地图外，看起来不是一块黑边
-    const bounds = {
-      x0: -ox / s,
-      y0: -oy / s,
-      x1: (this.canvas.width - ox) / s,
-      y1: (this.canvas.height - oy) / s,
-    };
+    // 固定世界范围：画布比地图高 / 宽时（信箱留边）把草地与装饰铺到地图外，
+    // 但范围只由「地图 + 画布」决定，不随相机变化 —— 缩放时内容不会重排。
+    const bounds = this.backgroundBounds(map);
     this.paintGround(c, map, bounds);
     this.paintRoad(c, map);
     this.paintDecor(c, map, bounds);
     this.bg = { key, canvas: cv, xf: { s, ox, oy }, mapId: map.id, at: t, stale: false };
     return this.bg;
+  }
+
+  /**
+   * 整图底图（0.49.4）：z=1（整张地图 + 信箱留边刚好装下）的完整背景。
+   *
+   * 为什么需要它：手势中为了不闪烁，详细背景只在手停下来后重建；但缩小 / 平移时
+   * 旧背景的屏幕画布会盖不住新的视野，边缘就会露出空草地。底图正好覆盖 z=1 的完整范围，
+   * 手势中先把它按当前变换垫在下面 —— 背景内容完整、世界坐标对齐，只是暂时糊一点。
+   *
+   * 桌面默认 z=1，第一张背景本身就是底图，直接复用，不重复画。
+   */
+  buildBaseBackground(map) {
+    const key = `${map.id}|${this.canvas.width}x${this.canvas.height}`;
+    if (this.bgBase && this.bgBase.key === key) return this.bgBase;
+    const cw = this.canvas.width || 1;
+    const ch = this.canvas.height || 1;
+    const base = Math.min(cw / map.w, ch / map.h) || 1;
+    const ox = (cw - map.w * base) / 2;
+    const oy = (ch - map.h * base) / 2;
+    // 桌面默认就停在 z=1：第一张详细背景和底图是同一次绘制，直接复用
+    if (this.bg && this.bg.mapId === map.id && Math.abs(this.bg.xf.s - base) < 1e-6) {
+      this.bgBase = { key, canvas: this.bg.canvas, xf: this.bg.xf, mapId: map.id };
+      return this.bgBase;
+    }
+    const cv = document.createElement('canvas');
+    cv.width = cw;
+    cv.height = ch;
+    const c = cv.getContext('2d');
+    c.setTransform(base, 0, 0, base, ox, oy);
+    const bounds = this.backgroundBounds(map);
+    this.paintGround(c, map, bounds);
+    this.paintRoad(c, map);
+    this.paintDecor(c, map, bounds);
+    this.bgBase = { key, canvas: cv, xf: { s: base, ox, oy }, mapId: map.id };
+    return this.bgBase;
+  }
+
+  /** 当前视野是否完整落在某张背景的世界范围里（决定手势中要不要垫底图） */
+  bgCoversView(bg) {
+    if (!bg || !this.xf) return false;
+    const s = this.xf.s;
+    const vx0 = -this.xf.ox / s;
+    const vy0 = -this.xf.oy / s;
+    const vx1 = (this.canvas.width - this.xf.ox) / s;
+    const vy1 = (this.canvas.height - this.xf.oy) / s;
+    const bx0 = -bg.xf.ox / bg.xf.s;
+    const by0 = -bg.xf.oy / bg.xf.s;
+    const bx1 = (this.canvas.width - bg.xf.ox) / bg.xf.s;
+    const by1 = (this.canvas.height - bg.xf.oy) / bg.xf.s;
+    return vx0 >= bx0 - 0.5 && vy0 >= by0 - 0.5 && vx1 <= bx1 + 0.5 && vy1 <= by1 + 0.5;
   }
 
   paintGround(c, map, b) {
@@ -979,7 +1063,8 @@ export class Renderer {
     }
     c.globalAlpha = 1;
     // 地面细节（0.49.3）：水塘 / 雾带 / 符文阵 / 农田 / 坟土 / 矿土
-    this.paintGroundDetail(c, map, g, rng);
+    // 独立随机流：色斑的数量以后即使调整，也不会把水塘 / 符文阵重新洗一遍
+    this.paintGroundDetail(c, map, g, makeRng((hashStr(map.id) ^ 0x2545f491) || 3));
     // 地图边框：标出可玩区域
     c.strokeStyle = g.edge;
     c.lineWidth = 6;
@@ -1317,9 +1402,10 @@ export class Renderer {
     const { s, ox, oy } = this.xf || this.computeXf();
     const map = game.map;
 
-    // 信箱留边区域
+    // 信箱留边区域（用主题草色而不是深色框：手势中旧背景按新变换缩放时会短暂露出画布边缘，
+    // 铺成草色比闪一下深色自然得多；0.49.4）
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = COL.frame;
+    ctx.fillStyle = themeOf(map).grass;
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
 
     let shx = 0;
@@ -1334,9 +1420,18 @@ export class Renderer {
 
     // 背景：整张缓存图贴一次（跟着震屏一起抖）。
     // 缓存是按「某一次的变换」画好的，缩放 / 平移之后用它画会错位，
-    // 所以这里按「旧变换 → 新变换」的差值把它贴上去：视角永远是对的，
-    // 代价只是手在动的那一瞬间背景略糊（松手后 90ms 内会重建，见 buildBackground）。
+    // 所以这里按「旧变换 → 新变换」的差值把它贴上去：视角永远是对的。
+    // 手没停时旧背景只缩不重画（0.49.4），缩小 / 平移可能盖不住新视野 ——
+    // 先垫一张 z=1 的整图底图，保证边缘也有完整地景，再盖上当前的清晰背景。
     const bg = this.buildBackground(map);
+    if (!this.bgCoversView(bg)) {
+      const fb = this.buildBaseBackground(map);
+      if (fb !== bg) {
+        const k0 = s / fb.xf.s;
+        ctx.setTransform(k0, 0, 0, k0, ox + shx * s - fb.xf.ox * k0, oy + shy * s - fb.xf.oy * k0);
+        ctx.drawImage(fb.canvas, 0, 0);
+      }
+    }
     const bs = bg.xf.s;
     const k = s / bs;
     ctx.setTransform(k, 0, 0, k, ox + shx * s - bg.xf.ox * k, oy + shy * s - bg.xf.oy * k);
