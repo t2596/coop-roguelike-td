@@ -35,7 +35,11 @@ const coop = Number(q.get('coop') || 0);
 const mapId = q.get('map');
 const mode = q.get('mode') || 'standard';
 
-const opts = coop ? { players: coop } : { mode, map: mapId || undefined };
+// 0.49.3：`?coop=3` 以前只传 players，Game 会退回标准单路图 —— 预览页的「联机 3 人」因此永远显示标准图。
+// 现在默认选「人数 = 路数」的多人图（coop2/3/4，coop=1 用 coop1）；也能显式 `?coop=4&map=standard`。
+const opts = coop
+  ? { players: coop, map: mapId || `coop${Math.min(4, Math.max(1, coop))}` }
+  : { mode, map: mapId || undefined };
 const game = new Game({ seed: 20261205, ...opts });
 
 const canvas = document.getElementById('cv');
@@ -110,7 +114,8 @@ document.getElementById('hint').innerHTML =
   `<b>地图预览</b> · ${labels.join(' · ')}<br>` +
   [1, 2, 3, 4].map((n) => `<a href="?coop=${n}">${n} 人</a>`).join('') +
   `<a href="?mode=plus">Plus</a><a href="?map=standard">标准</a>` +
-  `<a href="?map=serpent">蛇径</a><a href="?map=crossroads">交叉口</a><a href="?map=gauntlet">隘口</a>`;
+  `<a href="?map=serpent">蛇径</a><a href="?map=crossroads">交叉口</a><a href="?map=gauntlet">隘口</a>` +
+  `<a href="?map=swamp">沼泽</a><a href="?map=fog">迷雾</a><a href="?map=portal">传送门</a>`;
 
 // 画一帧：地形 + 路径 + 塔位 + 门 + 城堡（不跑 tick，所以没有怪物）
 // ?freeze=1 把渲染的 dt 固定成 0：粒子特效停在第一帧，方便截图核对（0.30.0）

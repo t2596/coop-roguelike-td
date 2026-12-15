@@ -320,19 +320,42 @@ export const SPRITES = {
     ],
   },
 
-  /** 骷髅（0.34.0 墓园规则）：被击杀的地面怪复活出来的残兵。骨架高光 + 两个黑眼窝 */
+  /**
+   * 骷髅（0.34.0 墓园规则；0.49.3 重画）：锈盔 + 肋骨 + 缺口弯刀。
+   * 以前是几根白线拼的火柴人，在墓园里和普通小兵分不开；
+   * 现在给它一顶歪锈盔和一把破刀 —— 玩家一眼就能认出「这是被复活的」。
+   */
   m_skeleton: {
-    box: [-13, -17, 26, 31],
+    box: [-18, -23, 36, 39],
     layers: [
-      { d: ell(0, 11, 8, 2.6), fill: SHADOW },
-      { d: rrect(-4.6, 4, 2.6, 7, 1.2), fill: '@main', stroke: '@dark', sw: 0.9, anim: 'walk', amp: 0.55, pivot: [-3.3, 4], spd: 11 },
-      { d: rrect(2, 4, 2.6, 7, 1.2), fill: '@main', stroke: '@dark', sw: 0.9, anim: 'walk', amp: -0.55, pivot: [3.3, 4], spd: 11 },
-      { d: 'M0,-1L0,-9', stroke: '@dark', sw: 1.6 },
-      { d: 'M-5.5,-1.6Q0,-3.2 5.5,-1.6M-5,-4.2Q0,-5.8 5,-4.2M-4,-6.6Q0,-8.2 4,-6.6', stroke: '@main', sw: 2.1 },
-      { d: 'M6,-4L9.6,-8.2', stroke: '@main', sw: 2, anim: 'sway', amp: 0.3, pivot: [6, -4], spd: 8 },
-      { d: ell(0, -12.5, 5.2, 4.8), fill: '@light', stroke: '@dark', sw: 1 },
-      { d: circ(-2, -13, 1.5), fill: '#2C2C2A' },
-      { d: circ(2, -13, 1.5), fill: '#2C2C2A' },
+      { d: ell(0, 13, 9, 2.8), fill: SHADOW },
+      /* 腿骨 */
+      { d: rrect(-5.4, 4, 2.8, 8.4, 1.3), fill: '@main', stroke: '@dark', sw: 0.9, anim: 'walk', amp: 0.55, pivot: [-4, 4], spd: 10 },
+      { d: rrect(2.6, 4, 2.8, 8.4, 1.3), fill: '@main', stroke: '@dark', sw: 0.9, anim: 'walk', amp: -0.55, pivot: [4, 4], spd: 10 },
+      /* 骨盆 */
+      { d: rrect(-5, 1.4, 10, 3.2, 1.2), fill: '@main', stroke: '@dark', sw: 0.9 },
+      /* 脊柱与肋骨（先画深色底，再画骨色高光，让胸口有体积） */
+      { d: 'M0,-1L0,-9.4', stroke: '@dark', sw: 2.2 },
+      { d: 'M-6,-2Q0,-4.2 6,-2M-5.6,-5Q0,-7.2 5.6,-5M-4.6,-8Q0,-10 4.6,-8', stroke: '@dark', sw: 2.6 },
+      { d: 'M-6,-2Q0,-4.2 6,-2M-5.6,-5Q0,-7.2 5.6,-5M-4.6,-8Q0,-10 4.6,-8', stroke: '@main', sw: 1.5 },
+      /* 左臂 + 右臂举着缺口弯刀 */
+      { d: 'M-5.6,-7.4Q-8.6,-3 -8.4,1.6', stroke: '@main', sw: 1.8, anim: 'sway', amp: 0.2, pivot: [-5.6, -7.4], spd: 7 },
+      { d: 'M5.4,-7.4Q8,-3 9.6,-0.4', stroke: '@main', sw: 1.8, anim: 'sway', amp: 0.25, pivot: [5.4, -7.4], spd: 7 },
+      { d: 'M10.6,-1.2L17.6,-13.6L13.4,1.2Z', fill: '#B9B7AE', stroke: '#5C5B54', sw: 0.9 },
+      { d: 'M8.2,1.2L12.2,-1.2', stroke: '#5C4508', sw: 2.2 },
+      /* 头骨 + 下颌 */
+      { d: ell(0, -13, 6.2, 5.4), fill: '@light', stroke: '#7E7C72', sw: 1 },
+      { d: rrect(-3.6, -9, 7.2, 2.6, 0.9), fill: '@main', stroke: '#7E7C72', sw: 0.8 },
+      { d: 'M-2,-8.8L-2,-7.2M0.2,-8.8L0.2,-7.2M2.4,-8.8L2.4,-7.2', stroke: '#7E7C72', sw: 0.7 },
+      { d: ell(-2.3, -13.4, 2.1, 1.9), fill: '#2C2C2A', anim: 'flicker', spd: 3 },
+      { d: ell(2.3, -13.4, 2.1, 1.9), fill: '#2C2C2A', anim: 'flicker', spd: 3.2 },
+      { d: circ(-2.3, -13.2, 0.7), fill: '#F7A34A', anim: 'flicker', spd: 4 },
+      { d: circ(2.3, -13.2, 0.7), fill: '#F7A34A', anim: 'flicker', spd: 4.2 },
+      { d: 'M-1.4,-15.6L1.4,-15.6L0,-14Z', fill: '#2C2C2A' },
+      /* 歪锈盔：左侧翘起，像从坟里刨出来的 */
+      { d: 'M-6.8,-16.2Q-7.4,-21.8 0,-22.6Q7.4,-21.8 6.8,-16.2L4.6,-15.4L3.8,-17.4L-3.8,-17.4L-4.6,-15.4Z', fill: '#6F7A85', stroke: '#39424A', sw: 1.1 },
+      { d: 'M0,-22.4L0,-16.8', stroke: '#39424A', sw: 1.2 },
+      { d: 'M-4.8,-18.8L4.8,-18.8', stroke: '#B6C0C8', sw: 0.8 },
     ],
   },
 
@@ -341,68 +364,128 @@ export const SPRITES = {
    * 吞噬者 = 一张大嘴；沉默者 = 没嘴、捂住的铃；窃贼 = 背上的袋子；护盾怪 = 厚甲（盾由渲染层另画）。
    */
   m_eater: {
-    box: [-20, -18, 40, 34],
+    box: [-26, -24, 52, 44],
     layers: [
-      { d: ell(0, 12, 14, 3.4), fill: SHADOW },
-      { d: rrect(-9, 7, 5, 6, 2), fill: '@dark', anim: 'walk', amp: 0.5, pivot: [-6.5, 7], spd: 9 },
-      { d: rrect(4, 7, 5, 6, 2), fill: '@dark', anim: 'walk', amp: -0.5, pivot: [6.5, 7], spd: 9 },
-      { d: 'M-17,0Q-18,-13 0,-14Q18,-13 17,0Q13,11 0,12Q-13,11 -17,0Z', fill: '@main', stroke: '@darker', sw: 1.4 },
-      // 大嘴：黑色口腔 + 两排牙
-      { d: 'M-11,1Q0,9 11,1Q0,17 -11,1Z', fill: '#2A1B36', stroke: '@darker', sw: 1 },
-      { d: 'M-8,2.5L-5.4,6.2L-2.8,2.9L-0.2,6.4L2.4,3.1L5,6.6L7.6,3.3', stroke: '#F3ECFB', sw: 1.6 },
-      { d: circ(-6.5, -6, 2.1), fill: '#FFF6C9' },
-      { d: circ(6.5, -6, 2.1), fill: '#FFF6C9' },
-      { d: circ(-6.5, -6, 1), fill: '#2A1B36' },
-      { d: circ(6.5, -6, 1), fill: '#2A1B36' },
+      { d: ell(0, 15, 17, 4.4), fill: SHADOW },
+      { d: rrect(-11, 8, 6.4, 8, 2.6), fill: '@dark', anim: 'walk', amp: 0.5, pivot: [-7.8, 8], spd: 8 },
+      { d: rrect(5, 8, 6.4, 8, 2.6), fill: '@dark', anim: 'walk', amp: -0.5, pivot: [8.2, 8], spd: 8 },
+      /* 背刺：它用「吞」吃饭，轮廓要像一只趴着的饕餮 */
+      { d: poly([[-16, -5], [-22, -15], [-10, -10]]), fill: '@dark', stroke: '@darker', sw: 1 },
+      { d: poly([[-8, -11], [-10, -21], [-1, -13]]), fill: '@dark', stroke: '@darker', sw: 1 },
+      { d: poly([[1, -13], [4, -21], [8, -11]]), fill: '@dark', stroke: '@darker', sw: 1 },
+      /* 躯干 */
+      { d: 'M-19,4Q-22,-8 -10,-15Q0,-19 10,-15Q21,-8 19,4Q18,13 0,15Q-18,13 -19,4Z', fill: '@main', stroke: '@darker', sw: 1.6 },
+      { d: ell(-3, 5, 10, 5.4), fill: '@light', alpha: 0.45 },
+      /* 巨口：张到耳朵根，口腔深、舌头在里面弹 */
+      { d: 'M-12,2Q-2,-7 14,-3Q19,7 6,15Q-6,15 -12,2Z', fill: '#2A1B36', stroke: '@darker', sw: 1.2 },
+      { d: 'M-5,6Q3,3 10,6Q7,13 0,12Q-4,11 -5,6Z', fill: '#D97CA8' },
+      /* 上排牙 + 下排牙 */
+      { d: 'M-9,2.6L-6,7L-3,1.8L0,7L3,1L6,6.4L9,0.4L12,5.4L15,-1', stroke: '#F3ECFB', sw: 1.6 },
+      { d: 'M-7,11.4L-4.6,8.4L-2.2,12.4L0.4,8.6L3,12.6L5.6,8.8L8.2,12.4', stroke: '#F3ECFB', sw: 1.2 },
+      /* 鼻孔 + 口水 */
+      { d: circ(13, -5, 1.1), fill: '@darker' },
+      { d: circ(16.2, -3.4, 1), fill: '@darker' },
+      { d: ell(16.4, 6.2, 1.4, 2.4), fill: '#DCEEF7', anim: 'bob', amp: 1.2, spd: 5 },
+      /* 一对黄眼：饿，但盯着路，不盯塔 */
+      { d: circ(1.4, -10.4, 2.6), fill: '#FFF6C9', stroke: '@darker', sw: 0.8 },
+      { d: circ(8, -9.6, 2.2), fill: '#FFF6C9', stroke: '@darker', sw: 0.8 },
+      { d: circ(2.4, -10.2, 1.2), fill: '#2A1B36' },
+      { d: circ(8.8, -9.6, 1), fill: '#2A1B36' },
+      { d: 'M-1.6,-13.4L4.2,-11.8M5.6,-11.4L10.4,-12.4', stroke: '@darker', sw: 1.4 },
     ],
   },
   m_silencer: {
-    box: [-15, -19, 30, 34],
+    box: [-22, -25, 48, 42],
     layers: [
-      { d: ell(0, 12, 10, 2.8), fill: SHADOW },
-      { d: rrect(-5.4, 4, 3.4, 9, 1.6), fill: '@dark', anim: 'walk', amp: 0.45, pivot: [-3.7, 4], spd: 8 },
-      { d: rrect(2, 4, 3.4, 9, 1.6), fill: '@dark', anim: 'walk', amp: -0.45, pivot: [3.7, 4], spd: 8 },
-      // 斗篷
-      { d: 'M-11,10Q-12,-8 0,-11Q12,-8 11,10Q5,13 0,12Q-5,13 -11,10Z', fill: '@main', stroke: '@darker', sw: 1.3 },
-      { d: 'M-8.5,-3Q0,2 8.5,-3', stroke: '@darker', sw: 1.1 },
-      // 兜帽下的两点冷光（没有嘴：它不说话）
-      { d: circ(-3.4, -6, 1.9), fill: '#C9F0FF' },
-      { d: circ(3.4, -6, 1.9), fill: '#C9F0FF' },
-      // 手里一只被捂住的铃
-      { d: 'M9,-2Q12,-6 15,-2Q12,0 9,-2Z', fill: '#C9A227', stroke: '#6B5410', sw: 0.9 },
-      { d: 'M12,0L12,3', stroke: '#6B5410', sw: 1 },
+      { d: ell(0, 14, 12, 3.2), fill: SHADOW },
+      { d: rrect(-6, 5, 3.8, 9, 1.6), fill: '@dark', anim: 'walk', amp: 0.4, pivot: [-4.1, 5], spd: 8 },
+      { d: rrect(2.2, 5, 3.8, 9, 1.6), fill: '@dark', anim: 'walk', amp: -0.4, pivot: [4.1, 5], spd: 8 },
+      /* 宽袍：下摆拖地，站姿像在低语 */
+      { d: 'M-14,12Q-15,-8 -7,-12Q0,-15 7,-12Q15,-8 14,12Q7,16 0,14Q-7,16 -14,12Z', fill: '@main', stroke: '@darker', sw: 1.4 },
+      { d: 'M-10,12Q-3,7 10,12', stroke: '@light', sw: 1.1, alpha: 0.5 },
+      { d: 'M-11,-2Q-4,3 11,-2', stroke: '@darker', sw: 1 },
+      /* 兜帽 */
+      { d: 'M-11,-6Q-12,-21 0,-23Q12,-21 11,-6Q0,-1 -11,-6Z', fill: '@main', stroke: '@darker', sw: 1.4 },
+      { d: 'M-7,-7Q-7.4,-18 0,-19.6Q7.4,-18 7,-7Q0,-3.4 -7,-7Z', fill: '#14202C' },
+      /* 两粒冷光 */
+      { d: circ(-3.4, -12.6, 1.8), fill: '#C9F0FF', anim: 'flicker', spd: 3 },
+      { d: circ(3.4, -12.6, 1.8), fill: '#C9F0FF', anim: 'flicker', spd: 3.4 },
+      /* 嘴被金色封条封死：沉默者的「沉默」是它自己的 */
+      { d: rrect(-4.6, -10.4, 9.2, 2.4, 1), fill: '#C9A227', stroke: '#6B5410', sw: 0.8 },
+      { d: 'M-3.8,-10.2L3.8,-7.8M3.8,-10.2L-3.8,-7.8', stroke: '#FFF1C9', sw: 1.1 },
+      { d: rrect(-1.2, -11.4, 2.4, 4.4, 1), fill: '#E4C05A', stroke: '#6B5410', sw: 0.7 },
+      /* 右臂托着一口大钟；钟身写满「不许出声」的裂纹 */
+      { d: 'M8,-4Q14,-2 13,3', stroke: '@dark', sw: 3.4, anim: 'sway', amp: 0.1, pivot: [8, -4], spd: 4 },
+      { d: 'M10,2Q10,-9 16,-11.4Q22,-9 22,2Z', fill: '#D8B24A', stroke: '#6B5410', sw: 1.2 },
+      { d: 'M8.6,2.4L23.4,2.4', stroke: '#6B5410', sw: 1.6 },
+      { d: circ(16, 5.2, 2), fill: '#6B5410' },
+      { d: 'M16,-11.6L16,-15', stroke: '#6B5410', sw: 2 },
+      { d: 'M12.4,-5.2Q16,-7.4 19.6,-5.2', stroke: '#F6E3A6', sw: 1, alpha: 0.8 },
+      /* 被划掉的声波：钟响了也没用 */
+      { d: 'M25,-8Q28,-5 25,-1', stroke: '#C9F0FF', sw: 1.2, alpha: 0.65 },
+      { d: 'M25,-12L25,5', stroke: '#E24B4A', sw: 1.5, alpha: 0.85 },
     ],
   },
   m_thief: {
-    box: [-17, -15, 34, 30],
+    box: [-21, -19, 43, 35],
     layers: [
-      { d: ell(0, 10, 11, 2.8), fill: SHADOW },
-      { d: rrect(-6, 3, 3, 7, 1.4), fill: '@dark', anim: 'walk', amp: 0.85, pivot: [-4.5, 3], spd: 16 },
-      { d: rrect(3, 3, 3, 7, 1.4), fill: '@dark', anim: 'walk', amp: -0.85, pivot: [4.5, 3], spd: 16 },
-      // 背上的钱袋
-      { d: 'M-4,-6Q-12,-9 -13,0Q-13,7 -5,6Z', fill: '#8C6B1F', stroke: '#4A3708', sw: 1 },
-      { d: 'M-12,-1Q-9,0.5 -6,-0.5', stroke: '#4A3708', sw: 1 },
-      // 身体 + 面罩
-      { d: 'M-8,8Q-9,-7 0,-8Q9,-7 8,8Q4,11 0,10Q-4,11 -8,8Z', fill: '@main', stroke: '@darker', sw: 1.2, anim: 'bob', amp: 0.8, spd: 7 },
-      { d: 'M-4,-3Q0,-6 4,-3Q2,1 -2,1Z', fill: '#5C4508' },
-      { d: circ(1.6, -3.4, 1.1), fill: '#FFF6C9' },
-      { d: circ(4.6, -3.4, 1.1), fill: '#FFF6C9' },
+      { d: ell(0, 11, 12, 3.2), fill: SHADOW },
+      /* 大尾巴（浣熊式的环尾） */
+      { d: 'M-6,6Q-18,7 -18,-3Q-18,-8 -14,-9', stroke: '@dark', sw: 3.6, anim: 'sway', amp: 0.3, pivot: [-6, 6], spd: 8 },
+      { d: 'M-17.4,-4.6L-17.4,-5.8', stroke: '@light', sw: 2.2 },
+      { d: rrect(-6, 4, 3.4, 7, 1.4), fill: '@dark', anim: 'walk', amp: 0.85, pivot: [-4.3, 4], spd: 16 },
+      { d: rrect(3, 4, 3.4, 7, 1.4), fill: '@dark', anim: 'walk', amp: -0.85, pivot: [4.7, 4], spd: 16 },
+      /* 背上的大钱袋：系口 + 露出的金币 */
+      { d: 'M-17,-2Q-17,-12 -9,-13Q-2,-13 -2,-5Q-2,4 -9,5Q-15,5 -17,-2Z', fill: '#B08A2E', stroke: '#5C4508', sw: 1.1 },
+      { d: 'M-11,-12L-8,-15.6L-5,-12', stroke: '#5C4508', sw: 1.7 },
+      { d: circ(-12.4, -10.8, 2.1), fill: '#FAC775', stroke: '#854F0B', sw: 0.8 },
+      { d: circ(-8, -14.8, 1.7), fill: '#FAC775', stroke: '#854F0B', sw: 0.7 },
+      { d: 'M-15,0Q-10,2 -5,-1', stroke: '#5C4508', sw: 1 },
+      { d: 'M-14,-6Q-10,-7 -5,-4', stroke: '#E4C05A', sw: 0.9 },
+      /* 身体 + 面罩（只有眼睛露出来） */
+      { d: 'M-9,9Q-10,-6 0,-9Q10,-6 9,9Q4,12 0,11Q-4,12 -9,9Z', fill: '@main', stroke: '@darker', sw: 1.2, anim: 'bob', amp: 0.8, spd: 7 },
+      { d: ell(1, 3.4, 5, 4), fill: '@light', alpha: 0.45 },
+      /* 头 + 尖耳 */
+      { d: circ(8, -4.4, 5.8), fill: '@main', stroke: '@darker', sw: 1.2 },
+      { d: poly([[3.8, -8.8], [3, -14.6], [7.4, -10.2]]), fill: '@main', stroke: '@darker', sw: 1 },
+      { d: poly([[9.2, -10], [12.2, -14.8], [13.4, -8]]), fill: '@main', stroke: '@darker', sw: 1 },
+      /* 眼罩 */
+      { d: 'M2.4,-6.8Q8,-9.8 14,-6.6L13,-2.4Q8,-4.4 3.4,-2.2Z', fill: '#3A2C08' },
+      { d: ell(6.2, -5.6, 1.5, 1.1), fill: '#FFF6C9' },
+      { d: ell(10.2, -5.4, 1.4, 1.1), fill: '#FFF6C9' },
+      { d: circ(6.6, -5.5, 0.6), fill: '#1E1B26' },
+      { d: circ(10.5, -5.3, 0.55), fill: '#1E1B26' },
+      { d: 'M6.4,-0.8Q9,1.2 12.4,-0.8', stroke: '#3A2C08', sw: 1 },
+      /* 手里攥着刚顺来的硬币和一把小刀 */
+      { d: 'M14.6,1.6L21.4,-4.2L18.2,4.8Z', fill: '#D3D1C7', stroke: '#44443F', sw: 0.8 },
+      { d: 'M13,2.6L15.4,1.2', stroke: '#5C4508', sw: 1.7 },
+      { d: circ(14.8, 0.4, 1.8), fill: '#FAC775', stroke: '#854F0B', sw: 0.7, anim: 'bob', amp: 1.4, spd: 7 },
     ],
   },
   m_shielded: {
-    box: [-17, -16, 34, 32],
+    box: [-21, -21, 42, 39],
     layers: [
-      { d: ell(0, 12, 12, 3), fill: SHADOW },
-      { d: rrect(-8, 5, 5, 7, 2), fill: '@darker', anim: 'walk', amp: 0.3, pivot: [-5.5, 5], spd: 5 },
-      { d: rrect(3, 5, 5, 7, 2), fill: '@darker', anim: 'walk', amp: -0.3, pivot: [5.5, 5], spd: 5 },
-      // 厚甲躯干 + 甲片
-      { d: 'M-12,9Q-13,-8 0,-10Q13,-8 12,9Q6,13 0,12Q-6,13 -12,9Z', fill: '@main', stroke: '@darker', sw: 1.5 },
-      { d: 'M-8,-2Q0,-6 8,-2M-7,2.5Q0,-1 7,2.5', stroke: '@darker', sw: 1.1 },
-      { d: 'M0,-8L0,6', stroke: '@darker', sw: 1.1 },
-      // 头盔
-      { d: ell(0, -9, 6.4, 5.2), fill: '@light', stroke: '@darker', sw: 1.2 },
-      { d: 'M-4.6,-9.5L-1.4,-9.5L-1.4,-7L-4.6,-7Z', fill: '#2C3A44' },
-      { d: 'M1.4,-9.5L4.6,-9.5L4.6,-7L1.4,-7Z', fill: '#2C3A44' },
+      { d: ell(0, 14, 13, 3.6), fill: SHADOW },
+      { d: rrect(-8.4, 6, 6, 8.4, 2.2), fill: '@darker', anim: 'walk', amp: 0.3, pivot: [-5.6, 6], spd: 5 },
+      { d: rrect(3, 6, 6, 8.4, 2.2), fill: '@darker', anim: 'walk', amp: -0.3, pivot: [6, 6], spd: 5 },
+      /* 厚甲躯干 + 分层甲片 */
+      { d: 'M-14,11Q-16,-8 0,-12Q16,-8 14,11Q7,15 0,14Q-7,15 -14,11Z', fill: '@main', stroke: '@darker', sw: 1.6 },
+      { d: 'M-9,-2L-6,5M-3,-4L-2,6M3,-4L2,6M9,-2L6,5', stroke: '@darker', sw: 1.5 },
+      { d: 'M-13,6L-9,12M-6,4L-4,12M1,4L2,12M8,4L7,12M13,6L10,12', stroke: '@darker', sw: 1.3 },
+      { d: 'M-7,-3Q0,-7 7,-3L6,4Q0,7 -6,4Z', fill: '@light', stroke: '@darker', sw: 1, alpha: 0.85 },
+      /* 护肩（带尖刺） */
+      { d: ell(-13, -5, 5, 5.3), fill: '@light', stroke: '@darker', sw: 1.2 },
+      { d: ell(13, -5, 5, 5.3), fill: '@light', stroke: '@darker', sw: 1.2 },
+      { d: poly([[-15, -9], [-18, -14], [-12, -10]]), fill: '#B3B8BC', stroke: '@darker', sw: 0.9 },
+      { d: poly([[15, -9], [18, -14], [12, -10]]), fill: '#B3B8BC', stroke: '@darker', sw: 0.9 },
+      /* 头盔：T 形面甲 + 两点冷光 */
+      { d: ell(0, -12, 7.6, 6.6), fill: '@light', stroke: '@darker', sw: 1.3 },
+      { d: rrect(-5.8, -14.2, 11.6, 4.4, 1.4), fill: '#18232B' },
+      { d: rrect(-1.4, -10.4, 2.8, 4.4, 1.2), fill: '#18232B' },
+      { d: circ(-2.8, -12, 1.2), fill: '#9FE0FF', anim: 'flicker', spd: 3.4 },
+      { d: circ(2.8, -12, 1.2), fill: '#9FE0FF', anim: 'flicker', spd: 3.8 },
+      { d: 'M-4.4,-16.4L4.4,-16.4', stroke: '#B3B8BC', sw: 1.1 },
+      { d: poly([[-1.6, -18.2], [0, -23.4], [1.6, -18.2]]), fill: '#D85A30', stroke: '#7A2C14', sw: 0.8 },
     ],
   },
 
@@ -420,138 +503,389 @@ export const SPRITES = {
   },
 
   // ─────────── 地图专属 Boss（0.39.0 · §7.5）───────────
-  /** 死灵法师：兜帽 + 骨杖 + 头顶的亡魂 */
+  /**
+   * 死灵法师（0.39.0 · §7.5；0.49.3 重画）：骨冠兜帽巫师 + 骷髅权杖 + 亡魂。
+   * 旧版就是一团紫袍加一根棍子，和普通抗魔兵共用轮廓；
+   * 现在把「尸体」写进剪影：露出的头骨、肋骨领口、骨冠和绿火。
+   */
   m_necromancer: {
-    box: [-30, -40, 60, 62],
+    box: [-36, -54, 72, 84],
     layers: [
-      { d: ell(0, 20, 20, 6), fill: SHADOW },
-      { d: 'M-18,20Q-20,-14 0,-24Q20,-14 18,20Q9,25 0,23Q-9,25 -18,20Z', fill: '@main', stroke: '@darker', sw: 1.6 },
-      { d: 'M-11,-6Q0,2 11,-6', stroke: '@darker', sw: 1.2 },
-      { d: ell(0, -14, 9, 9), fill: '#E8E4D6', stroke: '@darker', sw: 1.2 },
-      { d: circ(-3.4, -15, 2.4), fill: '#2A1B36' },
-      { d: circ(3.4, -15, 2.4), fill: '#2A1B36' },
-      { d: 'M-3,-10L3,-10', stroke: '#2A1B36', sw: 1.2 },
-      { d: 'M16,14L24,-24', stroke: '#8C7B5A', sw: 3 },
-      { d: circ(24, -26, 4.6), fill: '@light', stroke: '@darker', sw: 1.2, anim: 'pulse', amp: 0.12, spd: 2 },
-      { d: circ(24, -26, 2), fill: '#C9F0FF', anim: 'flicker', spd: 4 },
+      { d: ell(0, 27, 22, 6), fill: SHADOW },
+      { d: circ(0, 0, 29), fill: 'rgba(143,227,168,0.08)', anim: 'pulse', amp: 0.06, pivot: [0, 0], spd: 1.6 },
+      /* 飘在身后的亡魂 */
+      { d: circ(-23, -16, 4.4), fill: 'rgba(155,224,180,0.22)', anim: 'bob', amp: 2.4, spd: 1.8 },
+      { d: circ(27, -24, 3.6), fill: 'rgba(155,224,180,0.2)', anim: 'bob', amp: -2, spd: 2.2 },
+      /* 拖地破袍（下摆是撕裂的齿） */
+      { d: 'M-21,25Q-24,0 -12,-14L-7,-18L-4,-14L0,-20L4,-14L7,-18L12,-14Q24,0 21,25Q9,30 0,27Q-9,30 -21,25Z', fill: '@main', stroke: '@darker', sw: 1.7 },
+      { d: 'M-9,25Q-11,2 0,-12Q11,2 9,25Q0,28 -9,25Z', fill: '@dark' },
+      { d: 'M-16,20L-13,23M-10,24L-7,26M5,26L8,24M12,22L15,19', stroke: '#8FE3A8', sw: 1, alpha: 0.7 },
+      /* 袖子 */
+      { d: 'M-14,0Q-22,2 -22,11', stroke: '@dark', sw: 7, anim: 'sway', amp: 0.08, pivot: [-14, 0], spd: 2.6 },
+      { d: 'M14,0Q22,2 23,9', stroke: '@dark', sw: 7, anim: 'sway', amp: -0.06, pivot: [14, 0], spd: 2.6 },
+      { d: circ(-22, 12, 2.6), fill: '#E8E4D6', stroke: '#8D8B83', sw: 0.8 },
+      { d: circ(23, 10, 2.6), fill: '#E8E4D6', stroke: '#8D8B83', sw: 0.8 },
+      /* 肋骨领口 + 挂坠 */
+      { d: 'M-13,-12Q0,-2 13,-12L9,-6Q0,2 -9,-6Z', fill: '#2A2440', stroke: '@darker', sw: 1.2 },
+      { d: 'M-6,-5L-4,-1M-1,-3L0,1M4,-4L3,0', stroke: '#E8E4D6', sw: 1.6 },
+      { d: circ(0, 4, 2.2), fill: '#8FE3A8', anim: 'pulse', amp: 0.16, pivot: [0, 4], spd: 2.4 },
+      /* 头骨：眼窝里两点绿火 */
+      { d: ell(0, -24, 9, 10), fill: '#E8E4D6', stroke: '#8D8B83', sw: 1.2 },
+      { d: rrect(-5.2, -14, 10.4, 4.4, 1.4), fill: '#D8D3C2', stroke: '#8D8B83', sw: 0.9 },
+      { d: 'M-3.4,-13.2L-3.4,-11.2M-1,-13.2L-1,-11.2M1.4,-13.2L1.4,-11.2M3.8,-13.2L3.8,-11.2', stroke: '#8D8B83', sw: 0.8 },
+      { d: 'M-3.2,-19L-0.4,-17L-1.4,-15', stroke: '#8D8B83', sw: 0.8 },
+      { d: ell(-3.8, -26, 3, 3.4), fill: '#141A18' },
+      { d: ell(3.8, -26, 3, 3.4), fill: '#141A18' },
+      { d: circ(-3.8, -26, 1.3), fill: '#8FE3A8', anim: 'flicker', spd: 3.2 },
+      { d: circ(3.8, -26, 1.3), fill: '#8FE3A8', anim: 'flicker', spd: 3.6 },
+      { d: poly([[-1.2, -21], [0, -18.4], [1.2, -21]]), fill: '#141A18' },
+      /* 骨冠 */
+      { d: 'M-9,-32L-11,-40L-5,-35L0,-42L5,-35L11,-40L9,-32Z', fill: '#E4CE8A', stroke: '#6B5410', sw: 1 },
+      { d: circ(0, -35.4, 1.5), fill: '#7BE0A0', anim: 'flicker', spd: 4 },
+      /* 骷髅权杖：绿火是「它在召回死者」的信号 */
+      { d: 'M22,26L26,-36', stroke: '#5C4A2E', sw: 3.2 },
+      { d: 'M24,-6L27,-9M24.6,4L27.6,1M25.2,14L28.2,11', stroke: '#8FE3A8', sw: 1, alpha: 0.6 },
+      { d: circ(26, -40, 5.2), fill: '#E8E4D6', stroke: '#8D8B83', sw: 1.1 },
+      { d: circ(24.4, -41, 1.4), fill: '#141A18' },
+      { d: circ(27.8, -41, 1.4), fill: '#141A18' },
+      { d: 'M24.6,-37L27.4,-37', stroke: '#141A18', sw: 0.9 },
+      { d: drop(26, -48, 4.6, 8.4), fill: '#8FE3A8', anim: 'pulse', amp: 0.2, pivot: [26, -45], spd: 5 },
+      { d: drop(26, -47, 2.4, 4.6), fill: '#D9FFE4', anim: 'pulse', amp: 0.25, pivot: [26, -45], spd: 6.4 },
     ],
   },
 
-  /** 沼泽巨兽：一坨绿泥，身上有气泡和触须 */
+  /**
+   * 沼泽巨兽（0.39.0 · §7.5；0.49.3 重画）：趴在水草里的烂泥怪兽。
+   * 背上是活的沼泽（睡莲 / 香蒲 /（发光的）蘑菇），下巴滴着泥和藤须。
+   */
   m_bogbeast: {
-    box: [-34, -30, 68, 56],
+    box: [-44, -42, 88, 76],
     layers: [
-      { d: ell(0, 22, 24, 6), fill: SHADOW },
-      { d: 'M-26,20Q-30,-6 -12,-14Q0,-22 12,-14Q30,-6 26,20Q13,26 0,24Q-13,26 -26,20Z', fill: '@main', stroke: '@darker', sw: 1.8, anim: 'pulse', amp: 0.04, pivot: [0, 20], spd: 1.6 },
-      { d: 'M-30,10Q-38,4 -34,-6', stroke: '@dark', sw: 6, anim: 'sway', amp: 0.5, pivot: [-30, 10], spd: 3 },
-      { d: 'M30,12Q38,6 34,-4', stroke: '@dark', sw: 6, anim: 'sway', amp: -0.5, pivot: [30, 12], spd: 3 },
-      { d: circ(-9, -2, 5.5), fill: '#DCEBC0', stroke: '@darker', sw: 1.1 },
-      { d: circ(9, -2, 5.5), fill: '#DCEBC0', stroke: '@darker', sw: 1.1 },
-      { d: circ(-9, -1, 2.4), fill: '#2C3A1E' },
-      { d: circ(9, -1, 2.4), fill: '#2C3A1E' },
-      { d: 'M-7,10Q0,16 7,10', stroke: '#2C3A1E', sw: 2 },
-      { d: circ(-16, 8, 3), fill: 'rgba(220,235,192,0.5)', anim: 'bob', amp: 1.2, spd: 3 },
-      { d: circ(14, 12, 2.4), fill: 'rgba(220,235,192,0.45)', anim: 'bob', amp: -1.4, spd: 4 },
+      { d: ell(0, 30, 30, 8), fill: SHADOW },
+      /* 背后淤泥触须 */
+      { d: 'M-34,6Q-44,16 -39,29', stroke: '@dark', sw: 7, anim: 'sway', amp: 0.34, pivot: [-34, 6], spd: 2.6 },
+      { d: 'M34,8Q44,18 37,30', stroke: '@dark', sw: 7, anim: 'sway', amp: -0.34, pivot: [34, 8], spd: 2.6 },
+      /* 大坨身体 + 背脊藻层 */
+      { d: 'M-32,26Q-38,-2 -20,-17Q0,-31 20,-17Q38,-2 32,26Q17,33 0,30Q-17,33 -32,26Z', fill: '@main', stroke: '@darker', sw: 2, anim: 'pulse', amp: 0.03, pivot: [0, 26], spd: 1.8 },
+      { d: 'M-26,-5Q0,-17 26,-5M-29,5Q0,-7 29,5M-27,15Q0,6 27,15', stroke: '@darker', sw: 2.2 },
+      { d: ell(-13, -12, 14, 7), fill: '@light', alpha: 0.28 },
+      { d: 'M-23,-17Q-10,-28 0,-29Q10,-28 23,-17Q0,-22 -23,-17Z', fill: '#5E8C4A', stroke: '@darker', sw: 1.2 },
+      /* 背上的小生态：睡莲 + 香蒲 + 两朵发光蘑菇 */
+      { d: ell(-15, -20, 6.4, 2.6), fill: '#79A85E', stroke: '#3E6B33', sw: 0.9 },
+      { d: 'M-15,-20L-10,-21', stroke: '#3E6B33', sw: 0.8 },
+      { d: 'M-15,-21.4L-15,-19.6', stroke: '#4A7A3E', sw: 0.8 },
+      { d: circ(-15, -18, 1.7), fill: '#F6E8B0' },
+      { d: 'M5,-29Q5,-36 7,-38M10,-28Q11,-35 13,-36', stroke: '#4A7A3E', sw: 1.8 },
+      { d: rrect(5.6, -41, 2.8, 5.4, 1.3), fill: '#8A5A2E' },
+      { d: rrect(11.6, -39.4, 2.6, 5, 1.3), fill: '#8A5A2E' },
+      { d: 'M-25,-25Q-25,-31 -20,-31Q-15,-31 -15,-25Z', fill: '#D8B24A', stroke: '#7A5230', sw: 0.9 },
+      { d: rrect(-21.4, -25, 2.8, 4.4, 1.1), fill: '#EFE7D2' },
+      { d: circ(-22, -28.4, 1.2), fill: '#FFF6D8' },
+      { d: circ(-18, -29.2, 1), fill: '#FFF6D8' },
+      { d: 'M-25,-26Q-25,-31 -20,-31Q-15,-31 -15,-26', stroke: '#8FE3A8', sw: 1, alpha: 0.5 },
+      /* 眼睛：半合的眼皮 + 竖瞳 */
+      { d: circ(-10, -5, 5.6), fill: '#F3F7B0', stroke: '@darker', sw: 1.2 },
+      { d: circ(10, -5, 5.6), fill: '#F3F7B0', stroke: '@darker', sw: 1.2 },
+      { d: ell(-10, -4.4, 1.4, 3.4), fill: '#26330F' },
+      { d: ell(10, -4.4, 1.4, 3.4), fill: '#26330F' },
+      { d: 'M-17,-8Q-10,-12.6 -3,-8M3,-8Q10,-12.6 17,-8', stroke: '@darker', sw: 2.2 },
+      { d: 'M-16,-9Q-10,-13 -4,-9M4,-9Q10,-13 16,-9', stroke: '@main', sw: 1.4 },
+      /* 鼻孔 + 一张带牙的大嘴 */
+      { d: circ(-3.4, 2.6, 1.7), fill: '@darker' },
+      { d: circ(3.4, 2.6, 1.7), fill: '@darker' },
+      { d: 'M-16,11Q0,22 16,11Q10,25 0,25Q-10,25 -16,11Z', fill: '#223018', stroke: '@darker', sw: 1.3 },
+      { d: 'M-7,17.4Q0,14.6 7,17.4Q5,22.6 0,23Q-5,22.6 -7,17.4Z', fill: '#C77A9C' },
+      { d: 'M-12.4,12.6L-9.4,16.8L-6.4,12.6L-3.4,17L-0.4,12.6L2.6,17L5.6,12.6L8.6,16.8L11.6,12.6', stroke: '#F3ECFB', sw: 1.5 },
+      /* 下巴的藤须 + 沼泽气泡 */
+      { d: 'M-9,24Q-11,31 -15,35', stroke: '#3E6B33', sw: 2.4, anim: 'sway', amp: 0.22, pivot: [-9, 24], spd: 3.4 },
+      { d: 'M9,24Q11,31 15,35', stroke: '#3E6B33', sw: 2.4, anim: 'sway', amp: -0.22, pivot: [9, 24], spd: 3.4 },
+      { d: circ(-26, 14, 3.4), fill: 'rgba(220,235,192,0.35)', stroke: 'rgba(143,176,106,0.8)', sw: 0.8, anim: 'bob', amp: 1.6, spd: 3 },
+      { d: circ(27, 18, 2.6), fill: 'rgba(220,235,192,0.35)', stroke: 'rgba(143,176,106,0.8)', sw: 0.8, anim: 'bob', amp: -1.8, spd: 4 },
+      { d: circ(-20, -22, 2.2), fill: 'rgba(220,235,192,0.3)', stroke: 'rgba(143,176,106,0.7)', sw: 0.7, anim: 'bob', amp: 2, spd: 3.6 },
     ],
   },
 
-  /** 钻地巨虫：分节的土黄躯体 + 大颚 */
+  /**
+   * 钻地巨虫（0.39.0 · §7.5；0.49.3 重画）：破土而出的重甲沙虫。
+   * 旧版是四段褐色椭圆竖着叠；新版加了土丘、背甲、钻头般的口器和一对大颚 ——
+   * 「它从地里钻出来」这件事靠泥土和钻头读出来。
+   */
   m_burrower: {
-    box: [-30, -34, 60, 62],
+    box: [-40, -48, 80, 80],
     layers: [
-      { d: ell(0, 24, 22, 6), fill: SHADOW },
-      { d: 'M-8,24Q-16,6 -10,-8Q-4,-16 0,-16Q6,-16 10,-8Q16,6 8,24Q0,28 -8,24Z', fill: '@main', stroke: '@darker', sw: 1.6 },
-      { d: 'M-11,4Q0,9 11,4M-12,12Q0,17 12,12M-10,0Q0,5 10,0', stroke: '@darker', sw: 1.3 },
-      { d: ell(0, -18, 13, 11), fill: '@light', stroke: '@darker', sw: 1.5 },
-      { d: 'M-9,-24L-16,-32M9,-24L16,-32', stroke: '@darker', sw: 2.6 },
-      { d: circ(-5, -19, 2.6), fill: '#3A2A12' },
-      { d: circ(5, -19, 2.6), fill: '#3A2A12' },
-      { d: 'M-6,-12Q0,-8 6,-12', stroke: '#3A2A12', sw: 1.6 },
+      { d: ell(0, 28, 26, 7), fill: SHADOW },
+      /* 地面土丘与飞溅的土块 */
+      { d: ell(0, 30, 27, 8.4), fill: '#6B5330', stroke: '#44341A', sw: 1.4 },
+      { d: circ(-24, 27, 3.4), fill: '#7A6036', stroke: '#44341A', sw: 0.9 },
+      { d: circ(23, 25, 4), fill: '#7A6036', stroke: '#44341A', sw: 0.9 },
+      { d: circ(-16, 23, 2.2), fill: 'rgba(122,96,54,0.7)', anim: 'bob', amp: 1.8, spd: 5 },
+      { d: circ(15, 20, 2.6), fill: 'rgba(122,96,54,0.6)', anim: 'bob', amp: -2, spd: 5.6 },
+      /* 三节躯体：下粗上细，每节带甲片与侧刺 */
+      { d: ell(0, 17, 21, 13), fill: '@dark', stroke: '@darker', sw: 1.8 },
+      { d: ell(0, 2, 18, 12), fill: '@main', stroke: '@darker', sw: 1.8 },
+      { d: ell(-1, -13, 15, 11), fill: '@main', stroke: '@darker', sw: 1.8 },
+      { d: 'M-19,17Q0,25 19,17M-15,9Q0,15 15,9', stroke: '@darker', sw: 1.8 },
+      { d: 'M-16,2Q0,10 16,2M-14,-4Q0,2 14,-4', stroke: '@darker', sw: 1.8 },
+      { d: 'M-14,-13Q0,-5 14,-13M-12,-19Q0,-13 12,-19', stroke: '@darker', sw: 1.8 },
+      { d: ell(-6, 15, 6, 3), fill: '@light', alpha: 0.4 },
+      { d: ell(-5, 1, 5, 2.6), fill: '@light', alpha: 0.4 },
+      { d: poly([[-21, 12], [-28, 8], [-20, 18]]), fill: '@dark', stroke: '@darker', sw: 1 },
+      { d: poly([[21, 12], [28, 8], [20, 18]]), fill: '@dark', stroke: '@darker', sw: 1 },
+      { d: poly([[-18, -8], [-24, -13], [-15, -15]]), fill: '@dark', stroke: '@darker', sw: 1 },
+      { d: poly([[16, -10], [22, -15], [13, -16]]), fill: '@dark', stroke: '@darker', sw: 1 },
+      /* 头：钻头口器 + 大颚 + 两点小眼 */
+      { d: ell(5, -28, 13.4, 11.4), fill: '@light', stroke: '@darker', sw: 1.8 },
+      { d: 'M2,-35Q8,-39 13,-35M-4,-24Q2,-20 10,-23', stroke: '@darker', sw: 1.4 },
+      { d: poly([[14, -33], [29, -27], [14, -21]]), fill: '#D8CBAE', stroke: '#5C4B2C', sw: 1.4 },
+      { d: 'M17,-30Q20,-27 17,-24M21,-29Q24,-27 21,-25M25,-28L25,-26', stroke: '#5C4B2C', sw: 1 },
+      { d: 'M10,-40Q19,-45 28,-40', stroke: '#E8DCC0', sw: 3.2 },
+      { d: 'M10,-16Q19,-11 28,-16', stroke: '#E8DCC0', sw: 3.2 },
+      { d: circ(0, -32, 1.9), fill: '#FFB84A', anim: 'flicker', spd: 3.2 },
+      { d: circ(8, -32, 1.9), fill: '#FFB84A', anim: 'flicker', spd: 3.6 },
+      { d: circ(0, -32, 0.8), fill: '#2A1E0C' },
+      { d: circ(8, -32, 0.8), fill: '#2A1E0C' },
     ],
   },
 
-  /** 收税官：金袍 + 胸前的税印 + 手里一杆秤 */
+  /**
+   * 收税官（0.39.0 · §7.5；0.49.3 重画）：礼帽、单片眼镜、大胡子、钱袋和一杆秤。
+   * 旧版只有「黄袍 + 一根 T 形棍」；现在「手停口停的官僚」这件事写在帽子和秤上。
+   */
   m_taxman: {
-    box: [-32, -40, 64, 62],
+    box: [-38, -50, 88, 78],
     layers: [
-      { d: ell(0, 20, 20, 6), fill: SHADOW },
-      { d: 'M-18,20Q-20,-12 0,-20Q20,-12 18,20Q9,24 0,22Q-9,24 -18,20Z', fill: '@main', stroke: '@darker', sw: 1.6 },
-      { d: circ(0, 2, 7.5), fill: '#F3E3B0', stroke: '#6B5410', sw: 1.4 },
-      { d: 'M0,-4L0,8M-4,2L4,2', stroke: '#6B5410', sw: 1.4 },
-      { d: ell(0, -16, 8, 8.4), fill: '#EADFC0', stroke: '@darker', sw: 1.2 },
-      { d: circ(-3, -17, 1.9), fill: '#3A2A08' },
-      { d: circ(3, -17, 1.9), fill: '#3A2A08' },
-      { d: 'M20,12L26,-22', stroke: '#8C7B5A', sw: 2.6 },
-      { d: 'M18,-22L34,-22M26,-22L26,-16', stroke: '#8C7B5A', sw: 1.8 },
-      { d: 'M14,-22L22,-22M30,-22L38,-22', stroke: '#8C7B5A', sw: 1.4 },
+      { d: ell(0, 25, 23, 6.4), fill: SHADOW },
+      { d: rrect(-11, 17, 8.4, 9, 3), fill: '@dark', anim: 'walk', amp: 0.22, pivot: [-6.8, 17], spd: 4 },
+      { d: rrect(2.6, 17, 8.4, 9, 3), fill: '@dark', anim: 'walk', amp: -0.22, pivot: [6.8, 17], spd: 4 },
+      /* 圆滚滚的金袍 */
+      { d: 'M-23,23Q-25,-8 -11,-17Q0,-21 11,-17Q25,-8 23,23Q10,28 0,26Q-10,28 -23,23Z', fill: '@main', stroke: '@darker', sw: 1.8 },
+      { d: ell(0, 9, 14, 11), fill: '@light', alpha: 0.34 },
+      { d: 'M0,-17L0,26', stroke: '#6B5410', sw: 2.1 },
+      { d: 'M-9,-15L0,-4L9,-15', fill: '@dark', stroke: '@darker', sw: 1.1 },
+      { d: circ(5, 2, 1.6), fill: '#FAC775', stroke: '#6B5410', sw: 0.7 },
+      { d: circ(5, 8.6, 1.6), fill: '#FAC775', stroke: '#6B5410', sw: 0.7 },
+      { d: circ(5, 15.2, 1.6), fill: '#FAC775', stroke: '#6B5410', sw: 0.7 },
+      /* 金链 + 胸前的税印 */
+      { d: 'M-15,-9Q0,4 15,-9', stroke: '#FAC775', sw: 2 },
+      { d: circ(0, 4, 4.4), fill: '#F3E3B0', stroke: '#6B5410', sw: 1.4 },
+      { d: 'M0,-1.4L0,9.4M-4,4L4,4', stroke: '#6B5410', sw: 1.4 },
+      /* 大胡子 + 脸 */
+      { d: ell(0, -24, 9.4, 9.4), fill: '#EADFC0', stroke: '@darker', sw: 1.2 },
+      { d: 'M-6,-27L-2,-25M6,-27L2,-25', stroke: '#3A2A08', sw: 1.4 },
+      { d: circ(-3.4, -24.6, 1.7), fill: '#3A2A08' },
+      { d: circ(3.4, -24.6, 1.7), fill: '#3A2A08' },
+      { d: 'M-7.4,-20.2Q-3.4,-23 0,-21Q3.4,-23 7.4,-20.2Q4,-16.6 0,-18Q-4,-16.6 -7.4,-20.2Z', fill: '#4A3A12' },
+      { d: 'M-3,-14Q0,-12 3,-14', stroke: '#3A2A08', sw: 1.1 },
+      /* 单片眼镜 + 链 */
+      { d: circ(4.4, -24.6, 3.8), fill: 'none', stroke: '#FAC775', sw: 1.4 },
+      { d: 'M5.8,-21.4Q8.6,-15 7.4,-9', stroke: '#FAC775', sw: 0.9 },
+      /* 礼帽 */
+      { d: ell(0, -29, 13.4, 3.2), fill: '#2C2A22', stroke: '#0F0E0A', sw: 1 },
+      { d: 'M-10,-29.6L-8,-46L8,-46L10,-29.6Z', fill: '#2C2A22', stroke: '#0F0E0A', sw: 1.1 },
+      { d: rrect(-9.4, -34, 18.8, 4.2, 1.2), fill: '#C9A227', stroke: '#6B5410', sw: 0.7 },
+      { d: circ(0, -40, 2.4), fill: '#FAC775', stroke: '#6B5410', sw: 0.7 },
+      /* 左手攥着别人的钱袋 */
+      { d: 'M-28,2Q-28,-8 -22,-8Q-16,-8 -16,2Q-16,9 -22,9Q-28,9 -28,2Z', fill: '#8C6B1F', stroke: '#4A3708', sw: 1 },
+      { d: 'M-23,-8L-22,-11L-19,-8', stroke: '#4A3708', sw: 1.4 },
+      { d: circ(-22, 1.6, 2.6), fill: '#FAC775', stroke: '#6B5410', sw: 0.7 },
+      { d: 'M-22,-0.6L-22,3.8M-24,1.6L-20,1.6', stroke: '#6B5410', sw: 0.8 },
+      { d: 'M-20,4Q-24,3 -23,7', stroke: '#4A3708', sw: 2.4 },
+      /* 右手举着秤：秤盘里站着被称的「税」 */
+      { d: 'M20,22Q25,20 26,14', stroke: '#4A3708', sw: 3 },
+      { d: 'M26,14L28,-38', stroke: '#8C7B5A', sw: 3.2 },
+      { d: 'M14,-34L42,-34', stroke: '#8C7B5A', sw: 2.8 },
+      { d: 'M16,-34L14,-20M40,-34L42,-20', stroke: '#8C7B5A', sw: 1.3 },
+      { d: ell(14, -18, 6.4, 2.8), fill: '#D3D1C7', stroke: '#5C5B54', sw: 1 },
+      { d: ell(42, -18, 6.4, 2.8), fill: '#D3D1C7', stroke: '#5C5B54', sw: 1 },
+      { d: circ(14, -22.8, 2.2), fill: '#FAC775', stroke: '#6B5410', sw: 0.7 },
+      { d: circ(28, -42, 2.6), fill: '#FAC775', stroke: '#6B5410', sw: 0.8 },
     ],
   },
 
-  /** 暗影：一团近黑的雾，只有两点冷光 */
+  /**
+   * 暗影（0.39.0 · §7.5；0.49.3 重画）：披着黑雾的兜帽幽魂，没有腿、一圈利爪。
+   * 旧版是一团黑 + 两只眼；现在有兜帽、张开的手臂和拖在身后的烟尾，剪影更像「鬼」。
+   */
   m_shadow: {
-    box: [-28, -34, 56, 58],
+    box: [-40, -48, 80, 78],
     layers: [
-      { d: ell(0, 22, 18, 5), fill: 'rgba(30,26,44,0.25)' },
-      { d: 'M-20,18Q-24,-10 -10,-20Q0,-28 10,-20Q24,-10 20,18Q10,24 0,20Q-10,24 -20,18Z', fill: '@main', stroke: '#14111E', sw: 1.4, anim: 'pulse', amp: 0.05, pivot: [0, 18], spd: 2.2 },
-      { d: 'M-22,6Q-30,0 -26,-10M22,8Q30,2 26,-8', stroke: '#14111E', sw: 4, anim: 'sway', amp: 0.4, pivot: [-22, 6], spd: 2.6 },
-      { d: ell(-6, -12, 3.4, 2.4), fill: '#C9F0FF', anim: 'flicker', spd: 3 },
-      { d: ell(6, -12, 3.4, 2.4), fill: '#C9F0FF', anim: 'flicker', spd: 3.4 },
+      { d: ell(0, 29, 22, 7), fill: 'rgba(20,16,32,0.26)' },
+      { d: circ(0, -2, 28), fill: 'rgba(30,26,44,0.16)', anim: 'pulse', amp: 0.06, pivot: [0, -2], spd: 2 },
+      /* 烟尾（飘在身后） */
+      { d: 'M-15,26Q-22,37 -13,42Q-6,35 -2,42Q4,48 9,37Q15,42 18,27Z', fill: '@dark', stroke: '#14111E', sw: 1.2, anim: 'sway', amp: 0.14, pivot: [0, 27], spd: 2.4 },
+      { d: circ(-20, 38, 2.6), fill: 'rgba(30,26,44,0.5)', anim: 'bob', amp: 2.2, spd: 3 },
+      { d: circ(20, 34, 2) , fill: 'rgba(30,26,44,0.45)', anim: 'bob', amp: -2, spd: 3.6 },
+      /* 长袍本体 */
+      { d: 'M-19,26Q-24,-4 -14,-19Q-8,-29 0,-29Q8,-29 14,-19Q24,-4 19,26Q8,32 0,29Q-8,32 -19,26Z', fill: '@main', stroke: '#14111E', sw: 1.8, anim: 'pulse', amp: 0.035, pivot: [0, 26], spd: 2 },
+      /* 四只利爪：上大下小，指甲用浅色勾出来 */
+      { d: 'M-15,-8Q-26,-14 -31,-4', stroke: '@dark', sw: 5.4, anim: 'sway', amp: 0.3, pivot: [-15, -8], spd: 2.6 },
+      { d: 'M-31,-4L-37,-9M-31,-4L-38,-3M-31,-4L-35,2', stroke: '#9C96B8', sw: 1.8 },
+      { d: 'M15,-8Q26,-14 31,-4', stroke: '@dark', sw: 5.4, anim: 'sway', amp: -0.3, pivot: [15, -8], spd: 2.6 },
+      { d: 'M31,-4L37,-9M31,-4L38,-3M31,-4L35,2', stroke: '#9C96B8', sw: 1.8 },
+      { d: 'M-18,10Q-27,12 -29,21', stroke: '@dark', sw: 4.4, anim: 'sway', amp: 0.2, pivot: [-18, 10], spd: 2.2 },
+      { d: 'M-29,21L-35,20M-29,21L-34,25M-29,21L-31,27', stroke: '#9C96B8', sw: 1.6 },
+      { d: 'M18,10Q27,12 29,21', stroke: '@dark', sw: 4.4, anim: 'sway', amp: -0.2, pivot: [18, 10], spd: 2.2 },
+      { d: 'M29,21L35,20M29,21L34,25M29,21L31,27', stroke: '#9C96B8', sw: 1.6 },
+      /* 兜帽 + 虚无的脸 + 一对斜眼 */
+      { d: 'M-15,-14Q-19,-36 0,-41Q19,-36 15,-14Q7,-21 0,-21Q-7,-21 -15,-14Z', fill: '@dark', stroke: '#14111E', sw: 1.5 },
+      { d: 'M-9,-16Q-11,-31 0,-33Q11,-31 9,-16Q0,-11 -9,-16Z', fill: '#08070D' },
+      { d: ell(-4.4, -23, 3.4, 1.7), fill: '#C9F0FF', anim: 'flicker', spd: 3.2 },
+      { d: ell(4.4, -23, 3.4, 1.7), fill: '#C9F0FF', anim: 'flicker', spd: 3.6 },
+      { d: circ(-4.4, -23, 0.8), fill: '#FFFFFF' },
+      { d: circ(4.4, -23, 0.8), fill: '#FFFFFF' },
     ],
   },
 
-  /** 折跃者：身体外圈套着两枚反向旋转的传送环 */
+  /**
+   * 折跃者（0.39.0 · §7.5；0.49.3 重画）：紫水晶身体 + 胸口星核 + 符文传送环。
+   * 旧版只在身上套两条弧线；新版用整圈符文和漂浮的碎片把「它在折跃」演出来。
+   */
   m_warper: {
-    box: [-32, -38, 64, 62],
+    box: [-40, -52, 80, 80],
     layers: [
-      { d: ell(0, 22, 18, 5), fill: SHADOW },
-      { d: 'M-14,20Q-18,-8 0,-18Q18,-8 14,20Q7,24 0,22Q-7,24 -14,20Z', fill: '@main', stroke: '@darker', sw: 1.5, anim: 'pulse', amp: 0.05, spd: 2 },
-      { d: ell(-5, -8, 3.2, 2.6), fill: '#F3E6FF', anim: 'flicker', spd: 3 },
-      { d: ell(5, -8, 3.2, 2.6), fill: '#F3E6FF', anim: 'flicker', spd: 3.6 },
-      { d: 'M-24,-4A24,24 0 0 1 24,-4', stroke: '@light', sw: 2.4, anim: 'spin', spd: 1.6, pivot: [0, 0] },
-      { d: 'M20,12A22,22 0 0 1 -20,12', stroke: '#C0A8E8', sw: 1.8, anim: 'spin', spd: -2.2, pivot: [0, 0] },
+      { d: ell(0, 27, 19, 5.4), fill: 'rgba(40,25,70,0.25)' },
+      /* 背后的完整传送环 + 符文 */
+      { d: circ(0, -5, 29), fill: 'rgba(122,91,174,0.10)', stroke: 'rgba(192,168,232,0.45)', sw: 1.4, anim: 'spin', spd: 0.9 },
+      { d: runeRing(0, -5, 24, 10, 2.8), fill: 'rgba(217,198,245,0.5)', anim: 'spin', spd: -1.4 },
+      /* 下半身是消散的能量尾 */
+      { d: 'M-12,22Q-6,32 0,27Q6,32 12,22Q6,26 0,25Q-6,26 -12,22Z', fill: '@dark', stroke: '@darker', sw: 1.2, anim: 'sway', amp: 0.1, pivot: [0, 22], spd: 2.6 },
+      { d: circ(-8, 34, 2.4), fill: 'rgba(192,168,232,0.45)', anim: 'bob', amp: 2, spd: 3.4 },
+      { d: circ(9, 32, 2), fill: 'rgba(192,168,232,0.4)', anim: 'bob', amp: -2.2, spd: 3.8 },
+      /* 水晶身体 */
+      { d: 'M-15,22Q-18,-2 -8,-14Q0,-19 8,-14Q18,-2 15,22Q7,26 0,24Q-7,26 -15,22Z', fill: '@main', stroke: '@darker', sw: 1.6, anim: 'pulse', amp: 0.04, pivot: [0, 22], spd: 2 },
+      { d: 'M-9,20Q-11,0 -3,-11L0,-8Q-6,2 -4,20Z', fill: '@light', alpha: 0.35 },
+      /* 胸口星核 */
+      { d: ell(0, 2, 10.4, 11.4), fill: '#1B1230' },
+      { d: ell(0, 2, 10.4, 11.4), stroke: 'rgba(217,198,245,0.7)', sw: 1.3, anim: 'pulse', amp: 0.05, pivot: [0, 2], spd: 3 },
+      { d: star(0, 2, 7.4, 3, 4, 0), fill: '#F3E6FF', anim: 'spin', spd: 2.2 },
+      /* 头：晶石王冠 + 两点白光 */
+      { d: ell(0, -18, 8.6, 8.2), fill: '@light', stroke: '@darker', sw: 1.3 },
+      { d: 'M-8,-22L-11,-31L-4,-26L0,-34L4,-26L11,-31L8,-22Z', fill: '@light', stroke: '@darker', sw: 1 },
+      { d: ell(-3.5, -19.4, 2, 1.4), fill: '#F3E6FF', anim: 'flicker', spd: 3.2 },
+      { d: ell(3.5, -19.4, 2, 1.4), fill: '#F3E6FF', anim: 'flicker', spd: 3.6 },
+      { d: 'M0,-14L1.6,-11L0,-8.4L-1.6,-11Z', fill: '@darker' },
+      /* 悬浮碎片与爪 */
+      { d: poly([[-27, -18], [-23, -25], [-20, -17]]), fill: '#C0A8E8', stroke: '@darker', sw: 0.8, anim: 'bob', amp: 2.6, spd: 2.2 },
+      { d: poly([[20, -26], [25, -31], [26, -22]]), fill: '#D9C6F5', stroke: '@darker', sw: 0.8, anim: 'bob', amp: -2.8, spd: 2.6 },
+      { d: poly([[-24, 8], [-20, 5], [-18, 11]]), fill: '#A98CD8', stroke: '@darker', sw: 0.8, anim: 'bob', amp: 2.2, spd: 3.2 },
+      { d: poly([[23, 4], [27, 1], [28, 8]]), fill: '#C0A8E8', stroke: '@darker', sw: 0.8, anim: 'bob', amp: -2.4, spd: 3 },
+      { d: 'M-14,2Q-22,4 -25,12', stroke: '@dark', sw: 4.4, anim: 'sway', amp: 0.16, pivot: [-14, 2], spd: 2.6 },
+      { d: 'M14,2Q22,4 25,12', stroke: '@dark', sw: 4.4, anim: 'sway', amp: -0.16, pivot: [14, 2], spd: 2.6 },
     ],
   },
 
-  /** 巨盾（0.49.0 · §7.4 反构筑）：一面比身体还大的塔盾，盾后有光晕 */
+  /**
+   * 巨盾（0.49.0 · §7.4 反构筑；0.49.3 重画）：重甲门卫举着一面比身体还高的塔盾。
+   * 「塔打它没用」必须写在脸上：盾面有金色十字徽和裂纹，盾后透出暖色光晕。
+   */
   m_aegis: {
-    box: [-30, -32, 60, 58],
+    box: [-36, -36, 76, 68],
     layers: [
-      { d: ell(0, 22, 20, 6), fill: SHADOW },
-      { d: 'M-14,20Q-16,-4 0,-12Q16,-4 14,20Q7,24 0,22Q-7,24 -14,20Z', fill: '@main', stroke: '@dark', sw: 1.4 },
-      { d: 'M2,-20L16,-16L18,4Q18,16 8,22Q0,26 -2,18Z', fill: '@light', stroke: '@dark', sw: 1.4 },
-      { d: 'M8,-14L8,14', stroke: '@dark', sw: 1.2 },
-      { d: 'M2,-2L16,0', stroke: '@dark', sw: 1.2 },
-      { d: circ(8, -2, 3.2), fill: '#F3E3B0', stroke: '@dark', sw: 0.8 },
-      { d: ell(-7, -6, 3, 3.4), fill: '#2C2C33' },
-      { d: ell(-1, -6, 3, 3.4), fill: '#2C2C33' },
+      { d: ell(0, 26, 22, 6.4), fill: SHADOW },
+      { d: rrect(-15, 16, 8.4, 11, 3), fill: '@darker', anim: 'walk', amp: 0.22, pivot: [-10.8, 16], spd: 3.6 },
+      { d: rrect(2, 16, 8.4, 11, 3), fill: '@darker', anim: 'walk', amp: -0.22, pivot: [6.2, 16], spd: 3.6 },
+      /* 盾后的光晕 */
+      { d: circ(8, 2, 25), fill: 'rgba(243,227,176,0.16)', anim: 'pulse', amp: 0.06, pivot: [8, 2], spd: 1.8 },
+      /* 身体（大半藏在盾后面） */
+      { d: 'M-16,18Q-19,-5 -8,-14Q6,-20 16,-10Q21,4 18,18Q2,26 -16,18Z', fill: '@dark', stroke: '@darker', sw: 1.6 },
+      { d: 'M-9,15Q-10,2 -5,-6Q0,-9 5,-6Q9,2 8,15Q0,19 -9,15Z', fill: '@main', alpha: 0.6 },
+      /* 露在盾外的头盔与一点金眼 */
+      { d: ell(-3, -13, 8.4, 7.4), fill: '@light', stroke: '@darker', sw: 1.3 },
+      { d: rrect(-8.4, -15.4, 11.6, 4.4, 1.4), fill: '#20262B' },
+      { d: circ(-4.2, -13.2, 1.3), fill: '#FFD24A', anim: 'flicker', spd: 3.2 },
+      { d: poly([[-7, -19], [-4, -25], [0, -18]]), fill: '@light', stroke: '@darker', sw: 0.9 },
+      /* 盾臂 */
+      { d: 'M-6,-2Q0,-5 4,0', stroke: '@dark', sw: 4.4 },
+      /* 巨大的塔盾 */
+      { d: 'M2,-30L23,-25Q27,-4 23,16Q19,28 6,32Q-5,28 -6,13Q-7,-8 2,-30Z', fill: '@light', stroke: '@darker', sw: 1.9 },
+      { d: 'M4,-23L19,-19Q22,-4 19,13Q16,22 6,25Q-2,22 -3,11Q-4,-8 4,-23Z', stroke: '@dark', sw: 1.4 },
+      { d: 'M7,-7L7,13M2,3L13,3', stroke: '#B08A2E', sw: 2.8 },
+      { d: circ(7, 3, 4.2), fill: '#F3E3B0', stroke: '#6B5410', sw: 1 },
+      { d: circ(2,-20,1.3), fill: '@darker' },
+      { d: circ(13,-22,1.2), fill: '@darker' },
+      { d: circ(-1,17,1.2), fill: '@darker' },
+      { d: circ(3,26,1.3), fill: '@darker' },
+      { d: 'M2,15L9,17L7,21', stroke: '@darker', sw: 1 },
+      { d: 'M17,8L21,6', stroke: '@darker', sw: 1 },
     ],
   },
 
-  /** 集群（0.49.0 · §7.4 反构筑）：小小一团，眼睛比身体还大 */
+  /**
+   * 集群（0.49.0 · §7.4 反构筑；0.49.3 重画）：**四只**小东西挤成一团。
+   * 规则上的「集群」血量是单只的 1/4；旧版只画一只粉球，玩家看不出为什么叫集群。
+   */
   m_swarm: {
-    box: [-16, -16, 32, 30],
+    box: [-22, -22, 44, 36],
     layers: [
-      { d: ell(0, 11, 10, 3), fill: SHADOW },
-      { d: 'M-9,9Q-11,-2 0,-6Q11,-2 9,9Q4,12 0,11Q-4,12 -9,9Z', fill: '@main', stroke: '@dark', sw: 1 },
-      { d: ell(-3.4, 0, 2.6, 3), fill: '#FFFFFF' },
-      { d: ell(3.4, 0, 2.6, 3), fill: '#FFFFFF' },
-      { d: circ(-3.4, 0.4, 1.2), fill: '#1E1B26' },
-      { d: circ(3.4, 0.4, 1.2), fill: '#1E1B26' },
+      { d: ell(0, 13, 14, 3.6), fill: SHADOW },
+      /* 左后：最胖的一只，两只眼睛比身体还大 */
+      { d: 'M-14,-4Q-15,-13 -7,-15Q1,-16 1.6,-8Q2,0 -6,1Q-13,1 -14,-4Z', fill: '@main', stroke: '@dark', sw: 1, anim: 'bob', amp: 1, spd: 8 },
+      { d: circ(-9, -8.4, 2.8), fill: '#FFFFFF' },
+      { d: circ(-4.2, -8.4, 2.6), fill: '#FFFFFF' },
+      { d: circ(-8.2, -7.8, 1.2), fill: '#1E1B26' },
+      { d: circ(-3.8, -7.8, 1.1), fill: '#1E1B26' },
+      { d: 'M-8,-11L-6,-10M-5,-9.6L-3,-10.6', stroke: '@dark', sw: 0.9 },
+      /* 右后：深色的一只 */
+      { d: 'M4,-3Q4,-11 10,-12Q17,-12 17,-4Q17,3 10,4Q5,4 4,-3Z', fill: '@dark', stroke: '@darker', sw: 1, anim: 'bob', amp: -1.2, spd: 9 },
+      { d: circ(8, -5.8, 2.4), fill: '#FFFFFF' },
+      { d: circ(13, -5.8, 2.2), fill: '#FFFFFF' },
+      { d: circ(8.6, -5.2, 1), fill: '#1E1B26' },
+      { d: circ(13.4, -5.2, 0.95), fill: '#1E1B26' },
+      /* 前中：浅色的一只，张着小嘴 */
+      { d: 'M-9,4Q-9,-3 -2,-4Q5,-4 6,3Q6,9 -1,10Q-8,10 -9,4Z', fill: '@light', stroke: '@dark', sw: 1, anim: 'bob', amp: 1.2, spd: 10 },
+      { d: circ(-4, 1.6, 2.1), fill: '#FFFFFF' },
+      { d: circ(0.8, 1.6, 2), fill: '#FFFFFF' },
+      { d: circ(-3.4, 2.2, 0.95), fill: '#1E1B26' },
+      { d: circ(0.6, 2.2, 0.9), fill: '#1E1B26' },
+      { d: 'M-2.8,5.6Q-1,7.4 1,5.6', stroke: '@dark', sw: 0.9 },
+      /* 右前：最小的一只，还没长齐 */
+      { d: 'M7,6Q7,2 11,2Q15,2 15,6Q15,10 11,10Q7,10 7,6Z', fill: '@main', stroke: '@dark', sw: 0.9, anim: 'bob', amp: -1, spd: 11 },
+      { d: circ(9.6, 5.4, 1.5), fill: '#FFFFFF' },
+      { d: circ(12.6, 5.4, 1.4), fill: '#FFFFFF' },
+      { d: circ(9.9, 5.7, 0.7), fill: '#1E1B26' },
+      { d: circ(12.5, 5.7, 0.65), fill: '#1E1B26' },
     ],
   },
 
-  /** 停顿怪（0.49.0 · §7.4 节奏）：背着沙漏的胖家伙 */
+  /**
+   * 停顿怪（0.49.0 · §7.4 节奏；0.49.3 重画）：背着大沙漏的胖树懒。
+   * 旧版的沙漏只有头那么大，像顶帽子；新版把沙漏做成背上的「大钟」，
+   * 沙子还在漏、玻璃在闪，一眼就知道它管的是时间。
+   */
   m_pauser: {
-    box: [-24, -30, 48, 54],
+    box: [-30, -40, 60, 64],
     layers: [
-      { d: ell(0, 20, 17, 5), fill: SHADOW },
-      { d: 'M-13,18Q-15,-4 0,-12Q15,-4 13,18Q6,22 0,20Q-6,22 -13,18Z', fill: '@main', stroke: '@dark', sw: 1.4 },
-      { d: 'M-7,-22L7,-22L5,-26L-5,-26Z', fill: '@light', stroke: '@dark', sw: 0.9 },
-      { d: 'M-7,-22L7,-22L0,-14Z', fill: '#F3E3B0', stroke: '@dark', sw: 0.9 },
-      { d: 'M0,-14L7,-6L-7,-6Z', fill: '#F3E3B0', stroke: '@dark', sw: 0.9 },
-      { d: ell(-4.4, 4, 2.6, 2.8), fill: '#2C2C33' },
-      { d: ell(4.4, 4, 2.6, 2.8), fill: '#2C2C33' },
-      { d: 'M-4,11Q0,14 4,11', stroke: '#2C2C33', sw: 1.4 },
+      { d: ell(0, 24, 18, 5.4), fill: SHADOW },
+      /* 背上的大沙漏（先画，让身体压住下半截） */
+      { d: rrect(-11, -35, 22, 3.6, 1.4), fill: '#7A5230', stroke: '#4A3018', sw: 1 },
+      { d: rrect(-11, -21, 22, 3.6, 1.4), fill: '#7A5230', stroke: '#4A3018', sw: 1 },
+      { d: rrect(-10.4, -35, 2.4, 18, 1), fill: '#8A6036', stroke: '#4A3018', sw: 0.8 },
+      { d: rrect(8, -35, 2.4, 18, 1), fill: '#8A6036', stroke: '#4A3018', sw: 0.8 },
+      { d: 'M-8.4,-31Q-8.4,-25 0,-23Q8.4,-25 8.4,-31Z', fill: 'rgba(243,227,176,0.55)', stroke: '#8C7B5A', sw: 1 },
+      { d: 'M-8.4,-21.4Q-8.4,-26 0,-23Q8.4,-26 8.4,-21.4Z', fill: 'rgba(243,227,176,0.55)', stroke: '#8C7B5A', sw: 1 },
+      { d: 'M-6.4,-30.6L6.4,-30.6L0,-25.6Z', fill: '#F0C66A' },
+      { d: 'M0,-21.8L6.4,-21.8L0,-26.6Z', fill: '#F0C66A' },
+      { d: 'M0,-25.6L0,-21.8', stroke: '#F0C66A', sw: 1.6, anim: 'pulse', amp: 0.3, pivot: [0, -24], spd: 8 },
+      { d: ell(0, -26, 11, 9), fill: 'rgba(250,199,117,0.18)', anim: 'pulse', amp: 0.12, pivot: [0, -26], spd: 2.6 },
+      { d: circ(0, -36.4, 2.6), fill: '#FAC775', stroke: '#854F0B', sw: 0.8 },
+      /* 胖身体 */
+      { d: 'M-18,23Q-20,-2 -8,-13Q0,-17 8,-13Q20,-2 18,23Q8,27 0,25Q-8,27 -18,23Z', fill: '@main', stroke: '@dark', sw: 1.6 },
+      { d: ell(-3, 9, 9, 7.4), fill: '@light', alpha: 0.42 },
+      /* 背带 */
+      { d: 'M-11,-11L9,18M11,-11L-9,18', stroke: '#6B5410', sw: 2.6, alpha: 0.8 },
+      /* 困倦的半合眼 */
+      { d: ell(-5.4, -1.4, 3.8, 3.4), fill: '#FFF6D8' },
+      { d: ell(5.4, -1.4, 3.8, 3.4), fill: '#FFF6D8' },
+      { d: ell(-5.4, -2.6, 4.2, 2.6), fill: '@main' },
+      { d: ell(5.4, -2.6, 4.2, 2.6), fill: '@main' },
+      { d: ell(-5.4, 0, 1.5, 1.5), fill: '#2C2C33' },
+      { d: ell(5.4, 0, 1.5, 1.5), fill: '#2C2C33' },
+      { d: 'M-8.4,-5.4Q-5.4,-6.8 -2.6,-5.4M2.6,-5.4Q5.4,-6.8 8.4,-5.4', stroke: '@dark', sw: 1, alpha: 0.7 },
+      { d: 'M-2.6,7Q0,8.8 2.6,7', stroke: '#2C2C33', sw: 1.4 },
+      /* 小短手 */
+      { d: 'M-18,10Q-24,6 -23,0', stroke: '@dark', sw: 4.6, anim: 'sway', amp: 0.12, pivot: [-18, 10], spd: 2.4 },
+      { d: 'M18,10Q24,6 23,0', stroke: '@dark', sw: 4.6, anim: 'sway', amp: -0.12, pivot: [18, 10], spd: 2.4 },
+      { d: 'M-12,22Q-10,27 -11,31M12,22Q10,27 11,31', stroke: '@dark', sw: 5, anim: 'walk', amp: 0.14, pivot: [0, 22], spd: 4 },
     ],
   },
 
@@ -1285,6 +1619,148 @@ export const SPRITES = {
     ],
   },
 
+  // ═════════════ 新装饰（0.49.3：地图主题化时加的） ═════════════
+  // 每张图有自己的生态：矿坑、集市、墓地、沼泽、雾林、传送门遗迹。
+  // 不引入位图，仍然是同一套 SVG 路径 + palette，画廊里可以单独看。
+
+  /** 枯树（墓地 / 沼泽 / 雾林）：没有叶子的枝桠 */
+  d_deadtree: {
+    box: [-22, -30, 44, 46],
+    layers: [
+      { d: ell(0, 14, 14, 4), fill: SHADOW },
+      { d: 'M-3,14L-4,-4L-2,-10L-7,-18L-11,-16L-5,-7L-6,-2L-15,-8L-18,-13L-20,-11L-14,-4L-4,2L-2,14Z', fill: '#6B5A48', stroke: '#3E3328', sw: 1.1 },
+      { d: 'M1,14L1,-2L3,-12L8,-20L11,-18L5,-8L4,-1L13,-7L17,-12L19,-10L12,-3L3,3L3,14Z', fill: '#7A6752', stroke: '#3E3328', sw: 1.1 },
+      { d: 'M-2,-10L-9,-22L-6,-23L0,-13Z', fill: '#6B5A48', stroke: '#3E3328', sw: 1 },
+      { d: 'M3,-12L9,-25L12,-24L6,-13Z', fill: '#7A6752', stroke: '#3E3328', sw: 1 },
+      { d: ell(0, 2, 1.4, 2.6), fill: '#3E3328' },
+    ],
+  },
+
+  /** 墓碑（隘口 / 墓园）：圆顶石碑 + 十字 + 裂缝 */
+  d_tomb: {
+    box: [-16, -22, 32, 30],
+    layers: [
+      { d: ell(0, 10, 11, 3), fill: SHADOW },
+      { d: ell(0, 9, 11.6, 3.4), fill: '#7E8268' },
+      { d: 'M-8,9L-8,-6Q-8,-14 0,-16.4Q8,-14 8,-6L8,9Z', fill: '#B9B8AE', stroke: '#6E6D66', sw: 1.2 },
+      { d: 'M-5,8L-5,-6Q-5,-11 0,-12.6Q5,-11 5,-6L5,8Z', stroke: '#8D8B83', sw: 0.8 },
+      { d: 'M0,-9L0,-1M-3,-6L3,-6', stroke: '#6E6D66', sw: 1.8 },
+      { d: 'M4,-8L2,-4L4,-1', stroke: '#8D8B83', sw: 0.7 },
+      { d: 'M-9,9L-11,6M-7,10L-8,7M7,10L6,6', stroke: '#8F9678', sw: 1.2 },
+    ],
+  },
+
+  /** 骨堆（墓园）：一颗骷髅 + 两根交叉骨头 */
+  d_bones: {
+    box: [-15, -13, 30, 24],
+    layers: [
+      { d: ell(0, 9, 10, 2.6), fill: SHADOW },
+      { d: 'M2,7L12,-2M2,0L12,7', stroke: '#6E6D66', sw: 3.4 },
+      { d: 'M2,7L12,-2M2,0L12,7', stroke: '#E8E4D6', sw: 2 },
+      { d: circ(2, 7, 1.6), fill: '#E8E4D6', stroke: '#6E6D66', sw: 0.7 },
+      { d: circ(2, 0, 1.6), fill: '#E8E4D6', stroke: '#6E6D66', sw: 0.7 },
+      { d: circ(12, -2, 1.5), fill: '#E8E4D6', stroke: '#6E6D66', sw: 0.7 },
+      { d: circ(12, 7, 1.5), fill: '#E8E4D6', stroke: '#6E6D66', sw: 0.7 },
+      { d: circ(-4, 3, 4.4), fill: '#EDE9DA', stroke: '#6E6D66', sw: 1 },
+      { d: circ(-5.4, 2.6, 1.3), fill: '#2C2C2A' },
+      { d: circ(-2.4, 2.6, 1.2), fill: '#2C2C2A' },
+      { d: 'M-5,6L-2.4,6', stroke: '#6E6D66', sw: 1 },
+    ],
+  },
+
+  /** 香蒲（沼泽）：三根水烛，插在浅水里 */
+  d_reed: {
+    box: [-14, -34, 28, 42],
+    layers: [
+      { d: ell(0, 8, 9, 2.6), fill: 'rgba(94,127,114,0.55)' },
+      { d: 'M-6,8Q-7,-6 -5,-22M1,8Q2,-8 0,-30M6,8Q7,-4 8,-18', stroke: '#4A7A3E', sw: 2 },
+      { d: 'M-4,6Q-10,-2 -12,-9M4,6Q10,0 12,-7', stroke: '#5E9448', sw: 2, anim: 'sway', amp: 0.08, pivot: [0, 6], spd: 2.4 },
+      { d: rrect(-7, -26, 3.6, 8, 1.8), fill: '#7A5230', stroke: '#4A3018', sw: 0.8 },
+      { d: rrect(-2, -33, 3.8, 8.4, 1.9), fill: '#7A5230', stroke: '#4A3018', sw: 0.8 },
+      { d: rrect(6, -22, 3.4, 7, 1.7), fill: '#7A5230', stroke: '#4A3018', sw: 0.8 },
+    ],
+  },
+
+  /** 睡莲（沼泽）：一小汪水上漂着叶子和花 */
+  d_lily: {
+    box: [-15, -11, 30, 20],
+    layers: [
+      { d: ell(0, 5, 13, 5.4), fill: 'rgba(94,127,114,0.5)', stroke: 'rgba(60,90,80,0.35)', sw: 0.8 },
+      { d: 'M-15,6Q-8,10 0,8Q8,10 15,6', stroke: 'rgba(200,225,215,0.35)', sw: 1 },
+      { d: ell(0, 4, 8.4, 3.2), fill: '#6FA35A', stroke: '#3E6B33', sw: 1 },
+      { d: 'M0,4L7,2', stroke: '#3E6B33', sw: 1 },
+      { d: star(1.6, 1, 3.6, 1.6, 5), fill: '#F6D7E4', stroke: '#D98CAB', sw: 0.6 },
+      { d: circ(1.6, 1, 1.2), fill: '#FAC775' },
+      { d: circ(-5.4, 2.6, 1.4), fill: '#F6D7E4', stroke: '#D98CAB', sw: 0.5 },
+    ],
+  },
+
+  /** 草垛（交叉口 / 税关）：捆好的干草 */
+  d_hay: {
+    box: [-20, -20, 40, 32],
+    layers: [
+      { d: ell(0, 11, 15, 3.8), fill: SHADOW },
+      { d: rrect(-13, -9, 26, 18, 4.4), fill: '#E3C56B', stroke: '#8C6B2B', sw: 1.2 },
+      { d: 'M-11,-5H11M-12,0H12M-11,5H11M-8,-8V8M0,-9V9M8,-8V8', stroke: '#C2A146', sw: 1.4 },
+      { d: rrect(-6.4, -9, 2.8, 18, 1.2), fill: '#8C6B2B' },
+      { d: rrect(3.6, -9, 2.8, 18, 1.2), fill: '#8C6B2B' },
+      { d: 'M-13,-7L-17,-10M-12,-4L-16,-5M12,5L16,8M11,8L15,10', stroke: '#D8B45C', sw: 1.3, anim: 'sway', amp: 0.06, pivot: [0, 0], spd: 2 },
+    ],
+  },
+
+  /** 木桶（交叉口 / 酒馆旁） */
+  d_barrel: {
+    box: [-14, -18, 28, 30],
+    layers: [
+      { d: ell(0, 10, 10, 3), fill: SHADOW },
+      { d: rrect(-7.4, -8, 14.8, 18, 3.2), fill: '#A97B4A', stroke: '#5C4024', sw: 1.2 },
+      { d: 'M-3,-8L-3,10M1,-8L1,10M5,-8L5,10', stroke: '#5C4024', sw: 1 },
+      { d: rrect(-8.4, -5, 16.8, 3, 1), fill: '#8C8A82', stroke: '#4C4B45', sw: 0.7 },
+      { d: rrect(-8.4, 3, 16.8, 3, 1), fill: '#8C8A82', stroke: '#4C4B45', sw: 0.7 },
+      { d: ell(0, -8, 7.4, 2.4), fill: '#C49A6C', stroke: '#5C4024', sw: 0.9 },
+    ],
+  },
+
+  /** 破栅栏（交叉口 / 税关路边） */
+  d_fence: {
+    box: [-24, -17, 48, 29],
+    layers: [
+      { d: ell(0, 10, 20, 3), fill: SHADOW },
+      { d: rrect(-18, -8, 4, 17, 1), fill: '#8A6B45', stroke: '#4A3A24', sw: 0.9 },
+      { d: rrect(6, -8, 4, 17, 1), fill: '#8A6B45', stroke: '#4A3A24', sw: 0.9 },
+      { d: 'M-21,-4L21,-4M-21,2L21,2', stroke: '#9A7A50', sw: 3.4 },
+      { d: 'M-21,-4L21,-4M-21,2L21,2', stroke: '#4A3A24', sw: 0.8 },
+      { d: 'M14,-1L20,-1', stroke: '#9A7A50', sw: 3.2 },
+      { d: 'M10,1L16,1', stroke: '#9A7A50', sw: 3.2 },
+      { d: 'M-18,-9L-16,-11M7,9L9,11', stroke: '#5E9448', sw: 1.2 },
+    ],
+  },
+
+  /** 矿脉（蛇径 / 矿坑）：岩石里露出几道发光的矿线 */
+  d_ore: {
+    box: [-18, -17, 36, 28],
+    layers: [
+      { d: ell(0, 9, 12, 3.2), fill: SHADOW },
+      { d: poly([[-11, 8], [-12, -3], [-6, -9], [4, -10], [11, -4], [12, 7], [8, 10]]), fill: '#6F6D6A', stroke: '#3E3D3A', sw: 1.2 },
+      { d: poly([[-6, -9], [1, -5], [-4, 1], [-10, -2]]), fill: '#8A8882' },
+      { d: 'M-4,-4L2,2L0,7M5,-5L8,0M-8,2L-5,4', stroke: '#F0A24A', sw: 1.6, anim: 'flicker', spd: 2.6 },
+      { d: circ(0, 6.4, 1.2), fill: '#FFD24A', anim: 'pulse', amp: 0.25, pivot: [0, 6.4], spd: 3 },
+      { d: circ(7.4, -1.4, 1), fill: '#FFD24A', anim: 'pulse', amp: 0.25, pivot: [7.4, -1.4], spd: 3.4 },
+    ],
+  },
+
+  /** 符文石（传送门 / 遗迹）：立着的石板，刻着会发光的上古文字 */
+  d_runestone: {
+    box: [-16, -30, 32, 38],
+    layers: [
+      { d: ell(0, 12, 9, 3), fill: SHADOW },
+      { d: poly([[-7, 12], [-9, -8], [-4, -24], [4, -25], [8, -10], [7, 12]]), fill: '#8E8AA8', stroke: '#4A4664', sw: 1.2 },
+      { d: 'M0,-18L0,2M-4,-13L0,-17L4,-13M-3,-5Q0,-1 3,-5', stroke: '#E4D6FA', sw: 1.8, anim: 'flicker', spd: 2.2 },
+      { d: ell(0, -8, 5.4, 9.4), fill: 'rgba(217,198,245,0.16)', anim: 'pulse', amp: 0.15, pivot: [0, -8], spd: 2 },
+      { d: 'M-8,11L8,11', stroke: '#5E9448', sw: 1.4 },
+    ],
+  },
+
   // ═════════════ 弹道（+x 为飞行方向） ═════════════
 
   p_arrow: {
@@ -1607,7 +2083,8 @@ export const SPRITE_GROUPS = [
   { name: '塔（1–3 级）', keys: ['t_arrow_base', 't_arrow_top', 't_cannon_base', 't_cannon_top', 't_ice_base', 't_ice_top', 't_poison_base', 't_poison_top', 't_support_base', 't_support_top', 't_sniper_base', 't_sniper_top', 't_emp_base', 't_emp_top', 't_trap_base', 't_trap_top',
     't_frostarrow_base', 't_frostarrow_top', 't_plaguecannon_base', 't_plaguecannon_top', 't_siege_base', 't_siege_top',
     't_superconductor_base', 't_superconductor_top', 't_magtrap_base', 't_magtrap_top'] },
-  { name: '地图装饰', keys: ['d_tree', 'd_pine', 'd_rock', 'd_bush', 'd_grass', 'd_flower', 'd_shroom', 'd_crystal', 'd_stump'] },
+  { name: '地图装饰', keys: ['d_tree', 'd_pine', 'd_rock', 'd_bush', 'd_grass', 'd_flower', 'd_shroom', 'd_crystal', 'd_stump',
+    'd_deadtree', 'd_tomb', 'd_bones', 'd_reed', 'd_lily', 'd_hay', 'd_barrel', 'd_fence', 'd_ore', 'd_runestone'] },
   { name: '弹道 / 特效', keys: ['p_arrow', 'p_ball', 'p_ice', 'p_glob', 'p_fire', 'fx_coin', 'fx_snow', 'fx_star', 'fx_flame', 'fx_bubble', 'fx_shard', 'fx_ember', 'fx_leaf', 'fx_wisp'] },
   { name: '商店图标', keys: ['i_scroll', 'i_gear', 'i_deed', 'i_reroll', 'i_relic'] },
 ];
