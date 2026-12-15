@@ -25,7 +25,7 @@ import { fileURLToPath } from 'node:url';
 
 import { TOWERS, ECON, META, SHOP } from '../src/sim/config.js';
 import { CARD_BY_ID } from '../src/sim/cards.js';
-import { coopMapDef } from '../src/sim/map.js';
+import { coopMapDef, createMap } from '../src/sim/map.js';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const PORT = Number(process.env.TD_PORT) || 5188;
@@ -50,6 +50,8 @@ const MAP1 = { w: 960, h: 540 };
  */
 const COOP2 = coopMapDef(2);
 const MAP2 = { w: COOP2.w, h: COOP2.h };
+/** 同一份定义再实例化成带 id 的地图（slot id 与运行时的 createMap 完全一致） */
+const MAP2I = createMap(COOP2);
 /** 第 2 路（队友那路）的第 1 个塔位坐标（0.23.0 起联机地图是合流图，不能再按 +540 平移算） */
 const LANE2_SLOT1 = COOP2.lanes[1].slots[1];
 
@@ -1210,6 +1212,55 @@ async function main() {
       console.log('  · 已不在备战阶段，跳过商店面板检查（不计入失败）');
     }
 
+    // ── 单机：融合 → 拆解（0.45.0 · §4.6 第 6 条） ──
+    console.log('\n[6e] 单机：融合 → 拆解');
+    {
+      // 重新开一局干净的：两座 Lv1 箭塔 → 融合 → 融合塔面板出现「拆解」→ 拆回两座
+      await cdp.send('Page.navigate', { url: PAGE });
+      await sleep(1200);
+      await cdp.clickEl('#btn-start');
+      await sleep(500);
+      for (const slot of [0, 1]) {
+        const pt = await cdp.toClient(MAP1, SLOTS[slot].x, SLOTS[slot].y);
+        await cdp.click(pt.x, pt.y);
+        await sleep(150);
+        await cdp.clickEl('[data-act="build"][data-arg="arrow"]');
+        await sleep(150);
+      }
+      check(
+        '两座箭塔建好、金币剩 100',
+        (await cdp.text('#st-slots')).startsWith('2 /'),
+        await cdp.text('#st-slots'),
+      );
+      // 选第一座：同类型 Lv1 材料 → 面板里出现融合按钮
+      const pA = await cdp.toClient(MAP1, SLOTS[0].x, SLOTS[0].y);
+      await cdp.click(pA.x, pA.y);
+      await sleep(250);
+      check('同类型两座 Lv1 箭塔 → 面板出现融合按钮', (await cdp.count('#sec-context [data-act="fuse"]')) === 1, await cdp.text('#sec-context').then((t) => t.slice(0, 80)));
+      await cdp.clickEl('#sec-context [data-act="fuse"]');
+      await sleep(400);
+      check('融合后塔位 1 / 8', (await cdp.text('#st-slots')).startsWith('1 /'), await cdp.text('#st-slots'));
+      check('融合后面板显示 Lv2', (await cdp.waitFor(`(document.getElementById('sec-context').textContent || '').includes('Lv2')`, 2500)) === true);
+      const fusedCtx = await cdp.text('#sec-context');
+      check('融合塔面板出现「拆解」一栏', fusedCtx.includes('拆解'), fusedCtx.slice(0, 90));
+      const diBtn = await cdp.eval(`(() => {
+        const b = document.querySelector('#sec-context [data-act="dismantle"]');
+        if (!b) return null;
+        const r = b.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return { disabled: b.disabled, hit: hit ? (hit.closest('[data-act]')?.dataset.act || hit.tagName) : 'none' };
+      })()`);
+      check('拆解按钮可点且没被别的元素盖住', !!diBtn && diBtn.disabled === false && diBtn.hit === 'dismantle', JSON.stringify(diBtn));
+      await cdp.shot('05d-dismantle-panel');
+      await cdp.clickEl('#sec-context [data-act="dismantle"]');
+      await sleep(400);
+      check('拆解后回到两座塔', (await cdp.text('#st-slots')).startsWith('2 /'), await cdp.text('#st-slots'));
+      await cdp.click(pA.x, pA.y);
+      await sleep(250);
+      check('拆解后的塔回到 Lv1', (await cdp.text('#sec-context')).includes('Lv1'), (await cdp.text('#sec-context')).slice(0, 60));
+      check('拆解全程无报错', errors.length === 0, errors.slice(0, 3).join(' | '));
+    }
+
     // ═══════════════ 第二部分：联机 ═══════════════
     console.log('\n[7] 联机：刷新页面后进大厅');
     await cdp.send('Page.navigate', { url: PAGE });
@@ -1391,6 +1442,126 @@ async function main() {
       await cdp.text('#st-slots'),
     );
 
+    console.log('\n[11c] 跨人融合（0.45.0）：拆解 → 请求 → 同意 → 快照');
+    {
+      // 先拆解 0 号刚融出来的那座 Lv2 箭塔 → 变回两座 Lv1 箭塔（顺带验证联机里的拆解按钮）
+      const tF = await cdp.toClient(MAP2, SLOTS[1].x, SLOTS[1].y);
+      await cdp.click(tF.x, tF.y);
+      await sleep(300);
+      check('联机：融合塔面板出现「拆解」', (await cdp.text('#sec-context')).includes('拆解'), (await cdp.text('#sec-context')).slice(0, 80));
+      await cdp.clickEl('#sec-context [data-act="dismantle"]');
+      await mate.waitNew((m) => m.t === 'snap' && m.towers.filter((t) => t.owner === 0).length === 2, 5000, 'dismantled');
+      await sleep(150);
+      const snapD = mate.lastSnap();
+      check(
+        '联机：拆解后 0 号名下两座 Lv1 箭塔',
+        snapD.towers.filter((t) => t.owner === 0).length === 2 &&
+          snapD.towers.filter((t) => t.owner === 0).every((t) => t.level === 1 && t.type === 'arrow'),
+        JSON.stringify(snapD.towers.map((t) => [t.slot, t.owner, t.type, t.level])),
+      );
+
+      // 队友在空位建一座冰塔（配方：箭 + 冰 = 霜矢塔）
+      const iceSlot = MAP2I.lanes[0].slots[2];
+      const iceBuild = await mate.cmd('build', [iceSlot.id, 'ice']);
+      check('队友建冰塔成功', iceBuild.ok === true, JSON.stringify(iceBuild));
+      await mate.waitFor((m) => m.t === 'snap' && m.towers.some((t) => t.owner === 1 && t.type === 'ice'), 5000, 'ice');
+      check(
+        '快照里的冰塔位置与地图定义一致',
+        !!mate.lastSnap().towers.find((t) => t.owner === 1 && t.type === 'ice' && t.slot === iceSlot.id),
+        JSON.stringify(mate.lastSnap().towers.map((t) => [t.slot, t.type, t.owner])),
+      );
+
+      // 浏览器点队友的冰塔：应当出现「跨人融合 / 请求融合」
+      // 先取消选中：拆解后塔面板还开着，它可能盖住这个塔位（点下去会落在面板上）
+      await cdp.key('Escape');
+      await sleep(150);
+      const icePt = await cdp.toClient(MAP2, iceSlot.x, iceSlot.y);
+      await cdp.click(icePt.x, icePt.y);
+      await sleep(300);
+      const crossCtx = await cdp.text('#sec-context');
+      check('点队友的塔出现「跨人融合」', crossCtx.includes('跨人融合') && crossCtx.includes('请求融合'), crossCtx.slice(0, 120));
+      check(
+        '跨人融合按钮存在且可点',
+        (await cdp.eval(`(() => { const b = document.querySelector('#sec-context [data-act="requestFuse"]'); return !!b && b.disabled === false; })()`)) === true,
+      );
+      await cdp.shot('08c-cross-fuse-panel');
+      await cdp.clickEl('#sec-context [data-act="requestFuse"]');
+      await mate.waitFor((m) => m.t === 'snap' && Array.isArray(m.fuseReq) && m.fuseReq.length === 1, 5000, 'fuseReq');
+      const reqId = mate.lastSnap().fuseReq[0].id;
+      check('服务器上出现待回应请求（发给 1 号）', mate.lastSnap().fuseReq[0].to === 1, JSON.stringify(mate.lastSnap().fuseReq));
+      const goldBeforeCross = mate.lastSnap().gold;
+      const combine = await mate.cmd('respondFuse', [reqId, 1]);
+      check('队友同意跨人融合', combine.ok === true, JSON.stringify(combine));
+      await mate.waitFor((m) => m.t === 'snap' && m.towers.some((t) => t.type === 'frostarrow' && t.owner === 0), 5000, 'frostarrow');
+      const snapC = mate.lastSnap();
+      const fa = snapC.towers.find((t) => t.type === 'frostarrow');
+      check('快照：结果塔归发起者且是配方塔', fa && fa.owner === 0 && fa.crafted === true, JSON.stringify(fa));
+      check('快照：被吞的冰塔消失', !snapC.towers.some((t) => t.owner === 1 && t.type === 'ice'));
+      check(
+        '快照：70% 造价进共享金币池',
+        snapC.gold === goldBeforeCross + Math.round(TOWERS.ice.cost * 0.7),
+        `${goldBeforeCross} → ${snapC.gold}`,
+      );
+      check(
+        '快照：协锻（对方本局商店 9 折）',
+        Math.abs(snapC.players[1].mods.shop.priceMul - 0.9) < 1e-9,
+        String(snapC.players[1].mods.shop.priceMul),
+      );
+
+      // 反向：队友发起（他的冰塔 + 我的箭塔）→ 浏览器在塔面板里看到请求并点「同意」
+      // ⚠️ 这里不能用「历史里存在冰塔」的 waitFor —— 第一座冰塔早就出现过，会立刻命中旧消息；
+      // 用 tick 递增的条件保证等到的是**这次建造之后**的快照。
+      const tickBeforeIce2 = mate.lastSnap().tick;
+      const ice2 = await mate.cmd('build', [iceSlot.id, 'ice']);
+      check('队友再建一座冰塔', ice2.ok === true, JSON.stringify(ice2));
+      await mate.waitFor(
+        (m) => m.t === 'snap' && m.tick > tickBeforeIce2 && m.towers.some((t) => t.owner === 1 && t.type === 'ice'),
+        5000,
+        'ice2',
+      );
+      const snapB = mate.lastSnap();
+      const myArrow = snapB.towers.find((t) => t.owner === 0 && t.type === 'arrow');
+      const hisIce = snapB.towers.find((t) => t.owner === 1 && t.type === 'ice');
+      check('反向跨人融合的材料就位', !!myArrow && !!hisIce, JSON.stringify(snapB.towers.map((t) => [t.owner, t.type, t.slot])));
+      const tickBeforeReq2 = mate.lastSnap().tick;
+      const req2 = await mate.cmd('requestFuse', [hisIce.id, myArrow.id]);
+      check('队友发起跨人融合请求', req2.ok === true, JSON.stringify(req2));
+      await mate.waitFor(
+        (m) => m.t === 'snap' && m.tick > tickBeforeReq2 && Array.isArray(m.fuseReq) && m.fuseReq.length === 1,
+        5000,
+        'fuseReq2',
+      );
+      await sleep(300);
+      // 浏览器点自己的箭塔打开塔面板：应当出现「收到融合请求」+ 同意 / 拒绝
+      const arrowSlot = MAP2I.slots[myArrow.slot];
+      const arrowPt = await cdp.toClient(MAP2, arrowSlot.x, arrowSlot.y);
+      await cdp.click(arrowPt.x, arrowPt.y);
+      await sleep(300);
+      const inCtx = await cdp.text('#sec-context');
+      check('浏览器看到「收到融合请求」', inCtx.includes('收到融合请求') && inCtx.includes('同意') && inCtx.includes('拒绝'), inCtx.slice(0, 140));
+      const goldBeforeIncoming = mate.lastSnap().gold;
+      await cdp.shot('08d-incoming-request');
+      await cdp.clickEl('#sec-context [data-act="respondFuse"][data-arg2="1"]');
+      await mate.waitFor((m) => m.t === 'snap' && m.towers.some((t) => t.owner === 1 && t.type === 'frostarrow'), 5000, 'incoming accepted');
+      const snapI = mate.lastSnap();
+      check(
+        '浏览器点「同意」→ 服务器生效（结果归队友、我的箭塔被吞）',
+        snapI.towers.some((t) => t.owner === 1 && t.type === 'frostarrow') && !snapI.towers.some((t) => t.owner === 0 && t.type === 'arrow'),
+        JSON.stringify(snapI.towers.map((t) => [t.owner, t.type])),
+      );
+      check(
+        '快照：我被吞的箭塔 70% 造价进了共享池',
+        snapI.gold === goldBeforeIncoming + Math.round(TOWERS.arrow.cost * 0.7),
+        `${goldBeforeIncoming} → ${snapI.gold}`,
+      );
+      check(
+        '快照：我拿到协锻（本局商店 9 折）',
+        Math.abs(snapI.players[0].mods.shop.priceMul - 0.9) < 1e-9,
+        String(snapI.players[0].mods.shop.priceMul),
+      );
+      check('跨人融合全程无报错', errors.length === 0, errors.slice(0, 3).join(' | '));
+    }
+
     console.log('\n[12] 浏览器移动英雄 → 服务器生效');
     const g2 = await cdp.toClient(MAP2, 600, 300);
     await cdp.click(g2.x, g2.y);
@@ -1433,6 +1604,57 @@ async function main() {
     console.log('\n[16] 全流程无报错');
     check('window.__td 始终不存在', (await cdp.eval(`typeof window.__td`)) === 'undefined');
     check('控制台无 error / 未捕获异常', errors.length === 0, errors.slice(0, 3).join(' | '));
+
+    // ── 0.49.1：状态难以自然撞上的三块 HUD（遗物三选一 / 卡重铸 / Boss 掉落）──
+    // 需要一个能稳定预置「pendingRelic / 两张同稀有度卡 / lastLoot」的页面。
+    // tools/hud-harness.html 用**真实 Game + 真实 Hud**、只通过 DOM 点击操作，
+    // 不碰主流程（主页面依然没有任何 window 状态）。
+    console.log('\n[16b] HUD 面板接线：遗物三选一 / 卡重铸 / Boss 掉落');
+    {
+      await cdp.send('Page.navigate', { url: `${BASE}/tools/hud-harness.html` });
+      await sleep(900);
+      check('测试台构造了真实 Game + Hud', (await cdp.eval(`!!window.__hudHarness && !!window.__hudHarness.game && !!window.__hudHarness.hud`)) === true);
+      const waveText = await cdp.text('#sec-wave');
+      check('Boss 掉落明细出现在波次预告', waveText.includes('Boss 掉落') && waveText.includes('融合核心'), waveText.slice(0, 140));
+      // 遗物三选一
+      const pickCount = await cdp.count('#sec-wave [data-act="pickRelic"]');
+      check('遗物三选一列出 3 个候选', pickCount === 3, String(pickCount));
+      const pickId = await cdp.eval(`document.querySelector('#sec-wave [data-act="pickRelic"]').dataset.arg`);
+      await cdp.clickEl('#sec-wave [data-act="pickRelic"]');
+      await sleep(220);
+      check(
+        '点一个遗物后写进状态',
+        (await cdp.eval(`window.__hudHarness.game.relics.length === 1 && window.__hudHarness.game.relics[0] === ${JSON.stringify(pickId)}`)) === true,
+        pickId,
+      );
+      check('选完三选一按钮消失', (await cdp.count('#sec-wave [data-act="pickRelic"]')) === 0);
+      const ownedText1 = await cdp.text('#sec-owned');
+      check(
+        '已获得强化里列出遗物（规则 + 代价）',
+        (await cdp.count('#sec-owned .relic')) === 1 && ownedText1.includes('代价'),
+        ownedText1.slice(0, 160),
+      );
+      // 卡重铸
+      check('两张同稀有度卡 → 出现重铸按钮', (await cdp.count('#sec-owned [data-act="reforge"]')) === 1, ownedText1.slice(0, 140));
+      const before = await cdp.eval(
+        `({ rerolls: window.__hudHarness.game.players[0].rerolls, reforges: window.__hudHarness.game.players[0].reforges || 0, hasSharp: !!window.__hudHarness.game.owned.sharp })`,
+      );
+      await cdp.clickEl('#sec-owned [data-act="reforge"]');
+      await sleep(260);
+      const after = await cdp.eval(
+        `({ rerolls: window.__hudHarness.game.players[0].rerolls, reforges: window.__hudHarness.game.players[0].reforges || 0, hasSharp: !!window.__hudHarness.game.owned.sharp })`,
+      );
+      check('重铸消耗 1 次重随', after.rerolls === before.rerolls - 1, `${before.rerolls} → ${after.rerolls}`);
+      check('重铸计数 +1', after.reforges === before.reforges + 1, `${before.reforges} → ${after.reforges}`);
+      check('重铸消耗掉原卡', before.hasSharp === true && after.hasSharp === false, JSON.stringify([before.hasSharp, after.hasSharp]));
+      check(
+        '面板刷新出新的重随次数',
+        (await cdp.text('#sec-owned')).includes(`重随 ${after.rerolls} 次`),
+        (await cdp.text('#sec-owned')).slice(0, 80),
+      );
+      await cdp.shot('09b-hud-harness');
+      check('测试台全程无报错', errors.length === 0, errors.slice(0, 3).join(' | '));
+    }
 
     // ═══════════════ 第三部分：局外成长的「结算 → 存档」闭环 ═══════════════
     //

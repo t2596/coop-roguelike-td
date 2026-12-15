@@ -2562,6 +2562,12 @@ section('遗物与卡重铸');
 // ───────────────────────── 拆解 / 跨人融合（0.45.0 · ①-c） ─────────────────────────
 section('拆解与跨人融合');
 {
+  ok(
+    '拆解 / 跨人融合 / 遗物 / 重铸 都是白名单指令',
+    COMMANDS.dismantle === 1 && COMMANDS.requestFuse === 2 && COMMANDS.respondFuse === 2 &&
+      COMMANDS.pickRelic === 1 && COMMANDS.reforge === 2,
+    JSON.stringify([COMMANDS.dismantle, COMMANDS.requestFuse, COMMANDS.respondFuse, COMMANDS.pickRelic, COMMANDS.reforge]),
+  );
   // —— 同类融合出来的塔：可以拆回两座低一级的 ——
   const g = new Game({ seed: 1 });
   g.gold = 99999;

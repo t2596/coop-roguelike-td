@@ -449,8 +449,9 @@ const actions = {
   requestFuse(mine, theirs) {
     dispatch('requestFuse', [mine, theirs]);
   },
+  /** 跨人融合回应（0.45.0）：走网络时布尔参数会被协议拒绝（只收 0 / 1，见 validateCommand） */
   respondFuse(reqId, accept) {
-    dispatch('respondFuse', [reqId, accept]);
+    dispatch('respondFuse', [reqId, accept ? 1 : 0]);
   },
 
   /** 遗物（0.46.0 · §6.7）：从遗物匣里挑一个 */

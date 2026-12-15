@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>HUD 测试台 · 遗物 / 重铸 / Boss 掉落（0.49.1）</title>
+<style>
+  /* 开发工具页：不加载 style.css（它假设了主界面的布局），只保证按钮可见、可点、不互相遮挡 */
+  html, body { margin: 0; background: #f4f2ec; color: #2c2c2a;
+               font: 13px/1.5 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  #app { padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; max-width: 720px; }
+  .box { background: #fff; border: 1px solid #dedbd2; border-radius: 8px; padding: 10px 12px; }
+  .hint { color: #5f5e5a; font-size: 12px; }
+  button { padding: 6px 10px; margin: 4px 6px 4px 0; border: 1px solid #b9b6ab; border-radius: 6px;
+           background: #fff; cursor: pointer; font: inherit; text-align: left; }
+  button small { display: block; color: #5f5e5a; font-size: 11px; }
+  button:disabled { opacity: .5; cursor: default; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="box">
+    <b>HUD 测试台</b> · <span class="hint">开发工具页，不是游戏入口。真实 Game + 真实 Hud，只有验证 UI 接线用。</span>
+  </div>
+
+  <!-- Hud 构造函数会找这些节点；主流程之外的面板只留空壳 -->
+  <div id="hud" class="box">
+    <span id="st-gold"></span><span id="st-wave"></span><span id="st-base"></span>
+    <span id="st-slots"></span><span id="st-phase"></span>
+    <span id="st-net" class="hidden"></span><span id="st-net-text"></span>
+  </div>
+  <div id="sec-wave" class="wave box"></div>
+  <div id="sec-owned" class="owned box"></div>
+  <div id="owned-badge" class="badge"></div>
+
+  <div class="hidden">
+    <div id="sec-hero"></div><div id="sec-team"></div><div id="sec-context"></div>
+    <div id="sec-shop"></div><div id="toast"></div>
+    <div id="ov-start"></div><div id="ov-lobby"></div><div id="ov-draft"></div>
+    <div id="ov-end"></div><div id="ov-meta"></div><div id="meta-list"></div>
+    <div id="meta-dust"></div><div id="start-dust"></div><div id="hero-pick"></div>
+    <div id="mode-pick"></div><div id="map-pick"></div><div id="room-hero"></div>
+    <div id="draft-title"></div><div id="draft-wait"></div><div id="draft-cards"></div>
+    <div id="end-title"></div><div id="end-sub"></div><div id="end-stats"></div>
+    <div id="end-contrib"></div><div id="end-note"></div><div id="skill-dock"></div>
+    <div id="hero-anchor"></div><div id="ctx-anchor"></div>
+    <div id="drawer-shop"></div><div id="drawer-owned"></div><div id="shop-badge"></div>
+    <div id="sys"><button id="btn-sys">sys</button></div>
+    <button id="btn-start"></button><button id="btn-restart"></button><button id="btn-again"></button>
+    <button id="btn-to-menu"></button><button id="btn-end-leave"></button><button id="btn-ui"></button>
+    <button id="btn-speed"></button><button id="btn-pause"></button><button id="btn-leave"></button>
+    <button id="btn-reroll"></button><button id="btn-skip"></button><button id="btn-meta"></button>
+    <button id="btn-meta-close"></button>
+  </div>
+</div>
+
+<script type="module">
+// 为什么需要这个页面：
+//   遗物三选一（`pendingRelic`）、卡重铸（两张同稀有度卡）、Boss 掉落（`lastLoot`）
+//   都要「手里有 600 金 / 恰好抽到两张同稀有度 / 打过 Boss」才能撞上，
+//   在真实开局里不可能稳定地做端到端断言。这个页面直接构造**真实的 Game**、
+//   用**真实的 Hud** 渲染那几个面板；e2e 只通过 DOM / 真实鼠标事件点按钮，
+//   状态变化全部走 Hud 的 data-act 委托 → actions → Game 的同名方法。
+//   它不参与任何游戏流程；数值 / 逻辑一行都没有为它改动。
+import { Game } from '../src/sim/game.js';
+import { Hud } from '../src/ui/hud.js';
+
+const game = new Game({ seed: 20261215 });
+const noop = () => {};
+const actions = new Proxy(
+  {
+    pickRelic(id) {
+      const r = game.pickRelic(id);
+      render();
+      return r;
+    },
+    reforge(a, b) {
+      const r = game.reforge(a, b, 0);
+      render();
+      return r;
+    },
+  },
+  { get: (t, k) => (k in t ? t[k] : noop) },
+);
+
+const hud = new Hud(game, actions);
+hud.game = game;
+
+/** 只重绘本页关心的两块面板；重置签名，因为这里不跑主循环的每帧 refresh */
+function render() {
+  hud.sig = {};
+  hud.renderWave(game);
+  hud.renderOwned(game);
+}
+
+// 场景一：遗物匣三选一（pendingRelic）
+game.openRelicBox();
+// 场景二：两张同稀有度（普通）的卡 —— 重铸按钮应当出现
+game.applyCardTo(0, 'sharp');
+game.applyCardTo(0, 'vigor');
+// 场景三：Boss 掉落（第 10 波）—— 波次预告里应当有掉落明细
+game.wave = 10;
+game.phase = 'prep';
+const boss = game.spawnMonster('boss', 300);
+game.dealDamage(boss, 1e9, 'true', 'tower', 0);
+game.events.length = 0;
+
+render();
+
+// 给 e2e 读状态用（开发工具页自己的全局；主页面没有这个）
+window.__hudHarness = { game, hud, render, boss };
+</script>
+</body>
+</html>

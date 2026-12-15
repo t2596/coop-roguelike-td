@@ -234,7 +234,7 @@ export class Hud {
       else if (act === 'respondFuse') a.respondFuse(Number(arg), btn.dataset.arg2 === '1');
       // 遗物 / 重铸（0.46.0）：遗物匣三选一、卡重铸
       else if (act === 'pickRelic') a.pickRelic(arg);
-      else if (act === 'reforge') a.reforge(btn.dataset.arg2, btn.dataset.arg3);
+      else if (act === 'reforge') a.reforge(arg, btn.dataset.arg2);
       // 融合（0.33.0）：arg = 结果塔，arg2 = 材料塔（会被吞掉的那座）
       else if (act === 'fuse') a.fuse(Number(arg), Number(btn.dataset.arg2));
       else if (act === 'cast') a.cast(arg);
@@ -697,8 +697,16 @@ export class Hud {
     const recipePartners =
       tower && tower.owner === g.viewPid && g.recipePartners ? g.recipePartners(tower, g.viewPid) : [];
     const unlocked = g.unlockedTowers(g.viewPid).join(',');
+    /**
+     * 0.49.1：收到/过期的跨人融合请求也要进签名 —— 否则弹窗正开着的时候请求到达（或到期），
+     * 这块面板不会重绘，玩家就永远看不到「同意 / 拒绝」。
+     */
+    const myReqs = (g.fuseReq || [])
+      .filter((r) => r.state === 'pending' && r.to === g.viewPid)
+      .map((r) => `${r.id}:${Math.ceil(r.until - g.time)}`)
+      .join(',');
     const sig = tower
-      ? `T|${tower.id}|${tower.level}|${tower.fused ?? 0}|${g.gold}|${g.canBuild}|${g.architectUsed}|${g.phase}|${tower.owner}|${myTowers}|${unlocked}|${partners.map((p) => p.id).join(",")}|${recipePartners.map((r) => r.tower.id).join(",")}`
+      ? `T|${tower.id}|${tower.level}|${tower.fused ?? 0}|${g.gold}|${g.canBuild}|${g.architectUsed}|${g.phase}|${tower.owner}|${myTowers}|${unlocked}|${partners.map((p) => p.id).join(",")}|${recipePartners.map((r) => r.tower.id).join(",")}|${myReqs}`
       : slot >= 0
         ? `S|${slot}|${g.gold}|${g.canBuild}|${myTowers}|${g.mods.build.slotCap}|${g.mods.build.costMul}|${unlocked}|${g.isRock(slot) ? g.excavateCost(slot) : ''}`
         : 'N';
@@ -1147,7 +1155,7 @@ export class Hud {
       }
       const pairs = Object.entries(byRarity).filter(([r, list]) => list.length >= 2 && r !== 'legend');
       const reforgeBtn = pairs.length
-        ? `<button class="btn" data-act="reforge" data-arg="${pairs[0][1][0]}" data-arg2="${pairs[0][1][0]}" data-arg3="${pairs[0][1][1]}"
+        ? `<button class="btn" data-act="reforge" data-arg="${pairs[0][1][0]}" data-arg2="${pairs[0][1][1]}"
              ${g.rerolls <= 0 || (g.reforges || 0) >= 3 ? 'disabled' : ''}>重铸（${pairs[0][0]} → 高一级）</button>`
         : '';
 
@@ -1166,7 +1174,13 @@ export class Hud {
 
   renderWave(g) {
     const me = g.me;
-    const sig = `${g.mapId}|${g.wave}|${g.phase}|${me.ready}|${Math.ceil(g.phaseTimer)}|${this.spectator}`;
+    /**
+     * 0.49.1：遗物三选一与 Boss 掉落也要进签名 —— 战斗中 phaseTimer 不走，
+     * 签名不变就不会重绘，掉落提示与遗物选择会一直不出现（要等下一阶段）。
+     */
+    const sig = `${g.mapId}|${g.wave}|${g.phase}|${me.ready}|${Math.ceil(g.phaseTimer)}|${this.spectator}|${
+      (g.pendingRelic || []).join(',')
+    }|${JSON.stringify(g.lastLoot || null)}`;
     this.put('wave', sig, () => {
       // 备战：看本波。战斗 / 结算 / 选卡：看下一波，方便提前调整塔阵。
       const upcoming = g.phase !== 'prep';

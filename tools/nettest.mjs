@@ -1,4 +1,4 @@
-﻿// 联机集成测试：不启动浏览器，用 Node 内置 WebSocket 客户端连真实服务器。
+// 联机集成测试：不启动浏览器，用 Node 内置 WebSocket 客户端连真实服务器。
 //
 // 用法：node tools/nettest.mjs
 //
@@ -16,7 +16,7 @@ import { resolve } from 'node:path';
 import { Game } from '../src/sim/game.js';
 import { COOP, SHOP_ITEMS } from '../src/sim/config.js';
 import { CARD_BY_ID } from '../src/sim/cards.js';
-import { applySnapshot, PROTOCOL_VERSION } from '../src/net/protocol.js';
+import { applySnapshot, PROTOCOL_VERSION, COMMANDS } from '../src/net/protocol.js';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const PORT = 5199;
@@ -287,6 +287,101 @@ async function main() {
     ok('快照：结果塔 Lv2 · 融合 1 层', ft && ft.level === 2 && ft.fused === 1, JSON.stringify(ft));
     ok('快照：材料塔消失（塔位腾出来）', ra.towers.length === 3, String(ra.towers.length));
     ok('副本上的 towerTier 也一致（fused 确实进了协议 v8）', ft && ra.towerTier(ft) === 3 && rb.towerTier(ft) === 3);
+
+    // ───────────────────────── 拆解（0.45.0，协议 v11） ─────────────────────────
+    section('拆解与跨人融合（0.45.0，协议 v11）');
+    ok(
+      '新指令都进了白名单',
+      COMMANDS.dismantle === 1 && COMMANDS.requestFuse === 2 && COMMANDS.respondFuse === 2 &&
+        COMMANDS.pickRelic === 1 && COMMANDS.reforge === 2,
+      JSON.stringify({ d: COMMANDS.dismantle, rq: COMMANDS.requestFuse, rs: COMMANDS.respondFuse, pr: COMMANDS.pickRelic, rf: COMMANDS.reforge }),
+    );
+    const badDi = await b.cmd('dismantle', [myA.id]);
+    ok('不能拆别人的塔', badDi.ok === false && badDi.reason.includes('只能拆自己的塔'), JSON.stringify(badDi));
+    const di = await a.cmd('dismantle', [myA.id]);
+    ok('拆解融合塔成功', di.ok === true, JSON.stringify(di));
+    await sleep(150);
+    const mineAfter = ra.towers.filter((t) => t.owner === 0);
+    ok(
+      '拆解后变回两座 Lv1 箭塔',
+      mineAfter.length === 2 && mineAfter.every((t) => t.type === 'arrow' && t.level === 1 && t.fused === 0),
+      JSON.stringify(mineAfter.map((t) => [t.type, t.level, t.fused])),
+    );
+    const noFused = await a.cmd('dismantle', [mineAfter[0].id]);
+    ok('没有融合层的塔拆不了', noFused.ok === false, JSON.stringify(noFused));
+
+    // ───────────────────────── 跨人融合（0.45.0，协议 v11） ─────────────────────────
+    // 规则：只能配方融合；结果归发起者；被吞的塔 70% 折共享金币；对方拿协锻（商店 9 折）
+    const freeSlot = ra.map.slots.find((s) => !ra.towerAtSlot(s.id));
+    const iceBuild = await b.cmd('build', [freeSlot.id, 'ice']);
+    ok('队友建一座冰塔（配方材料）', iceBuild.ok === true, JSON.stringify(iceBuild));
+    await sleep(150);
+    const iceT = ra.towers.find((t) => t.type === 'ice');
+    ok('快照里出现队友的冰塔', !!iceT && iceT.owner === 1, JSON.stringify(iceT));
+    const mineArrow = ra.towers.find((t) => t.owner === 0 && t.type === 'arrow');
+    const otherMine = ra.towers.find((t) => t.owner === 0 && t.id !== mineArrow.id);
+    const notMineTower = await a.cmd('requestFuse', [iceT.id, mineArrow.id]);
+    ok('只能用你自己的塔发起跨人融合', notMineTower.ok === false && notMineTower.reason.includes('自己的塔'), JSON.stringify(notMineTower));
+    const ownPair = await a.cmd('requestFuse', [mineArrow.id, otherMine.id]);
+    ok('自己的两座塔不走跨人融合', ownPair.ok === false, JSON.stringify(ownPair));
+    const req1 = await a.cmd('requestFuse', [mineArrow.id, iceT.id]);
+    ok('发起跨人融合请求', req1.ok === true, JSON.stringify(req1));
+    await sleep(150);
+    ok('请求进了快照', ra.fuseReq.length === 1 && ra.fuseReq[0].to === 1, JSON.stringify(ra.fuseReq));
+    const reqId1 = ra.fuseReq[0].id;
+    const boolReply = await b.cmd('respondFuse', [reqId1, true]);
+    ok('布尔参数被协议拒绝（UI 必须传 0 / 1）', boolReply.ok === false && boolReply.reason.includes('参数类型'), JSON.stringify(boolReply));
+    const selfReply = await a.cmd('respondFuse', [reqId1, 1]);
+    ok('发起者不能自己同意', selfReply.ok === false, JSON.stringify(selfReply));
+    const goldBeforeReject = ra.gold;
+    const rej = await b.cmd('respondFuse', [reqId1, 0]);
+    ok('对方可以拒绝', rej.ok === true, JSON.stringify(rej));
+    await sleep(150);
+    ok(
+      '拒绝后请求消失、两座塔都还在',
+      ra.fuseReq.length === 0 &&
+        ra.towers.some((t) => t.id === iceT.id) &&
+        ra.towers.find((t) => t.id === mineArrow.id).type === 'arrow' &&
+        ra.gold === goldBeforeReject,
+      JSON.stringify([ra.fuseReq.length, ra.gold]),
+    );
+    const req2 = await a.cmd('requestFuse', [mineArrow.id, iceT.id]);
+    ok('可以再次发起请求', req2.ok === true, JSON.stringify(req2));
+    await sleep(150);
+    const reqId2 = ra.fuseReq[0] && ra.fuseReq[0].id;
+    const goldBeforeFuse = ra.gold;
+    const priceBefore = rb.players[1].mods.shop.priceMul;
+    const acc = await b.cmd('respondFuse', [reqId2, 1]);
+    ok('对方同意后跨人融合生效', acc.ok === true, JSON.stringify(acc));
+    await sleep(200);
+    const crafted = ra.towers.find((t) => t.id === mineArrow.id);
+    ok(
+      '结果塔归发起者且是配方塔（霜矢塔）',
+      crafted && crafted.type === 'frostarrow' && crafted.owner === 0 && crafted.crafted === true,
+      JSON.stringify(crafted),
+    );
+    ok('被吞的塔消失', !ra.towers.some((t) => t.id === iceT.id));
+    ok(
+      '被吞的塔 70% 造价进共享金币池',
+      ra.gold === goldBeforeFuse + Math.round(iceT.invested * 0.7),
+      `${goldBeforeFuse} → ${ra.gold}（invested ${iceT.invested}）`,
+    );
+    ok(
+      '协锻：对方拿到本局商店 9 折',
+      Math.abs(rb.players[1].mods.shop.priceMul - priceBefore * 0.9) < 1e-9,
+      `${priceBefore} → ${rb.players[1].mods.shop.priceMul}`,
+    );
+
+    // ───────────────────────── 遗物 / 重铸指令通路（0.46.0，协议 v12） ─────────────────────────
+    section('遗物 / 重铸指令通路（0.46.0，协议 v12）');
+    const badPick = await a.cmd('pickRelic', ['twin_pact']);
+    ok('没有待选遗物时 pickRelic 被拒', badPick.ok === false && badPick.reason.includes('不在本次选项'), JSON.stringify(badPick));
+    const badPickArgs = await a.cmd('pickRelic', []);
+    ok('pickRelic 参数个数校验', badPickArgs.ok === false, JSON.stringify(badPickArgs));
+    const badRef = await a.cmd('reforge', ['sharp', 'vigor']);
+    ok('没有那两张卡时 reforge 被拒', badRef.ok === false && badRef.reason.includes('已拥有'), JSON.stringify(badRef));
+    const badRefArgs = await a.cmd('reforge', ['sharp']);
+    ok('reforge 参数个数校验', badRefArgs.ok === false, JSON.stringify(badRefArgs));
 
     // ───────────────────────── 地图规则（0.34.0，协议 v9） ─────────────────────────
     section('地图规则：矿坑开凿走服务器');
