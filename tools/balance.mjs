@@ -542,6 +542,17 @@ if (W10_MODE) {
 }
 
 /**
+ * 临时缩放第 9 波精英的基础生命（0.49.9 扫「Boss 削完精英反而更强」时加的）。
+ * 例：--only balanced --runs 300 --elitehp 0.75
+ * 只改本进程内的 `MONSTERS.elite.hp`，定值后写回 `src/sim/config.js`。
+ */
+const ELITE_HP_MUL = arg('elitehp', null);
+if (ELITE_HP_MUL !== null) {
+  MONSTERS.elite.hp = Math.max(1, Math.round(MONSTERS.elite.hp * Number(ELITE_HP_MUL)));
+  console.log(`（--elitehp：第 9 波精英基础生命 ×${ELITE_HP_MUL}）`);
+}
+
+/**
  * 从 JSON 文件读一张地图定义，注册成 `custom` 再跑（0.13.0 调地图几何时用）。
  * 例：--mapdef %TEMP%\map.json  →  等价于 --map custom
  * 只在开发时用：正式地图都写在 src/sim/map.js 的 MAP_DEFS 里。
@@ -620,6 +631,8 @@ function runOne(seed, strategy) {
     15: { killed: 0, leaked: 0, dmg: 0 },
     20: { killed: 0, leaked: 0, dmg: 0 },
   };
+  /** 第 9 波精英诊断（0.49.9）：只有一只精英，单独量它是否比第 10 波 Boss 还硬 */
+  game.elite9 = { killed: 0, leaked: 0, dmg: 0 };
   let lastWave = 0;
   while (game.phase !== 'victory' && game.phase !== 'defeat' && guard++ < 200000) {
     if (game.phase === 'prep' && game.wave !== lastWave) {
@@ -649,6 +662,15 @@ function runOne(seed, strategy) {
         else if (ev.t === 'leak' && ALL_BOSSES.includes(ev.monsterType)) {
           bossWave.leaked += 1;
           bossWave.dmg += ev.dmg || 0;
+        }
+      }
+    }
+    if (game.wave === 9) {
+      for (const ev of game.events) {
+        if (ev.t === 'death' && ev.monsterType === 'elite') game.elite9.killed += 1;
+        else if (ev.t === 'leak' && ev.monsterType === 'elite') {
+          game.elite9.leaked += 1;
+          game.elite9.dmg += ev.dmg || 0;
         }
       }
     }
@@ -937,6 +959,7 @@ for (const strategy of STRATEGIES) {
     15: { runs: 0, killed: 0, leaked: 0, dmg: 0 },
     20: { runs: 0, killed: 0, leaked: 0, dmg: 0 },
   };
+  const eliteStats = { runs: 0, killed: 0, leaked: 0, dmg: 0 };
   /** 两幕诊断（0.47.0 · ⑤-c）：活过第一幕的局数 / 其中的通关数 / 第二幕平均多走几波 */
   let reachedAct2 = 0;
   let wonAfterAct2 = 0;
@@ -978,6 +1001,12 @@ for (const strategy of STRATEGIES) {
       bossStats[w].leaked += g.bossWaves?.[w]?.leaked || 0;
       bossStats[w].dmg += g.bossWaves?.[w]?.dmg || 0;
     }
+    if (g.wave >= 9) {
+      eliteStats.runs += 1;
+      eliteStats.killed += g.elite9?.killed || 0;
+      eliteStats.leaked += g.elite9?.leaked || 0;
+      eliteStats.dmg += g.elite9?.dmg || 0;
+    }
     waveSum += g.wave;
     hpSum += g.baseHp;
     timeSum += g.time;
@@ -1014,6 +1043,7 @@ for (const strategy of STRATEGIES) {
     act2Win: reachedAct2 > 0 ? (wonAfterAct2 / reachedAct2) * 100 : 0,
     act2Waves: reachedAct2 > 0 ? act2Waves / reachedAct2 : 0,
     bossWaves: bossStats,
+    elite9: eliteStats,
     avgWave: waveSum / RUNS,
     midWave: waves[Math.floor(waves.length / 2)] ?? 0,
     bestWave: waves[waves.length - 1] ?? 0,
@@ -1086,6 +1116,18 @@ if (ENDLESS) {
       }
     }
     console.log('参考：击杀率 < 60% 或漏过率 > 35% 说明 Boss 对当前玩家强度太硬（0.49.6 起因用户反馈加入这项诊断）。\n');
+    /** 第 9 波精英（0.49.9）：用户反馈「第 10 波 Boss 削完反而第 9 波精英更强」 */
+    console.log('第 9 波精英  到达 9 波的局   击杀率   漏过率   平均漏血/局');
+    for (const s of summary) {
+      const e = s.elite9 || {};
+      const n = e.runs || 0;
+      console.log(
+        `${s.strategy.padEnd(11)} ${String(n).padStart(10)}   ` +
+          `${n ? ((e.killed / n) * 100).toFixed(1).padStart(5) : '  0.0'}%   ` +
+          `${n ? ((e.leaked / n) * 100).toFixed(1).padStart(5) : '  0.0'}%   ${(n ? e.dmg / n : 0).toFixed(2).padStart(10)}`,
+      );
+    }
+    console.log('');
   }
 }
 

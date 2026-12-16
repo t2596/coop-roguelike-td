@@ -3016,7 +3016,7 @@ section('Boss 阶段化');
     g.phase = 'combat';
     g.spawnQueue = [];
     const m = g.spawnMonster('boss', 300);
-    near('第 10 波 Boss 生命 ×0.5（0.49.6）', m.maxHp, MONSTERS.boss.hp * g.waveHpMul(10) * 0.5);
+    near('第 10 波 Boss 生命 ×0.65（0.49.9）', m.maxHp, MONSTERS.boss.hp * g.waveHpMul(10) * 0.65);
     ok('第 10 波 Boss 漏怪伤害 10→5（0.49.6）', m.leak === 5, String(m.leak));
     ok('巨像 P1', m.phase === 1);
     m.poisonStacks = 3;
@@ -3314,6 +3314,7 @@ section('波次');
 {
   ok('共 10 波', WAVES.length === 10);
   ok('第 9 波含精英', WAVES[8].some((g) => g.type === 'elite'));
+  ok('第 9 波精英生命 240（0.49.9）', MONSTERS.elite.hp === 240, String(MONSTERS.elite.hp));
   ok('第 10 波含 Boss', WAVES[9].some((g) => g.type === 'boss'));
   ok('引用的怪物类型都存在', WAVES.flat().every((g) => MONSTERS[g.type]));
   // 不写死具体数值，只锁住「成长倍率在合理区间」这条约束，避免调平衡时测试误报
