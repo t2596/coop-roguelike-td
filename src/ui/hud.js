@@ -164,6 +164,11 @@ export class Hud {
      * 只记在内存里 —— 它是「这一次玩的时候我想怎么摆」，不是存档数据。
      */
     this.open = { shop: false, owned: false };
+    /** 0.49.8：波次预告是否由玩家手动展开/收起过；短屏默认收起，但保留「开始这一波」 */
+    this.waveToggled = false;
+    this.waveShort = null;
+    this.waveH = 180;
+    this.dockH = 64;
     /** 技能坞里的节点缓存：冷却每帧都在变，只改文本与高度，不重建 DOM（重建会让点击丢失） */
     this.skillNodes = null;
     /** 倒地时技能坞换成复活按钮，这里存它的倒计时节点（同样每帧只改文本） */
@@ -212,6 +217,7 @@ export class Hud {
       // 点波次预告的标题 = 收起 / 展开（它没有 data-act）
       const waveHead = ev.target.closest('#sec-wave h3');
       if (waveHead) {
+        this.waveToggled = true;
         this.el.waveInfo.classList.toggle('collapsed');
         this.needMeasure.ctx = true;
         return;
@@ -324,6 +330,18 @@ export class Hud {
     this.syncDrawers();
   }
 
+  /** 选中塔位 / 塔时收起两个抽屉（0.49.8）：避免商店浮层压住建塔 / 塔信息弹窗 */
+  closeDrawers() {
+    let changed = false;
+    for (const k of Object.keys(this.open)) {
+      if (this.open[k]) {
+        this.open[k] = false;
+        changed = true;
+      }
+    }
+    if (changed) this.syncDrawers();
+  }
+
   syncDrawers() {
     this.el.drawerShop.classList.toggle('open', this.open.shop);
     this.el.drawerOwned.classList.toggle('open', this.open.owned);
@@ -397,6 +415,34 @@ export class Hud {
     const vw = window.innerWidth;
     const vh = window.innerHeight;
 
+    /**
+     * 0.49.8：波次预告 / 技能坞高度给 CSS 用（--wave-h / --dock-h）。
+     * 底部抽屉、塔弹窗都要避开它们；高度会随敌人数量、折叠态、界面档位变化，不能写死。
+     * 每 30 帧量一次，和 --hud-h 一样只在变化时写。
+     */
+    this.waveTick = (this.waveTick || 0) + 1;
+    if (this.waveTick % 30 === 1) {
+      const wh = this.el.waveInfo?.offsetHeight || 0;
+      if (wh && wh !== this.waveH) {
+        this.waveH = wh;
+        document.documentElement.style.setProperty('--wave-h', `${wh}px`);
+      }
+      const dh = this.el.skillDock?.offsetHeight || 0;
+      if (dh > 0 && dh !== this.dockH) {
+        this.dockH = dh;
+        document.documentElement.style.setProperty('--dock-h', `${dh}px`);
+      }
+    }
+    /** 短屏（横屏手机）默认收起波次详情，但仍保留「开始这一波」；玩家手动点过就不再覆盖 */
+    if (!this.waveToggled) {
+      const short = window.innerHeight <= 560;
+      if (short !== this.waveShort) {
+        this.waveShort = short;
+        this.el.waveInfo.classList.toggle('collapsed', short);
+        this.needMeasure.ctx = true;
+      }
+    }
+
     // 状态条会换行（窄屏、联机时多一行「联机」），高度不固定。
     // 波次预告 / 队伍面板 / 缩放指示都靠 --hud-h 定位，所以把高度写进 CSS 变量。
     // 每 30 帧量一次：每帧读 offsetHeight 会逼浏览器重排（和 0.26.0 的尺寸缓存同一个理由）。
@@ -446,7 +492,9 @@ export class Hud {
         // 上边界要给左上状态条让位（0.33.0）：融合让弹窗变高，贴着顶边放时
         // 标题会被状态条整块盖住 —— 状态条是高优先级信息，弹窗不能压它，只能往下挪。
         const top = (this.hudH || 44) + 8;
-        const y = Math.max(top, Math.min(vh - sz.h - 8, a.ctx.y - sz.h / 2));
+        // 0.49.8：下边界给技能坞让位，弹窗不再盖住英雄技能
+        const bottomPad = (this.dockH || 0) + 8;
+        const y = Math.max(top, Math.min(vh - sz.h - bottomPad, a.ctx.y - sz.h / 2));
         this.place('ctx', box, x, y);
       }
     }
@@ -967,6 +1015,7 @@ export class Hud {
       // 只有备战阶段才有购买意义。战斗 / 结算时只留一句说明。
       if (g.phase !== 'prep') {
         this.el.shop.innerHTML = `
+          <button class="drawer-close" data-act="drawer" data-arg="shop" title="关闭商店" aria-label="关闭">×</button>
           <h3>商店 <em>已收起</em></h3>
           <p class="hint">备战阶段开放 · 每波刷新</p>
         `;
@@ -1002,6 +1051,7 @@ export class Hud {
       if (g.mods.shop.premium) notes.push('黑市已开');
       const head = notes.length ? notes.join(' · ') : '备战阶段可买 · 每波刷新';
       this.el.shop.innerHTML = `
+        <button class="drawer-close" data-act="drawer" data-arg="shop" title="关闭商店" aria-label="关闭">×</button>
         <h3>商店 <em>${notes.length ? notes.join(' · ') : head}</em></h3>
         ${rows ? `<div class="build-list">${rows}</div>` : '<p class="hint">这波货架空了，下波刷新。</p>'}
         <p class="hint shop-foot">金币是共享池，买到的强化归购买者。花掉的钱就吃不到利息——现在买还是留着生息，是商店的核心取舍。${
@@ -1163,6 +1213,7 @@ export class Hud {
         : '';
 
       this.el.owned.innerHTML = `
+        <button class="drawer-close" data-act="drawer" data-arg="owned" title="关闭强化" aria-label="关闭">×</button>
         <h3>已获得强化 <em>${ids.length} 种 · 重随 ${g.rerolls} 次</em></h3>
         ${ids.length ? `<div class="owned-list">${chips}</div>` : '<p class="hint">每波结束后三选一抽卡</p>'}
         ${reforgeBtn ? `<div class="reforge-row">${reforgeBtn}<small>两张同稀有度 → 一张高一级（消耗 1 次重随，每局 3 次）</small></div>` : ''}
@@ -1278,12 +1329,14 @@ export class Hud {
         : '';
       this.el.waveInfo.innerHTML = `
         <h3>${label} <em>第 ${showWave} 波${actTag}</em></h3>
-        <div class="wave-tags">${tags}</div>
-        ${lootLine}
-        ${relicLine}
-        ${actLine}
-        ${examLine}
-        ${ruleLine}
+        <div class="wave-body">
+          <div class="wave-tags">${tags}</div>
+          ${lootLine}
+          ${relicLine}
+          ${actLine}
+          ${examLine}
+          ${ruleLine}
+        </div>
         ${readyBtn}
       `;
     });

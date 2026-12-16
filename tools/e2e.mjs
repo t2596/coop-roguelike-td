@@ -676,15 +676,40 @@ async function main() {
         mobileShop.width > mobileShop.vw * 0.6,
         `${mobileShop.width} / ${mobileShop.vw}`,
       );
+      // 0.49.8：底部 sheet 不能压到波次预告，且「开始这一波」仍可点
+      const mobileSheet = await cdp.eval(`(() => {
+        const shop = document.getElementById('sec-shop').getBoundingClientRect();
+        const wave = document.getElementById('sec-wave').getBoundingClientRect();
+        const btn = document.querySelector('#sec-wave [data-act="ready"]');
+        const r = btn ? btn.getBoundingClientRect() : null;
+        const hit = r ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : null;
+        return {
+          shopTop: Math.round(shop.top),
+          waveBottom: Math.round(wave.bottom),
+          overlap: shop.top < wave.bottom - 1,
+          btnVisible: !!r && r.width > 0 && r.height > 0,
+          hitReady: !!hit && !!hit.closest('[data-act="ready"]'),
+        };
+      })()`);
+      check('手机商店 sheet 不压住波次预告', mobileSheet.overlap === false, JSON.stringify(mobileSheet));
+      check('商店打开时「开始这一波」仍可点', mobileSheet.btnVisible && mobileSheet.hitReady, JSON.stringify(mobileSheet));
+      // 0.49.8：手机上的底部 sheet 打开时两侧入口标签会收起，先点 × 关闭
+      await cdp.clickEl('#drawer-shop .drawer-close');
+      await sleep(200);
+      check(
+        '底部 sheet 的关闭按钮收起商店',
+        (await cdp.eval(`getComputedStyle(document.getElementById('sec-shop')).display === 'none'`)) === true,
+      );
       await cdp.clickEl('[data-act="drawer"][data-arg="owned"]');
       await sleep(200);
       check(
-        '点「强化」标签后商店自动收起（两个抽屉互斥）',
+        '关闭商店后再点「强化」标签：强化打开、商店收起（两个抽屉互斥）',
         (await cdp.eval(
           `getComputedStyle(document.getElementById('sec-owned')).display !== 'none' && getComputedStyle(document.getElementById('sec-shop')).display === 'none'`,
         )) === true,
       );
-      await cdp.clickEl('[data-act="drawer"][data-arg="owned"]');
+      // 0.49.8：手机上打开后右缘标签会隐藏，关闭走底部 sheet 的 ×
+      await cdp.clickEl('#drawer-owned .drawer-close');
       await sleep(200);
       check(
         '再点一次收起',

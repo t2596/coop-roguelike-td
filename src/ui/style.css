@@ -191,7 +191,7 @@ html, body {
 }
 .wave.collapsed h3 { margin-bottom: 0; }
 .wave.collapsed h3::after { transform: rotate(-90deg); }
-.wave.collapsed > *:not(h3) { display: none; }
+.wave.collapsed .wave-body { display: none; }
 .wave .wave-foot { margin-top: calc(6px * var(--ui)); }
 /* 开战按钮拆成「主文案 + 快捷键/倒计时」两段：窄面板时在中间折行，不折在括号里 */
 .wave-foot {
@@ -279,6 +279,28 @@ html, body {
 .drawer.open .drawer-body { display: block; }
 .drawer.right .drawer-body { border-radius: 12px 0 0 12px; border-right: none; }
 .drawer.left .drawer-body { border-radius: 0 12px 12px 0; border-left: none; }
+/* 底部抽屉的关闭按钮：桌面仍用侧边标签开合，按钮隐藏 */
+.drawer-close {
+  display: none;
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  width: 32px;
+  height: 32px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-soft);
+  font: inherit;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  z-index: 1;
+}
 
 /* ───────── 锚点：跟着地图上的点走 ───────── */
 
@@ -293,6 +315,8 @@ html, body {
 .anchor > * { pointer-events: auto; }
 /* 英雄芯片没有任何可点元素，压住地图也不该吃掉点击（0.27.0） */
 .anchor > .hero-chip { pointer-events: none; }
+/* 0.49.8：塔位 / 塔信息弹窗要盖在抽屉、波次预告、技能坞之上（它们都是常驻 HUD） */
+#ctx-anchor { z-index: 13; }
 
 /* 英雄芯片：头像 + 名字 + 等级；倒地时显示倒计时 */
 .hero-chip {
@@ -438,8 +462,10 @@ html, body {
 .ctx-pop {
   width: calc(216px * var(--ui));
   max-width: calc(100vw - 24px);
-  /* 矮屏（横屏手机）上弹窗比屏幕还高：夹住高度并允许内部滚动 */
-  max-height: calc(100vh - 16px);
+  /* 矮屏（横屏手机）上弹窗比屏幕还高：夹住高度并允许内部滚动。
+     0.49.8：高度避开顶部状态条与底部技能坞，底部的按钮才不会跑到屏幕外。 */
+  max-height: calc(100vh - var(--hud-h, 44px) - var(--dock-h, 64px) - 24px);
+  max-height: calc(100dvh - var(--hud-h, 44px) - var(--dock-h, 64px) - 24px);
   overflow-y: auto;
   border-radius: 12px;
   padding: calc(9px * var(--ui)) calc(10px * var(--ui)) calc(10px * var(--ui));
@@ -1637,4 +1663,59 @@ html, body {
   .start-actions .btn.big { flex: 1 1 100%; }
   .mode-picks { flex-wrap: wrap; }
   .mode-pick { flex: 1 1 45%; min-width: 0; }
+}
+
+/* ════════════════════════════════════════════════════════════════
+   手机 / 矮屏：抽屉改成底部 sheet，缩放指示让到右下
+   ────────────────────────────────────────────────────────────────
+   0.49.8：原来的侧边抽屉 top:50% 居中，在 320×568、360×640、844×390 上会压到
+   波次预告 / 技能坞。这里把「打开后的内容」固定从底部升起，并用测出来的
+   --wave-h 扣掉顶部波次预告；收起时仍保留右缘的竖向标签。
+   ════════════════════════════════════════════════════════════════ */
+
+@media (max-width: 720px), (max-height: 560px) {
+  .drawer.open {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    transform: none;
+    display: block;
+    z-index: 12;
+  }
+  #app:has(.drawer.open) .drawer-tab { display: none; }
+  .drawer.open .drawer-body {
+    display: block;
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    top: auto;
+    width: auto;
+    max-width: none;
+    max-height: min(62vh, calc(100vh - var(--wave-h, 180px) - 24px));
+    max-height: min(62vh, calc(100dvh - var(--wave-h, 180px) - 24px));
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: calc(12px * var(--ui)) calc(14px * var(--ui))
+      calc(12px * var(--ui) + env(safe-area-inset-bottom, 0px));
+    box-shadow: var(--shadow);
+    z-index: 12;
+  }
+  .drawer.open .drawer-body h3 { padding-right: 34px; }
+  .drawer-close { display: inline-flex; }
+  /* 底部 sheet 打开时把同区域的常驻控件让开，别再叠一层 */
+  #app:has(.drawer.open) .skill-dock,
+  #app:has(.drawer.open) .zoom-badge,
+  #app:has(.drawer.open) .rotate-tip { display: none !important; }
+  /* 缩放指示改到右下、技能坞上方：不再和左上的队伍面板抢位置 */
+  .zoom-badge {
+    left: auto;
+    right: 10px;
+    top: auto;
+    bottom: calc(var(--dock-h, 64px) + 24px + env(safe-area-inset-bottom, 0px));
+  }
+  /* 队伍面板收起时按内容宽，避免在 320px / 大档界面和波次预告横向碰到 */
+  .team.fold { width: auto; }
+  .team.fold .team-head { width: auto; }
 }

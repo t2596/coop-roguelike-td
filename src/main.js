@@ -881,6 +881,8 @@ canvas.addEventListener('click', (ev) => {
     return;
   }
   if (!session || !state.started) return;
+  // 0.49.8：点地图 / 选塔时收起商店、强化浮层，避免它压住建塔 / 塔信息弹窗
+  hud.closeDrawers();
   const g = session.game;
   const p = renderer.toLogical(ev.clientX, ev.clientY);
   const slot = hitSlot(p.x, p.y);
