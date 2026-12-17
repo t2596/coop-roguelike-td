@@ -758,7 +758,7 @@ export class Hud {
       .map((r) => `${r.id}:${Math.ceil(r.until - g.time)}`)
       .join(',');
     const sig = tower
-      ? `T|${tower.id}|${tower.level}|${tower.fused ?? 0}|${tower.branch ?? ''}|${tower.crafted ? 1 : 0}|${tower.recipeSources ? tower.recipeSources.map((s) => s.branch ?? '').join(',') : ''}|${g.gold}|${g.canBuild}|${g.architectUsed}|${g.phase}|${tower.owner}|${tower.crossFrom ?? ''}|${myTowers}|${unlocked}|${partners.map((p) => p.id).join(",")}|${recipePartners.map((r) => r.tower.id).join(",")}|${myReqs}`
+      ? `T|${tower.id}|${tower.level}|${tower.fused ?? 0}|${tower.branch ?? ''}|${tower.crafted ? 1 : 0}|${tower.recipeVariant ?? ''}|${tower.recipeSources ? tower.recipeSources.map((s) => s.branch ?? '').join(',') : ''}|${g.gold}|${g.canBuild}|${g.architectUsed}|${g.phase}|${tower.owner}|${tower.crossFrom ?? ''}|${myTowers}|${unlocked}|${partners.map((p) => p.id).join(",")}|${recipePartners.map((r) => r.tower.id).join(",")}|${myReqs}`
       : slot >= 0
         ? `S|${slot}|${g.gold}|${g.canBuild}|${myTowers}|${g.mods.build.slotCap}|${g.mods.build.costMul}|${unlocked}|${g.isRock(slot) ? g.excavateCost(slot) : ''}`
         : 'N';
@@ -768,6 +768,8 @@ export class Hud {
         const def = TOWERS[tower.type];
         const st = g.towerStats(tower);
         const up = g.upgradeCost(tower);
+        /** 配方塔变种（0.52.0 · §4.8.9）：经典配方塔为 null */
+        const rv = g.towerVariant ? g.towerVariant(tower) : null;
         // 跨人融合塔（0.49.7）要合并拥有者 + 队友的塔卡；普通塔仍是塔主自己的
         const mt = g.towerMods(tower);
         const mine = tower.owner === g.viewPid;
@@ -852,7 +854,7 @@ export class Hud {
                     ${partners.map((p) => {
                       return `<button class="btn fuse-item" data-act="fuse" data-arg="${tower.id}" data-arg2="${p.id}" ${!mine || !g.canBuild ? 'disabled' : ''}>
                         <span class="ico">${towerIcon(p.type, 24, p.level)}</span>
-                        <span class="info">${slotLabel(p.slot)}<small>吞掉 · 升到 Lv${pv.level}${p.branch && TOWER_BRANCHES[p.type] && !p.crafted ? ' · 材料专精丢失' : ''}</small></span>
+                        <span class="info">${slotLabel(p.slot)}<small>吞掉 · 升到 Lv${pv.level}${p.branch && TOWER_BRANCHES[p.type] && !p.crafted ? ' · 材料专精丢失' : ''}${p.recipeVariant ? ' · 材料变种丢失' : ''}</small></span>
                         <span class="key">P${pv.tierAfter}</span>
                       </button>`;
                     }).join('')}
@@ -860,21 +862,18 @@ export class Hud {
                 </div>`);
           }
           if (recipePartners.length) {
-            const sourceHasBranch =
-              (branchable && !!tower.branch) ||
-              recipePartners.some((r) => TOWER_BRANCHES[r.tower.type] && !r.tower.crafted && r.tower.branch);
             blocks.push(`
                 <div class="fuse-box recipe">
                   <div class="fuse-head">配方融合 <em>换形态 · 不可拆解</em></div>
-                  <p class="hint">两座塔合成一座<b>新动词</b>的塔：等级不变、塔位不腾，但这座塔整局都在。${
-                    sourceHasBranch ? '<br><b>基础阶段：源塔专精暂不在配方塔生效；拆解会还原双方原专精。</b>' : ''
-                  }</p>
+                  <p class="hint">两座塔合成一座<b>新动词</b>的塔：等级不变、塔位不腾，但这座塔整局都在。
+                    <br>双方都达到 <b>P3 且已选专精</b> → 形成对应<b>配方变种</b>；否则为经典配方塔（源专精不继承）。拆解可还原双方源塔原专精。</p>
                   <div class="fuse-list">
                     ${recipePartners.map((r) => {
                       const rd = TOWERS[r.recipe];
+                      const rvPreview = g.recipeVariantPreview ? g.recipeVariantPreview(r.recipe, tower, r.tower) : null;
                       return `<button class="btn fuse-item" data-act="fuse" data-arg="${tower.id}" data-arg2="${r.tower.id}" ${!mine || !g.canBuild ? 'disabled' : ''}>
                         <span class="ico">${towerIcon(r.recipe, 24, tower.level)}</span>
-                        <span class="info">加上${slotLabel(r.tower.slot)}<small>→ ${rd.name}：${rd.desc}</small></span>
+                        <span class="info">加上${slotLabel(r.tower.slot)}<small>→ ${rd.name}${rvPreview ? ` · ${rvPreview.name}` : ' · 经典（未形成变种）'}${rvPreview ? `：${rvPreview.desc}` : ''}</small></span>
                         <span class="key">配方</span>
                       </button>`;
                     }).join('')}
@@ -897,7 +896,7 @@ export class Hud {
               <div class="fuse-head">拆解 <em>免费 · 只在备战阶段</em></div>
               <p class="hint">${canDiSame
                 ? `拆回两座 Lv${Math.max(1, tower.level - 1)} 的${def.name}（融合层 −1）；两座都保留${branchCfg ? `「${branchCfg.name}」专精` : '原专精（若已选）'}，不重选。`
-                : '按融合记录还原两座源塔（等级、融合层数、各自原专精）—— 需要「回炉」卡。'}
+                : `${rv ? `会清除「${rv.name}」变种，并` : '按融合记录'}还原两座源塔（等级、融合层数、各自原专精）—— 需要「回炉」卡。`}
                 ${freeSlot ? '' : ' <b>现在没有空塔位，拆不了。</b>'}</p>
               <button class="btn" data-act="dismantle" data-arg="${tower.id}"
                 ${!freeSlot || (canDiRecipe && !myOwned.refold) ? 'disabled' : ''}>拆解</button>
@@ -920,12 +919,18 @@ export class Hud {
         const crossRecipe = !crossSame && myMatch ? g.recipeFor(myMatch.type, tower.type, g.viewPid) : null;
         const crossNeedsCore =
           crossSame && Math.max(myMatch.level, tower.level) + 1 >= FUSE_TIER.ult && ((g.players[g.viewPid]?.fusionCores || 0) <= 0);
+        const crossVariant = !crossSame && myMatch && crossRecipe && g.recipeVariantPreview
+          ? g.recipeVariantPreview(crossRecipe, myMatch, tower)
+          : null;
         const crossBranchHint = !myMatch
           ? ''
           : crossSame
             ? (tower.branch && TOWER_BRANCHES[tower.type] && !tower.crafted ? ' 对方（材料塔）的专精会丢失。' : '')
             : ((TOWER_BRANCHES[tower.type] && tower.branch) || (TOWER_BRANCHES[myMatch.type] && myMatch.branch)
-              ? ' 基础阶段配方塔暂不继承源专精；拆解可还原双方原专精。' : '');
+              ? (crossVariant
+                ? ` 将形成配方变种「${crossVariant.name}」；拆解可还原双方原专精。`
+                : ' 未满足「双方 P3 且已选专精」→ 结果是经典配方塔；拆解可还原双方原专精。')
+              : '');
         const crossFuseHtml = myMatch
           ? `<div class="fuse-box ${crossSame ? '' : 'recipe'}">
               <div class="fuse-head">跨人融合 <em>借用队友的塔 · ${crossSame ? '同类' : '配方'}</em></div>
@@ -933,7 +938,7 @@ export class Hud {
           ${
             crossSame
               ? `同类融合，结果<b>升到 Lv${crossPv.level}</b>、融合层 +1`
-              : `配方融合 → ${TOWERS[crossRecipe]?.name || '配方塔'}（等级不变）`
+              : `配方融合 → ${TOWERS[crossRecipe]?.name || '配方塔'}${crossVariant ? ` · ${crossVariant.name}` : '（经典 / 未形成变种）'}（等级不变）`
           }。
           结果归你；他被吞的那座按 70% 折成共享金币，并获得本局商店 9 折（协锻）。
           结果塔会<b>同时吃你们两人的塔卡加成</b>。${crossBranchHint}${
@@ -954,17 +959,22 @@ export class Hud {
               const initiatorTower = g.towers.find((x) => x.id === r.myId);
               const theirType = theirTower?.type;
               const same = r.mode === 'same' || !r.recipe;
+              const recvVariant = !same && g.recipeVariantPreview
+                ? g.recipeVariantPreview(r.recipe, initiatorTower, theirTower)
+                : null;
+              const lostVariant = theirTower?.recipeVariant ? ' <b>同意后你那座塔的配方变种会消失。</b>' : '';
               const branchHint = same
                 ? (theirTower?.branch && TOWER_BRANCHES[theirTower.type] && !theirTower.crafted ? ' <b>同意后你那座塔的专精会消失。</b>' : '')
-                : ((theirTower?.branch && TOWER_BRANCHES[theirTower.type]) || (initiatorTower?.branch && TOWER_BRANCHES[initiatorTower.type])
-                  ? ' 基础阶段配方塔暂不继承源专精；拆解可还原双方原专精。' : '');
+                : (recvVariant
+                  ? ` 将形成配方变种「${recvVariant.name}」；拆解可还原双方原专精。`
+                  : ' 未形成变种（需双方 P≥3 且已选专精）→ 经典配方塔；拆解可还原双方原专精。');
               return `<div class="fuse-box ${same ? '' : 'recipe'}">
                 <div class="fuse-head">收到融合请求 <em>${left} 秒后自动拒绝</em></div>
                 <p class="hint">${
                   same
                     ? `队友想用他的${TOWERS[theirType]?.name || '塔'} + 你的${TOWERS[theirType]?.name || '塔'}做<b>同类融合</b>（结果 Lv${(theirTower?.level || 1) + 1}、归发起者）。`
                     : `队友想用他的塔 + 你的${TOWERS[theirType]?.name || '塔'}融成「${TOWERS[r.recipe]?.name || r.recipe}」。`
-                }${branchHint}同意的话你那座塔会消失，你拿 70% 金币 + 本局商店 9 折；
+                }${same ? branchHint + lostVariant : branchHint}同意的话你那座塔会消失，你拿 70% 金币 + 本局商店 9 折；
           结果塔会<b>同时吃你们两人的塔卡加成</b>。</p>
                 <div class="fuse-list">
                   <button class="btn primary" data-act="respondFuse" data-arg="${r.id}" data-arg2="1">同意</button>
@@ -976,13 +986,14 @@ export class Hud {
         this.el.context.innerHTML = `
           <div class="ctx-head">
             <span class="ico">${towerIcon(tower.type, 32, tower.level)}</span>
-            <h3>${def.name} <em>Lv${tower.level} / ${MAX_TOWER_LEVEL}${tower.fused ? ` · 融合 ${tower.fused} 层` : ''}${mine ? '' : ' · 队友的'}</em></h3>
+            <h3>${def.name}${rv ? ` · ${rv.name}` : ''} <em>Lv${tower.level} / ${MAX_TOWER_LEVEL}${tower.fused ? ` · 融合 ${tower.fused} 层` : ''}${mine ? '' : ' · 队友的'}</em></h3>
           </div>
           <div class="stat-rows">
             ${rows.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('')}
             <div><span>特性</span><b>${def.desc}</b></div>
             ${tower.crossFrom != null ? `<div><span>协锻</span><b>与 ${g.players[tower.crossFrom]?.name || `P${tower.crossFrom + 1}`} 共享塔卡加成</b></div>` : ''}
             ${tier >= 3 && !branchable && TOWER_LV3[tower.type] ? `<div><span>3 级质变</span><b>${TOWER_LV3[tower.type].desc}</b></div>` : ''}
+            ${rv ? `<div><span>配方变种</span><b>${rv.name} · ${rv.desc}</b></div>` : ''}
             ${branchable && branchCfg ? `<div><span>专精</span><b>${branchCfg.name}${tier >= FUSE_TIER.lv3 ? '' : '（P<3 暂未激活）'} · ${branchCfg.desc}</b></div>` : ''}
             ${branchable && !branchCfg && tier >= FUSE_TIER.lv3 ? '<div><span>专精</span><b>未选（二选一；选定后本局锁定）</b></div>' : ''}
             ${perks.p5 ? `<div><span>超阶（P5）</span><b>${perks.p5.desc}</b></div>` : ''}

@@ -1938,6 +1938,9 @@ export class Renderer {
       // 专精徽标（0.51.0）：P≥3 且已选的塔在右上角带一枚 A / B 徽标（形状也区分，不只靠颜色）
       const branchCfg = game.towerBranch ? game.towerBranch(t) : null;
       if (branchCfg) this.drawBranchBadge(ctx, t, x, y, branchCfg);
+      /** 配方塔变种（0.52.0）：并排两枚小宝石，按源塔顺序显示各自源专精（A 金菱形 / B 青圆） */
+      const variantCfg = game.towerVariant ? game.towerVariant(t) : null;
+      if (variantCfg) this.drawVariantBadges(ctx, t, x, y);
 
       // 0.50.0：4 / 5 / 6 级的外观由 art.js 的塔图层自己表现（金环 / 菱形 / 八芒星），
       // 不再额外叠一枚对所有高等级都相同的金色三角标 —— 那样反而看不出具体等级。
@@ -2047,6 +2050,43 @@ export class Renderer {
     ctx.textBaseline = 'middle';
     ctx.fillText(isB ? 'B' : 'A', bx, by + 0.5);
     ctx.restore();
+  }
+
+  /** 0.52.0：配方变种双徽标 —— 左 = 源 A 的专精、右 = 源 B 的专精；仍不画新精灵 */
+  drawVariantBadges(ctx, t, x, y) {
+    const order = TOWERS[t.type]?.sources || [];
+    const bits = order.map((type) => {
+      const src = (t.recipeSources || []).find((s) => s.type === type);
+      const keys = Object.keys(TOWER_BRANCHES[type] || {});
+      return keys.indexOf(src?.branch) === 1 ? 1 : 0;
+    });
+    for (let i = 0; i < bits.length; i++) {
+      const isB = bits[i] === 1;
+      const bx = x + 12 + i * 14;
+      const by = y - 27;
+      ctx.save();
+      ctx.beginPath();
+      if (isB) {
+        ctx.arc(bx, by, 5.4, 0, TAU);
+      } else {
+        ctx.moveTo(bx, by - 6.4);
+        ctx.lineTo(bx + 6.4, by);
+        ctx.lineTo(bx, by + 6.4);
+        ctx.lineTo(bx - 6.4, by);
+        ctx.closePath();
+      }
+      ctx.fillStyle = isB ? '#1D9E75' : '#C99A2E';
+      ctx.fill();
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = '#FFF9E8';
+      ctx.stroke();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = 'bold 6px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(isB ? 'B' : 'A', bx, by + 0.5);
+      ctx.restore();
+    }
   }
 
   monsterPos(game, m, dt) {

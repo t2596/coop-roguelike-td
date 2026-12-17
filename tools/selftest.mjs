@@ -8,7 +8,7 @@ import { Game } from '../src/sim/game.js';
 import { CARDS, CARD_BY_ID, SYNERGIES, SYNERGY_BY_TAG, DIR_ORDER } from '../src/sim/cards.js';
 import {
   HERO, TOWERS, TOWER_ORDER, BASE_TOWER_ORDER, TOWER_UNLOCK, MONSTERS, ECON, WAVES, RARITY, HP_GROWTH, MODES, MODE_ORDER,
-  TAGS, TRAITS, ELITE_TRAIT_POOL, ELITE_TRAIT_COUNT, SUPPORT_LEVEL, TOWER_LV3, TOWER_BRANCHES, MAX_TOWER_LEVEL,
+  TAGS, TRAITS, ELITE_TRAIT_POOL, ELITE_TRAIT_COUNT, SUPPORT_LEVEL, TOWER_LV3, TOWER_BRANCHES, RECIPE_VARIANTS, MAX_TOWER_LEVEL,
   TOWER_TIER_MAX, FUSE_TIER,
   TOWER_CARD_COST_MUL, DT, BOSS_ORDER,
   ARROW_BURN, KILLSTREAK, SNOWBALL, SACRIFICE, AFTERIMAGE, OVERLOAD_MUL, COOP, BASE_HP,
@@ -517,7 +517,7 @@ section('大招与自动施放（0.14.0）');
   }
 
   // —— 协议 v4：开关要能被客户端发出来、也要能同步回来 ——
-  ok('协议版本 16', PROTOCOL_VERSION === 16, String(PROTOCOL_VERSION));
+  ok('协议版本 17', PROTOCOL_VERSION === 17, String(PROTOCOL_VERSION));
   ok('setAutoCast 在指令白名单里', COMMANDS.setAutoCast === 1);
   {
     const d = new Game({ seed: 1 });
@@ -4319,6 +4319,544 @@ section('塔的专精分支（0.51.0 · §4.8）');
     const snap = buildSnapshot(g);
     ok('快照塔带 branch 字段', 'branch' in snap.towers[0] && snap.towers[0].branch === null);
     ok('快照塔带 recipeSources 字段', Array.isArray(snap.towers[0].recipeSources) && snap.towers[0].recipeSources.length === 2);
+  }
+}
+
+// ───────────────────────── 配方塔专精变种（0.52.0 · §4.8.9） ─────────────────────────
+section('配方塔专精变种：20 个组合、经典回退、拆解还原');
+{
+  const mk = (seed = 1) => {
+    const g = new Game({ seed });
+    g.gold = 1e7;
+    for (const type of ['sniper', 'emp', 'trap']) g.owned[TOWER_UNLOCK[type]] = 1;
+    return g;
+  };
+  const buildAt = (g, type, slot) => {
+    if (!g.build(slot, type).ok) throw new Error(`build ${type}: ${g.towerAtSlot(slot) ? 'occupied' : 'failed'}`);
+    return g.towerAtSlot(slot);
+  };
+  const toP3 = (g, t) => {
+    g.upgrade(t.id, t.owner ?? 0);
+    g.upgrade(t.id, t.owner ?? 0);
+  };
+  const bigMon = (g, type, x, y, hp = 1e6) => {
+    const m = g.spawnMonster(type, 100, 1, 0);
+    m.x = x;
+    m.y = y;
+    m.hp = m.maxHp = hp;
+    m.speed = 0;
+    m.dist = 100;
+    return m;
+  };
+  const makeRecipeAt = (g, recipe, branches, slotA = 0, slotB = 1) => {
+    const [aType, bType] = TOWERS[recipe].sources;
+    const a = buildAt(g, aType, slotA);
+    const b = buildAt(g, bType, slotB);
+    toP3(g, a);
+    toP3(g, b);
+    for (const [type, t] of [[aType, a], [bType, b]]) {
+      if (!branches[type]) continue;
+      const r = g.pickBranch(t.id, branches[type], t.owner ?? 0);
+      if (!r.ok) throw new Error(`pickBranch ${type}: ${r.reason}`);
+    }
+    const r = g.fuse(a.id, b.id);
+    if (!r.ok) throw new Error(`fuse ${recipe}: ${r.reason}`);
+    return g.towerAtSlot(slotA);
+  };
+  const makeRecipe = (g, recipe, branches) => makeRecipeAt(g, recipe, branches, 0, 1);
+
+  const recipeTypes = Object.keys(RECIPE_VARIANTS);
+  ok('5 张普通配方各有 4 个变种（共 20）', recipeTypes.length === 5 &&
+    ['frostarrow', 'plaguecannon', 'siege', 'superconductor', 'magtrap'].every((r) => Object.keys(RECIPE_VARIANTS[r] || {}).length === 4 && !RECIPE_VARIANTS.amplifier));
+
+  // 逐一验证 20 个组合：形成、命名、仍保留经典固定 T3、拆解后清除并还原源塔与源专精
+  for (const recipe of recipeTypes) {
+    const [aType, bType] = TOWERS[recipe].sources;
+    let allOk = true;
+    const notes = [];
+    for (const key of Object.keys(RECIPE_VARIANTS[recipe])) {
+      const [aKey, bKey] = key.split('+');
+      const g = mk(10 + notes.length);
+      const f = makeRecipe(g, recipe, { [aType]: aKey, [bType]: bKey });
+      const v = g.towerVariant(f);
+      const formedOk =
+        f.type === recipe && f.crafted === true && f.branch === null &&
+        f.recipeVariant === key && v?.name === RECIPE_VARIANTS[recipe][key].name &&
+        g.towerLv3Perk(f) === TOWER_LV3[recipe];
+      g.players[0].owned.refold = 1;
+      const di = g.dismantle(f.id);
+      const sources = g.towers.filter((t) => t.type === aType || t.type === bType);
+      const good =
+        formedOk &&
+        di.ok && !g.towers.some((t) => t.recipeVariant) &&
+        sources.length === 2 &&
+        sources.find((t) => t.type === aType)?.branch === aKey &&
+        sources.find((t) => t.type === bType)?.branch === bKey;
+      if (!good) {
+        allOk = false;
+        notes.push(`${key}: formed=${formedOk} variant=${f.recipeVariant} name=${v?.name} di=${di.ok} src=${sources.map((s) => s.type + ':' + s.branch).join(',')}`);
+      }
+    }
+    ok(`${recipe}：4 个源专精组合形成 4 个不同变种，拆解清除并还原`, allOk, notes.join(' | '));
+  }
+
+  // —— 形成条件 ——
+  {
+    const g = mk();
+    const f = makeRecipe(g, 'frostarrow', {});
+    ok('双方都没选专精时输出经典配方塔（保留旧固定 T3、无变种）',
+      f.type === 'frostarrow' && f.recipeVariant === null && g.towerVariant(f) === null && g.towerLv3Perk(f)?.slowCap === 0.5);
+  }
+  {
+    const g = mk();
+    const f = makeRecipe(g, 'frostarrow', { arrow: 'volley' });
+    ok('只有一方选专精时不形成变种（不回退复制那一方）', f.recipeVariant === null && g.towerVariant(f) === null);
+  }
+  {
+    const g = mk();
+    ok('源塔 P<3 时即使保存着 branch 也不形成变种',
+      g.recipeVariantForSources('frostarrow', [
+        { type: 'arrow', level: 2, fused: 0, branch: 'volley' },
+        { type: 'ice', level: 3, fused: 0, branch: 'frostburst' },
+      ]) === null &&
+      g.recipeVariantPreview('frostarrow',
+        { type: 'ice', level: 3, fused: 0, branch: 'frostburst' },
+        { type: 'arrow', level: 3, fused: 0, branch: 'volley' })?.id === 'volley+frostburst');
+  }
+  {
+    // 谁当目标不影响规范签名：冰塔先选、箭塔当材料，仍按 arrow+ice 归一化成 volley+frostburst
+    const g = mk();
+    const ice = buildAt(g, 'ice', 0);
+    const arrow = buildAt(g, 'arrow', 1);
+    toP3(g, ice);
+    toP3(g, arrow);
+    g.pickBranch(ice.id, 'frostburst');
+    g.pickBranch(arrow.id, 'volley');
+    ok('反向融合（冰当目标 + 箭当材料）仍按源类型归一化变种签名', g.fuse(ice.id, arrow.id).ok);
+    const f = g.towerAtSlot(0);
+    ok('反向融合变种 = 规范顺序 arrow(volley)+ice(frostburst)',
+      f.type === 'frostarrow' && f.recipeVariant === 'volley+frostburst' &&
+      f.recipeSources[0].type === 'ice' && f.recipeSources[1].type === 'arrow');
+  }
+  {
+    // 增幅形态不参与变种
+    const g = mk();
+    const sup = buildAt(g, 'support', 0);
+    const arrow = buildAt(g, 'arrow', 1);
+    const other = buildAt(g, 'arrow', 2);
+    toP3(g, sup);
+    toP3(g, arrow);
+    g.pickBranch(sup.id, 'wide');
+    ok('辅助塔 P3 选专精', sup.branch === 'wide');
+    ok('增幅形态不形成配方变种', g.fuse(sup.id, arrow.id).ok && sup.crafted === 'amplifier' && sup.recipeVariant === null && g.towerVariant(sup) === null);
+  }
+  {
+    // 跨人配方变种：记录双方原专精，归发起者，拆解还原双方原专精并清除变种
+    const g = new Game({ seed: 22, players: ['A', 'B'], map: 'coop2' });
+    g.gold = 1e7;
+    const slotA = g.map.slots[0].id;
+    const slotB = g.map.slots[1].id;
+    if (!g.build(slotA, 'arrow', 0).ok || !g.build(slotB, 'ice', 1).ok) throw new Error('build cross sources');
+    const a = g.towers.find((t) => t.slot === slotA);
+    const b = g.towers.find((t) => t.slot === slotB);
+    toP3(g, a);
+    toP3(g, b);
+    g.pickBranch(a.id, 'pierce', 0);
+    g.pickBranch(b.id, 'shatter', 1);
+    ok('跨人配方请求成功（变种前置）', g.requestFuse(a.id, b.id, 0).ok);
+    const req = g.fuseReq[g.fuseReq.length - 1];
+    ok('帮助者接受跨人配方请求', g.respondFuse(req.id, 1, 1).ok);
+    const f = g.towers.find((t) => t.type === 'frostarrow');
+    ok('跨人配方按双方源专精形成变种', f && f.owner === 0 && f.recipeVariant === 'pierce+shatter' && g.towerVariant(f)?.name === '碎冰穿甲');
+    g.players[0].owned.refold = 1;
+    ok('跨人配方拆解清除变种并还原双方源专精', f && g.dismantle(f.id).ok &&
+      g.towers.some((t) => t.type === 'arrow' && t.branch === 'pierce') &&
+      g.towers.some((t) => t.type === 'ice' && t.branch === 'shatter') &&
+      !g.towers.some((t) => t.recipeVariant));
+  }
+  {
+    // 同类融合：目标配方变种保留，材料配方变种丢失
+    const g = mk();
+    const f0 = makeRecipeAt(g, 'frostarrow', { arrow: 'volley', ice: 'frostburst' }, 0, 1);
+    const f1 = makeRecipeAt(g, 'frostarrow', { arrow: 'pierce', ice: 'shatter' }, 2, 3);
+    ok('两座不同变种配方塔可同类融合', g.fuse(f0.id, f1.id).ok);
+    ok('同类融合保留目标塔配方变种', f0.recipeVariant === 'volley+frostburst' && g.towerVariant(f0)?.name === '霜爆连珠');
+  }
+  {
+    // 协议快照带 recipeVariant
+    const g = mk();
+    const f = makeRecipe(g, 'plaguecannon', { cannon: 'cluster', poison: 'corrode' });
+    const snap = buildSnapshot(g);
+    ok('快照塔带 recipeVariant（v17）', snap.towers[0].recipeVariant === 'cluster+corrode' && snap.towers[0].type === 'plaguecannon');
+    void f;
+  }
+}
+
+// ───────────────────────── 配方变种行为（20 条） ─────────────────────────
+section('配方塔变种行为：5 张配方的 20 个组合都能被实际触发');
+{
+  const mk = (seed = 1) => {
+    const g = new Game({ seed });
+    g.gold = 1e7;
+    for (const type of ['sniper', 'emp', 'trap']) g.owned[TOWER_UNLOCK[type]] = 1;
+    return g;
+  };
+  const buildAt = (g, type, slot) => {
+    if (!g.build(slot, type).ok) throw new Error(`build ${type} failed`);
+    return g.towerAtSlot(slot);
+  };
+  const toP3 = (g, t) => {
+    g.upgrade(t.id, t.owner ?? 0);
+    g.upgrade(t.id, t.owner ?? 0);
+  };
+  const bigMon = (g, type, x, y, hp = 1e6) => {
+    const m = g.spawnMonster(type, 100, 1, 0);
+    m.x = x;
+    m.y = y;
+    m.hp = m.maxHp = hp;
+    m.speed = 0;
+    m.dist = 100;
+    return m;
+  };
+  const makeRecipe = (g, recipe, branches) => {
+    const [aType, bType] = TOWERS[recipe].sources;
+    const a = buildAt(g, aType, 0);
+    const b = buildAt(g, bType, 1);
+    toP3(g, a);
+    toP3(g, b);
+    if (branches[aType] && !g.pickBranch(a.id, branches[aType]).ok) throw new Error(`branch ${aType}`);
+    if (branches[bType] && !g.pickBranch(b.id, branches[bType]).ok) throw new Error(`branch ${bType}`);
+    if (!g.fuse(a.id, b.id).ok) throw new Error(`fuse ${recipe}`);
+    return g.towerAtSlot(0);
+  };
+
+  // —— 1. 霜矢塔 ——
+  {
+    const g = mk();
+    const t = makeRecipe(g, 'frostarrow', { arrow: 'volley', ice: 'frostburst' });
+    const st = g.towerStats(t);
+    const a = bigMon(g, 'grunt', t.x + 20, t.y);
+    const b = bigMon(g, 'grunt', t.x + 30, t.y);
+    b.dist = 300;
+    const c = bigMon(g, 'grunt', t.x + 35, t.y + 35);
+    c.dist = 10;
+    const b0 = b.hp, c0 = c.hp;
+    for (let i = 0; i < 3; i++) g.towerAttack(t, st, TOWERS.frostarrow, a);
+    near('霜爆连珠：前 3 次不追加箭', b0 - b.hp, 0, 1e-6);
+    near('霜爆连珠：前 3 次不触发范围减速', c0 - c.hp, 0, 1e-6);
+    ok('霜爆连珠：前 3 次附近敌人未被减速', (c.slowUntil || 0) <= g.time);
+    g.towerAttack(t, st, TOWERS.frostarrow, a);
+    near('霜爆连珠：第 4 次追加 40% 霜箭到不同目标', b0 - b.hp, st.dmg * 0.4, 1e-6);
+    ok('霜爆连珠：第 4 次主目标 65px 内敌人被减速 20%', c.slowUntil > g.time && Math.abs(c.slowFactor - 0.2) < 1e-9, `slow=${c.slowFactor}`);
+    ok('霜爆连珠：变种计数独立（variantCount=4，branchCount=0）', t.variantCount === 4 && (t.branchCount || 0) === 0);
+  }
+  {
+    const g = mk();
+    const t = makeRecipe(g, 'frostarrow', { arrow: 'volley', ice: 'shatter' });
+    const st = g.towerStats(t);
+    const a = bigMon(g, 'grunt', t.x + 20, t.y);
+    const b = bigMon(g, 'grunt', t.x + 35, t.y);
+    b.dist = 300;
+    g.applySlow(a, 0.4, 2, 0, {});
+    const a0 = a.hp;
+    g.towerAttack(t, st, TOWERS.frostarrow, a);
+    near('冰棱连射：对已减速目标伤害 +15%', a0 - a.hp, st.dmg * 1.15, 1e-6);
+    const b0 = b.hp;
+    for (let i = 0; i < 3; i++) g.towerAttack(t, st, TOWERS.frostarrow, a);
+    near('冰棱连射：第 4 次追加 40% 冰箭', b0 - b.hp, st.dmg * 0.4, 1e-6);
+  }
+  {
+    const g = mk();
+    const t = makeRecipe(g, 'frostarrow', { arrow: 'pierce', ice: 'frostburst' });
+    const st = g.towerStats(t);
+    g.rng.chance = () => true; // 强制冻结
+    const a = bigMon(g, 'armored', t.x + 20, t.y);
+    const b = bigMon(g, 'grunt', t.x + 35, t.y + 10);
+    b.dist = 10;
+    const a0 = a.hp;
+    g.towerAttack(t, st, TOWERS.frostarrow, a);
+    near('穿甲霜爆：无视 25% 护甲（60% → 45%，造成 55% 伤害）', a0 - a.hp, st.dmg * 0.55, 1e-6);
+    near('穿甲霜爆：命中冻结 0.6 秒', a.stunUntil - g.time, 0.6, 1e-6);
+    ok('穿甲霜爆：冻结时 55px 内敌人被减速 18%', b.slowUntil > g.time && Math.abs(b.slowFactor - 0.18) < 1e-9, `slow=${b.slowFactor}`);
+  }
+  {
+    const g = mk();
+    const t = makeRecipe(g, 'frostarrow', { arrow: 'pierce', ice: 'shatter' });
+    const st = g.towerStats(t);
+    const a = bigMon(g, 'armored', t.x + 20, t.y);
+    g.applySlow(a, 0.4, 2, 0, {});
+    const a0 = a.hp;
+    g.towerAttack(t, st, TOWERS.frostarrow, a);
+    near('碎冰穿甲：无视 35% 护甲 + 对已控目标 +25%', a0 - a.hp, st.dmg * 1.25 * 0.61, 1e-6);
+    const b = bigMon(g, 'armored', t.x + 20, t.y);
+    const b0 = b.hp;
+    g.towerAttack(t, st, TOWERS.frostarrow, b);
+    near('碎冰穿甲：对未被控目标只吃 35% 穿甲', b0 - b.hp, st.dmg * 0.61, 1e-6);
+  }
+
+  // —— 2. 瘟疫炮 ——
+  {
+    const g = mk();
+    const t = makeRecipe(g, 'plaguecannon', { cannon: 'cluster', poison: 'spread' });
+    const st = g.towerStats(t);
+    near('集束瘟疫：P3 毒层上限 4', st.poisonStacks, 4);
+    const target = bigMon(g, 'grunt', t.x + 20, t.y);
+    const off = st.aoe * 0.9;
+    const ang = -Math.PI / 2 + (t.id || 0) * 0.37;
+    const side = bigMon(g, 'grunt', target.x + Math.cos(ang) * (off + 20), target.y + Math.sin(ang) * (off + 20));
+    const s0 = side.hp;
+    g.events.length = 0;
+    g.towerAttack(t, st, TOWERS.plaguecannon, target);
+    const booms = g.events.filter((e) => e.t === 'boom');
+    ok('集束瘟疫：1 主爆 + 2 个次级毒爆', booms.length === 3, String(booms.length));
+    near('集束瘟疫：次级毒爆 35% 伤害', s0 - side.hp, st.dmg * 0.35, 1e-6);
+    ok('集束瘟疫：次级毒爆也叠毒并写入 3 层扩散条件', side.poisonStacks === 1 && side.poisonSpreadBranch === true && side.poisonSpreadThreshold === 3 && side.poisonSpreadLayers === 2);
+    const ally = bigMon(g, 'grunt', side.x + 10, side.y);
+    ally.hp = 1e6;
+    side.poisonStacks = 3;
+    side.poisonUntil = g.time + 4;
+    g.killMonster(side, 'tower', 0);
+    near('集束瘟疫：3 层毒击杀时向 80px 内 1 个敌人扩散 2 层', ally.poisonStacks, 2);
+  }
+  {
+    const g = mk();
+    const t = makeRecipe(g, 'plaguecannon', { cannon: 'cluster', poison: 'corrode' });
+    const st = g.towerStats(t);
+    const target = bigMon(g, 'armored', t.x + 20, t.y);
+    const off = st.aoe * 0.9;
+    const ang = -Math.PI / 2 + (t.id || 0) * 0.37;
+    const side = bigMon(g, 'grunt', target.x + Math.cos(ang) * (off + 20), target.y + Math.sin(ang) * (off + 20));
+    const s0 = side.hp;
+    g.towerAttack(t, st, TOWERS.plaguecannon, target);
+    near('腐蚀集束：次级毒爆 30% 伤害', s0 - side.hp, st.dmg * 0.3, 1e-6);
+    ok('腐蚀集束：次级毒爆叠毒并挂每层 -4% 护甲', side.poisonStacks === 1 && Math.abs(side.corrodePerStack - 0.04) < 1e-9);
+    near('腐蚀集束：1 层毒使 60% 护甲降到 57.6%，物理伤害 42.4', g.dealDamage(target, 100, 'phys', 'tower', 0, { mods: {} }), 42.4, 1e-6);
+  }
+  {
+    const g = mk();
+    const t = makeRecipe(g, 'plaguecannon', { cannon: 'heavy', poison: 'spread' });
+    const st = g.towerStats(t);
+    near('重疫扩散：爆炸范围 +10%', st.aoe, 60 * 1.1);
+    const target = bigMon(g, 'grunt', t.x + 20, t.y);
+    const inner = bigMon(g, 'grunt', t.x + 25, t.y);
+    const outer = bigMon(g, 'grunt', t.x + 65, t.y);
+    const i0 = inner.hp, o0 = outer.hp;
+    g.towerAttack(t, st, TOWERS.plaguecannon, target);
+    near('重疫扩散：中心区域 +15% 伤害', i0 - inner.hp, st.dmg * 1.15, 1e-6);
+    near('重疫扩散：边缘正常伤害', o0 - outer.hp, st.dmg, 1e-6);
+    ok('重疫扩散：命中敌人写入 3 层毒击杀扩散', inner.poisonSpreadBranch === true && inner.poisonSpreadThreshold === 3 && outer.poisonSpreadBranch === true);
+  }
+  {
+    const g = mk();
+    const t = makeRecipe(g, 'plaguecannon', { cannon: 'heavy', poison: 'corrode' });
+    const st = g.towerStats(t);
+    near('重炮蚀甲：爆炸范围 +15%', st.aoe, 60 * 1.15);
+    const target = bigMon(g, 'armored', t.x + 20, t.y);
+    const inner = bigMon(g, 'grunt', t.x + 25, t.y);
+    const outer = bigMon(g, 'grunt', t.x + 65, t.y);
+    const i0 = inner.hp, o0 = outer.hp;
+    g.towerAttack(t, st, TOWERS.plaguecannon, target);
+    near('重炮蚀甲：中心区域 +18% 伤害', i0 - inner.hp, st.dmg * 1.18, 1e-6);
+    near('重炮蚀甲：边缘正常伤害', o0 - outer.hp, st.dmg, 1e-6);
+    ok('重炮蚀甲：命中叠毒 + 每层 -5% 护甲', target.poisonStacks === 1 && Math.abs(target.corrodePerStack - 0.05) < 1e-9, `stacks=${target.poisonStacks}, corrode=${target.corrodePerStack}`);
+    near('重炮蚀甲：1 层毒使 60% 护甲降到 57%，物理伤害 43', g.dealDamage(target, 100, 'phys', 'tower', 0, { mods: {} }), 43, 1e-6);
+  }
+
+  // —— 3. 攻城炮 ——
+  {
+    const g = mk();
+    const t = makeRecipe(g, 'siege', { sniper: 'execute', cannon: 'cluster' });
+    const st = g.towerStats(t);
+    const target = bigMon(g, 'grunt', t.x + 20, t.y);
+    target.hp = target.maxHp * 0.2;
+    const off = st.aoe * 0.9;
+    const ang = -Math.PI / 2 + (t.id || 0) * 0.37;
+    const side = bigMon(g, 'grunt', target.x + Math.cos(ang) * (off + 20), target.y + Math.sin(ang) * (off + 20));
+    const t0 = target.hp, s0 = side.hp;
+    g.towerAttack(t, st, TOWERS.siege, target);
+    near('处决集束：残血主目标 ×1.35', t0 - target.hp, st.dmg * 1.35, 1e-6);
+    near('处决集束：次级爆炸 35% 伤害', s0 - side.hp, st.dmg * 1.35 * 0.35, 1e-6);
+  }
+  {
+    const g = mk();
+    const t = makeRecipe(g, 'siege', { sniper: 'execute', cannon: 'heavy' });
+    const st = g.towerStats(t);
+    const target = bigMon(g, 'grunt', t.x + 20, t.y);
+    target.hp = target.maxHp * 0.2;
+    const inner = bigMon(g, 'grunt', t.x + 25, t.y);
+    const outer = bigMon(g, 'grunt', t.x + 65, t.y);
+    const t0 = target.hp, i0 = inner.hp, o0 = outer.hp;
+    g.towerAttack(t, st, TOWERS.siege, target);
+    near('处决重炮：残血中心 ×1.45 × 1.15', t0 - target.hp, st.dmg * 1.45 * 1.15, 1e-6);
+    near('处决重炮：中心溅射同样吃 ×1.45 × 1.15', i0 - inner.hp, st.dmg * 1.45 * 1.15, 1e-6);
+    near('处决重炮：边缘只吃 ×1.45', o0 - outer.hp, st.dmg * 1.45, 1e-6);
+  }
+  {
+    const g = mk();
+    const t = makeRecipe(g, 'siege', { sniper: 'mark', cannon: 'cluster' });
+    const st = g.towerStats(t);
+    const target = bigMon(g, 'grunt', t.x + 20, t.y);
+    const off = st.aoe * 0.9;
+    const ang = -Math.PI / 2 + (t.id || 0) * 0.37;
+    const side = bigMon(g, 'grunt', target.x + Math.cos(ang) * (off + 20), target.y + Math.sin(ang) * (off + 20));
+    const s0 = side.hp;
+    g.towerAttack(t, st, TOWERS.siege, target);
+    ok('标记集束：主目标被标记 3 秒、全队伤害 +6%', target.markUntil > g.time + 2.9 && Math.abs(target.markBonus - 0.06) < 1e-9);
+    near('标记集束：次级爆炸 30% 伤害', s0 - side.hp, st.dmg * 0.3, 1e-6);
+  }
+  {
+    const g = mk();
+    const t = makeRecipe(g, 'siege', { sniper: 'mark', cannon: 'heavy' });
+    const st = g.towerStats(t);
+    near('标记重炮：爆炸范围 +10%', st.aoe, 45 * 1.3 * 1.1);
+    const target = bigMon(g, 'grunt', t.x + 20, t.y);
+    const outer = bigMon(g, 'grunt', t.x + 65, t.y);
+    const t0 = target.hp, o0 = outer.hp;
+    g.towerAttack(t, st, TOWERS.siege, target);
+    near('标记重炮：中心 +10% 伤害', t0 - target.hp, st.dmg * 1.1, 1e-6);
+    near('标记重炮：边缘正常伤害', o0 - outer.hp, st.dmg, 1e-6);
+    ok('标记重炮：主目标被标记 4 秒、全队伤害 +7%', target.markUntil > g.time + 3.9 && Math.abs(target.markBonus - 0.07) < 1e-9);
+  }
+
+  // —— 4. 超导塔 ——
+  {
+    const g = mk();
+    const t = makeRecipe(g, 'superconductor', { ice: 'frostburst', emp: 'chain' });
+    const st = g.towerStats(t);
+    const a = bigMon(g, 'grunt', t.x + 110, t.y);
+    const b = bigMon(g, 'grunt', a.x + 90, a.y);
+    const c = bigMon(g, 'grunt', b.x + 70, b.y);
+    const b0 = b.hp, c0 = c.hp;
+    g.towerAttack(t, st, TOWERS.superconductor, a);
+    near('连锁霜爆：脉冲后电弧弹射第 1 个目标（45%）', b0 - b.hp, st.dmg * 0.45, 1e-6);
+    near('连锁霜爆：电弧继续弹射第 2 个目标（45%）', c0 - c.hp, st.dmg * 0.45, 1e-6);
+    near('连锁霜爆：弹射目标瘫痪 0.25 秒', b.stunUntil - g.time, 0.25, 1e-6);
+    near('连锁霜爆：被冻结目标挂上 55px 霜爆', a.freezeBurst?.radius, 55);
+    const e = bigMon(g, 'grunt', a.x + 20, a.y + 20);
+    g.triggerFreezeBurst(a);
+    ok('连锁霜爆：冻结结束触发范围减速 25% / 1s', e.slowUntil > g.time && Math.abs(e.slowFactor - 0.25) < 1e-9 && !a.freezeBurst);
+  }
+  {
+    const g = mk();
+    const t = makeRecipe(g, 'superconductor', { ice: 'frostburst', emp: 'overload' });
+    const st = g.towerStats(t);
+    const a = bigMon(g, 'grunt', t.x + 80, t.y);
+    const b = bigMon(g, 'grunt', t.x + 40, t.y);
+    g.applySlow(a, 0.4, 2, 0, {});
+    const a0 = a.hp, b0 = b.hp;
+    g.towerAttack(t, st, TOWERS.superconductor, a);
+    near('过载霜爆：对已控目标伤害 +20%', a0 - a.hp, st.dmg * 1.2, 1e-6);
+    near('过载霜爆：对未控目标正常伤害', b0 - b.hp, st.dmg, 1e-6);
+    ok('过载霜爆：范围内目标被冻结并挂霜爆', a.freezeBurst?.radius === 55 && b.freezeBurst?.radius === 55);
+    const e = bigMon(g, 'grunt', a.x + 15, a.y + 15);
+    g.triggerFreezeBurst(a);
+    near('过载霜爆：冻结结束范围减速 25%', e.slowFactor, 0.25, 1e-9);
+  }
+  {
+    const g = mk();
+    const t = makeRecipe(g, 'superconductor', { ice: 'shatter', emp: 'chain' });
+    const st = g.towerStats(t);
+    const a = bigMon(g, 'grunt', t.x + 90, t.y);
+    const b = bigMon(g, 'grunt', a.x + 90, a.y);
+    const c = bigMon(g, 'grunt', b.x + 70, b.y);
+    g.applySlow(a, 0.4, 2, 0, {});
+    const a0 = a.hp, b0 = b.hp, c0 = c.hp;
+    g.towerAttack(t, st, TOWERS.superconductor, a);
+    near('碎冰链：对已控目标伤害 +25%', a0 - a.hp, st.dmg * 1.25, 1e-6);
+    near('碎冰链：电弧第 1 跳 40% 伤害', b0 - b.hp, st.dmg * 0.4, 1e-6);
+    near('碎冰链：电弧第 2 跳 40% 伤害', c0 - c.hp, st.dmg * 0.4, 1e-6);
+    near('碎冰链：弹射瘫痪 0.25 秒', c.stunUntil - g.time, 0.25, 1e-6);
+    ok('碎冰链：没有霜爆标记', !a.freezeBurst && !b.freezeBurst && !c.freezeBurst);
+  }
+  {
+    const g = mk();
+    const t = makeRecipe(g, 'superconductor', { ice: 'shatter', emp: 'overload' });
+    const st = g.towerStats(t);
+    const a = bigMon(g, 'grunt', t.x + 80, t.y);
+    const b = bigMon(g, 'grunt', t.x + 40, t.y);
+    g.applySlow(a, 0.4, 2, 0, {});
+    const a0 = a.hp, b0 = b.hp;
+    g.towerAttack(t, st, TOWERS.superconductor, a);
+    near('碎冰超载：对已控目标伤害 +30%', a0 - a.hp, st.dmg * 1.3, 1e-6);
+    near('碎冰超载：对未控目标正常伤害', b0 - b.hp, st.dmg, 1e-6);
+    near('碎冰超载：冻结时间 0.5 + 0.15 = 0.65 秒', a.stunUntil - g.time, 0.65, 1e-6);
+    near('碎冰超载：冻结时间加成作用于脉冲内全部目标', b.stunUntil - g.time, 0.65, 1e-6);
+    ok('碎冰超载：没有霜爆标记', !a.freezeBurst && !b.freezeBurst);
+  }
+
+  // —— 5. 磁暴陷阱 ——
+  {
+    const mkTrapMob = (g, t, frac, dx, dy) => {
+      const m = g.spawnMonster('grunt', 0, 1, 0);
+      m.dist = g.map.lanes[0].pathLen * frac;
+      m.x = t.x + dx;
+      m.y = t.y + dy;
+      m.hp = m.maxHp = 1e6;
+      m.speed = 0;
+      m.warpImmuneUntil = 0;
+      return m;
+    };
+    const basePush = 0.12 * (1 + 0.15 * 2);
+    const baseRecharge = 15 * 0.75;
+    {
+      const g = mk();
+      const t = makeRecipe(g, 'magtrap', { trap: 'farpush', emp: 'chain' });
+      const st = g.towerStats(t);
+      near('连锁远送：推回距离 +10%', st.push, basePush * 1.1, 1e-9);
+      near('连锁远送：充能时间保持 11.25 秒', st.recharge, baseRecharge, 1e-9);
+      const m1 = mkTrapMob(g, t, 0.55, 10, 0);
+      const m2 = mkTrapMob(g, t, 0.5, 10, 0);
+      const u1 = mkTrapMob(g, t, 0.1, 15, 5);
+      const u2 = mkTrapMob(g, t, 0.08, 25, -5);
+      const d1 = m1.dist, d2 = m2.dist;
+      const u10 = u1.hp, u20 = u2.hp;
+      ok('连锁远送：fireTrap 发动', g.fireTrap(t, st) === true);
+      near('连锁远送：被推回目标移动路径比例', d1 - m1.dist, g.map.lanes[0].pathLen * st.push, 1e-3);
+      near('连锁远送：推回目标瘫痪 1 秒', m1.stunUntil - g.time, 1, 1e-6);
+      near('连锁远送：未推回目标吃 16 魔法伤害', u10 - u1.hp, 16, 1e-6);
+      near('连锁远送：第 2 个未推回目标同样吃 16', u20 - u2.hp, 16, 1e-6);
+      near('连锁远送：电弧瘫痪 0.3 秒', u1.stunUntil - g.time, 0.3, 1e-6);
+    }
+    {
+      const g = mk();
+      const t = makeRecipe(g, 'magtrap', { trap: 'farpush', emp: 'overload' });
+      const st = g.towerStats(t);
+      near('过载远送：推回距离 +12%', st.push, basePush * 1.12, 1e-9);
+      const m1 = mkTrapMob(g, t, 0.55, 10, 0);
+      const m2 = mkTrapMob(g, t, 0.5, 10, 0);
+      g.applySlow(m1, 0.4, 2, 0, {});
+      ok('过载远送：fireTrap 发动', g.fireTrap(t, st) === true);
+      near('过载远送：推回前已被控的目标瘫痪 1.7 秒', m1.stunUntil - g.time, 1.7, 1e-6);
+      near('过载远送：推回前未被控的目标仍为 1 秒', m2.stunUntil - g.time, 1, 1e-6);
+    }
+    {
+      const g = mk();
+      const t = makeRecipe(g, 'magtrap', { trap: 'recycle', emp: 'chain' });
+      const st = g.towerStats(t);
+      near('回充连锁：充能 -12%', st.recharge, baseRecharge * 0.88, 1e-9);
+      near('回充连锁：推回距离保持基础', st.push, basePush, 1e-9);
+      const m1 = mkTrapMob(g, t, 0.55, 10, 0);
+      const m2 = mkTrapMob(g, t, 0.5, 10, 0);
+      const u1 = mkTrapMob(g, t, 0.1, 15, 5);
+      const u2 = mkTrapMob(g, t, 0.08, 25, -5);
+      const u10 = u1.hp, u20 = u2.hp;
+      ok('回充连锁：fireTrap 发动', g.fireTrap(t, st) === true);
+      near('回充连锁：电弧第 1 个目标 14 伤害', u10 - u1.hp, 14, 1e-6);
+      near('回充连锁：电弧第 2 个目标 14 伤害', u20 - u2.hp, 14, 1e-6);
+      near('回充连锁：电弧瘫痪 0.3 秒', u2.stunUntil - g.time, 0.3, 1e-6);
+      near('回充连锁：推回目标瘫痪 1 秒', m1.stunUntil - g.time, 1, 1e-6);
+    }
+    {
+      const g = mk();
+      const t = makeRecipe(g, 'magtrap', { trap: 'recycle', emp: 'overload' });
+      const st = g.towerStats(t);
+      near('回充过载：充能 -15%', st.recharge, baseRecharge * 0.85, 1e-9);
+      const m1 = mkTrapMob(g, t, 0.55, 10, 0);
+      const m2 = mkTrapMob(g, t, 0.5, 10, 0);
+      ok('回充过载：fireTrap 发动', g.fireTrap(t, st) === true);
+      near('回充过载：被推回的敌人瘫痪 +0.45 秒', m1.stunUntil - g.time, 1.45, 1e-6);
+      near('回充过载：第 2 个目标同样 1.45 秒', m2.stunUntil - g.time, 1.45, 1e-6);
+    }
   }
 }
 

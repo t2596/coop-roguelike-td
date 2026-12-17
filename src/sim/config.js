@@ -935,6 +935,131 @@ export const TOWER_BRANCHES = {
 };
 
 /**
+ * 配方塔专精变种（0.52.0 · §4.8.9）：5 张普通配方各 4 个变种（源 A 分支 × 源 B 分支）。
+ *
+ * - key = 按 `TOWERS[recipe].sources` 的规范顺序，把两个源塔的 `branch` 用 `+` 连接。
+ *   例如霜矢塔 sources = ['arrow','ice'] → `volley+frostburst` / `volley+shatter` /
+ *   `pierce+frostburst` / `pierce+shatter`（与融合时谁当目标无关，按源塔类型归一化）。
+ * - **只有两座源塔都已选专精且各自 P≥3** 才形成变种；否则结果 `recipeVariant=null`（经典配方塔）。
+ * - 变种不新增塔 id / 精灵：仍是原配方 `type`，叠加在经典配方塔（含旧固定 T3）之上，新增 1–2 条配方化效果。
+ * - 增幅形态（`amplifier`）不在表里，保持经典，不参与变种。
+ * - 数值首版，对每个变种用 `balance.mjs --recipe <type> --variant <key>` 扫参。
+ */
+export const RECIPE_VARIANTS = {
+  frostarrow: {
+    'volley+frostburst': {
+      id: 'volley+frostburst', name: '霜爆连珠',
+      desc: '每第 4 次攻击追加 1 支 40% 霜箭，并在主目标 65px 内造成 20% / 1s 减速',
+      extraEvery: 4, extraMul: 0.4, burstRadius: 65, burstSlow: 0.2, burstDur: 1,
+    },
+    'volley+shatter': {
+      id: 'volley+shatter', name: '冰棱连射',
+      desc: '每第 4 次攻击追加 1 支 40% 冰箭；对已减速 / 冻结目标伤害 +15%',
+      extraEvery: 4, extraMul: 0.4, controlledMul: 1.15,
+    },
+    'pierce+frostburst': {
+      id: 'pierce+frostburst', name: '穿甲霜爆',
+      desc: '无视 25% 护甲；命中时 12% 几率冻结目标 0.6s，并在其 55px 内造成 18% / 0.8s 减速',
+      armorPen: 0.25, freezeChance: 0.12, freezeDur: 0.6, burstRadius: 55, burstSlow: 0.18, burstDur: 0.8,
+    },
+    'pierce+shatter': {
+      id: 'pierce+shatter', name: '碎冰穿甲',
+      desc: '无视 35% 护甲；对已减速 / 冻结目标伤害 +25%',
+      armorPen: 0.35, controlledMul: 1.25,
+    },
+  },
+  plaguecannon: {
+    'cluster+spread': {
+      id: 'cluster+spread', name: '集束瘟疫',
+      desc: '爆炸分裂 2 个 35% 伤害、55% 半径的次级毒爆；毒达到 3 层后，击杀时向 80px 内 1 个敌人扩散 2 层',
+      shards: 2, shardDmg: 0.35, shardRadius: 0.55, shardOffset: 0.9,
+      spreadThreshold: 3, spreadRadius: 80, spreadLayers: 2,
+    },
+    'cluster+corrode': {
+      id: 'cluster+corrode', name: '腐蚀集束',
+      desc: '爆炸分裂 2 个 30% 伤害、55% 半径的次级毒爆；每层毒使目标护甲 -4%（Boss / 精英减半）',
+      shards: 2, shardDmg: 0.3, shardRadius: 0.55, shardOffset: 0.9, corrodePerStack: 0.04,
+    },
+    'heavy+spread': {
+      id: 'heavy+spread', name: '重疫扩散',
+      desc: '爆炸范围 +10%，中心区域伤害 +15%；毒达到 3 层后，击杀时向 80px 内 1 个敌人扩散 2 层',
+      aoeMul: 1.1, centerMul: 1.15, centerRadius: 0.4, spreadThreshold: 3, spreadRadius: 80, spreadLayers: 2,
+    },
+    'heavy+corrode': {
+      id: 'heavy+corrode', name: '重炮蚀甲',
+      desc: '爆炸范围 +15%，中心区域伤害 +18%；每层毒使目标护甲 -5%（Boss / 精英减半）',
+      aoeMul: 1.15, centerMul: 1.18, centerRadius: 0.4, corrodePerStack: 0.05,
+    },
+  },
+  siege: {
+    'execute+cluster': {
+      id: 'execute+cluster', name: '处决集束',
+      desc: '对生命低于 25% 的目标伤害 ×1.35；爆炸分裂 2 个 35% 伤害、50% 半径的次级爆炸',
+      executeThreshold: 0.25, executeMul: 1.35, shards: 2, shardDmg: 0.35, shardRadius: 0.5, shardOffset: 0.9,
+    },
+    'execute+heavy': {
+      id: 'execute+heavy', name: '处决重炮',
+      desc: '对生命低于 25% 的目标伤害 ×1.45；主爆炸中心区域伤害 +15%',
+      executeThreshold: 0.25, executeMul: 1.45, centerMul: 1.15, centerRadius: 0.4,
+    },
+    'mark+cluster': {
+      id: 'mark+cluster', name: '标记集束',
+      desc: '主目标被标记 3 秒（全队伤害 +6%）；爆炸分裂 2 个 30% 伤害、50% 半径的次级爆炸',
+      markDur: 3, markBonus: 0.06, shards: 2, shardDmg: 0.3, shardRadius: 0.5, shardOffset: 0.9,
+    },
+    'mark+heavy': {
+      id: 'mark+heavy', name: '标记重炮',
+      desc: '主目标被标记 4 秒（全队伤害 +7%）；爆炸范围 +10%，中心区域伤害 +10%',
+      markDur: 4, markBonus: 0.07, aoeMul: 1.1, centerMul: 1.1, centerRadius: 0.4,
+    },
+  },
+  superconductor: {
+    'frostburst+chain': {
+      id: 'frostburst+chain', name: '连锁霜爆',
+      desc: '脉冲后电弧弹射 2 个目标（45% 伤害并瘫痪 0.25s）；被冻结目标死亡或解冻时，对 55px 内敌人造成 25% / 1s 减速',
+      chainExtra: 2, chainMul: 0.45, chainStun: 0.25, chainJumpR: 110, burstRadius: 55, burstSlow: 0.25, burstDur: 1,
+    },
+    'frostburst+overload': {
+      id: 'frostburst+overload', name: '过载霜爆',
+      desc: '对已减速 / 冻结 / 瘫痪目标伤害 +20%；冻结结束时对 55px 内敌人造成 25% / 1s 减速',
+      controlledMul: 1.2, burstRadius: 55, burstSlow: 0.25, burstDur: 1,
+    },
+    'shatter+chain': {
+      id: 'shatter+chain', name: '碎冰链',
+      desc: '对已减速 / 冻结 / 瘫痪目标伤害 +25%；脉冲后电弧弹射 2 个目标（40% 伤害并瘫痪 0.25s）',
+      controlledMul: 1.25, chainExtra: 2, chainMul: 0.4, chainStun: 0.25, chainJumpR: 110,
+    },
+    'shatter+overload': {
+      id: 'shatter+overload', name: '碎冰超载',
+      desc: '对已减速 / 冻结 / 瘫痪目标伤害 +30%；脉冲冻结时间 +0.15s',
+      controlledMul: 1.3, freezeBonus: 0.15,
+    },
+  },
+  magtrap: {
+    'farpush+chain': {
+      id: 'farpush+chain', name: '连锁远送',
+      desc: '推回距离 +10%；推回后电弧弹射最多 2 个附近敌人（16 魔法伤害并瘫痪 0.3s）',
+      pushMul: 1.1, chainExtra: 2, chainDmg: 16, chainStun: 0.3, chainJumpR: 120,
+    },
+    'farpush+overload': {
+      id: 'farpush+overload', name: '过载远送',
+      desc: '推回距离 +12%；若目标在推回前已处于被控状态，瘫痪时间额外 +0.7s',
+      pushMul: 1.12, overloadBonusStun: 0.7,
+    },
+    'recycle+chain': {
+      id: 'recycle+chain', name: '回充连锁',
+      desc: '充能时间 -12%；推回后电弧弹射最多 2 个附近敌人（14 魔法伤害并瘫痪 0.3s）',
+      rechargeMul: 0.88, chainExtra: 2, chainDmg: 14, chainStun: 0.3, chainJumpR: 120,
+    },
+    'recycle+overload': {
+      id: 'recycle+overload', name: '回充过载',
+      desc: '充能时间 -15%；被推回的敌人瘫痪时间 +0.45s',
+      rechargeMul: 0.85, pushStunBonus: 0.45,
+    },
+  },
+};
+
+/**
  * 塔卡的「工程折扣」（0.21.0）：每抽到一张塔防强化卡，建塔与升级费用 ×0.985。
  *
  * 为什么需要它：0.20.0 的基线里**纯塔防流是最弱的（39.0%）**，而且它的问题和经济流正好相反——

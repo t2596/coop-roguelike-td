@@ -1808,6 +1808,32 @@ async function main() {
       check('专精面板环节无控制台报错', errors.length === 0, errors.slice(0, 3).join(' | '));
     }
 
+    // ── 配方塔变种（0.52.0 · §4.8.9）：真实 Hud 展示源专精组合名称与效果 ──
+    console.log('\n[16d] HUD 配方塔变种：名称 / 效果 / 390px 面板');
+    {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+      await cdp.send('Page.navigate', { url: `${BASE}/tools/hud-harness.html` });
+      await sleep(900);
+      await cdp.eval(`window.__hudHarness.showVariant(); document.getElementById('sec-context').scrollIntoView({ block: 'start' }); window.scrollBy(0, -8);`);
+      await sleep(280);
+      const variantText = await cdp.text('#sec-context');
+      check('变种面板标题显示配方名 + 变种名（霜矢塔 · 霜爆连珠）', variantText.includes('霜矢塔 · 霜爆连珠'), variantText.slice(0, 120));
+      check('变种面板列出「配方变种」效果与描述', variantText.includes('配方变种') && variantText.includes('40% 霜箭') && variantText.includes('20% / 1s 减速'), variantText.slice(0, 220));
+      check('变种面板仍显示经典固定 3 级质变作为基线', variantText.includes('3 级质变') && variantText.includes('减速上限 30% → 50%'), variantText.slice(0, 220));
+      check('变种塔不出现专精二选一按钮', (await cdp.count('#sec-context [data-act="pickBranch"]')) === 0, String(await cdp.count('#sec-context [data-act="pickBranch"]')));
+      check(
+        '390px 宽度下变种面板不溢出',
+        await cdp.eval(`(() => {
+          const r = document.getElementById('sec-context').getBoundingClientRect();
+          return r.left >= -1 && r.right <= innerWidth + 1 && r.height > 0;
+        })()`),
+      );
+      await cdp.shot('11-recipe-variant-mobile');
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+      await sleep(200);
+      check('配方变种面板环节无控制台报错', errors.length === 0, errors.slice(0, 3).join(' | '));
+    }
+
     // ═══════════════ 第三部分：局外成长的「结算 → 存档」闭环 ═══════════════
     //
     // 前面 [1b] 只验证了「读档 → 购买 → 开局加成」。这一节验证反方向：

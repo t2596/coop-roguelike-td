@@ -16,10 +16,12 @@
 //   node tools/balance.mjs --coop 2 --map coop3                # 2 个人守三路大图（更难）
 //   node tools/balance.mjs --map serpent   # 换地图（standard / serpent / crossroads / gauntlet）
 //   node tools/balance.mjs --only balanced --runs 150   # 只跑一个策略（调地图几何时快 6 倍）
+//   node tools/balance.mjs --only balanced --runs 100 --recipe frostarrow --variant volley+frostburst
+//        # 0.52.0 强制配方变种扫描（--variant classic 对照；只支持单机；默认 --fuse off）
 
 import { Game } from '../src/sim/game.js';
 import { CARD_BY_ID, SYNERGIES } from '../src/sim/cards.js';
-import { TOWERS, TAGS, COOP, SHOP_ITEMS, HEROES, HERO_ORDER, TOWER_UNLOCK, MAX_TOWER_LEVEL, TOWER_TIER_MAX, FUSE_TIER, FUSE_TIER_MAX, EXAMS, EXAM_ORDER, ALL_BOSSES, MONSTERS, WAVES, ACTS, TOWER_BRANCHES } from '../src/sim/config.js';
+import { TOWERS, TAGS, COOP, SHOP_ITEMS, HEROES, HERO_ORDER, TOWER_UNLOCK, MAX_TOWER_LEVEL, TOWER_TIER_MAX, FUSE_TIER, FUSE_TIER_MAX, EXAMS, EXAM_ORDER, ALL_BOSSES, MONSTERS, WAVES, ACTS, TOWER_BRANCHES, RECIPE_VARIANTS } from '../src/sim/config.js';
 import { MAP_DEFS, COOP_GEO_HP } from '../src/sim/map.js';
 
 const args = process.argv.slice(2);
@@ -74,6 +76,39 @@ const UNLOCK = String(arg('unlock', '')).split(',').filter(Boolean);
  * off 只用于量化「未选 / 选错专精损失多少」，不能当作默认基线。
  */
 const BRANCH_MODE = String(arg('branch', 'A'));
+
+/**
+ * 配方塔变种强制入口（0.52.0 · §4.8.9）：
+ *   --recipe <frostarrow|plaguecannon|siege|superconductor|magtrap>
+ *   --variant <volley+frostburst|...|classic|auto>
+ * 默认（不给 --variant）= 按当前 --branch 模式给源塔选专精；classic = 源塔不选专精（经典配方塔）。
+ * 仅单机：AI 会自动解锁需要的源塔、升级到 P3，凑齐同等级的一对源塔后配方融合。
+ */
+const RECIPE_TYPE = arg('recipe', null);
+const RECIPE_VARIANT = arg('variant', null);
+let RECIPE_BRANCH_OVERRIDES = {};
+let RECIPE_SKIP_TYPES = new Set();
+if (RECIPE_TYPE) {
+  if (COOP_N) throw new Error('--recipe 强制配方融合目前只支持单机（不要同时传 --coop）');
+  if (!RECIPE_VARIANTS[RECIPE_TYPE]) {
+    throw new Error(`--recipe 只能是 ${Object.keys(RECIPE_VARIANTS).join(' / ')}，收到 ${RECIPE_TYPE}`);
+  }
+  const sources = TOWERS[RECIPE_TYPE].sources;
+  if (RECIPE_VARIANT === 'classic') {
+    RECIPE_SKIP_TYPES = new Set(sources);
+  } else if (RECIPE_VARIANT && RECIPE_VARIANT !== 'auto') {
+    if (!RECIPE_VARIANTS[RECIPE_TYPE][RECIPE_VARIANT]) {
+      throw new Error(`--variant 对 ${RECIPE_TYPE} 只能是 ${Object.keys(RECIPE_VARIANTS[RECIPE_TYPE]).join(' / ')} / classic / auto，收到 ${RECIPE_VARIANT}`);
+    }
+    const branches = RECIPE_VARIANT.split('+');
+    sources.forEach((type, i) => {
+      if (!TOWER_BRANCHES[type]?.[branches[i]]) {
+        throw new Error(`--variant ${RECIPE_VARIANT} 与 ${RECIPE_TYPE} 的源塔顺序 ${sources.join('+')} 不匹配`);
+      }
+      RECIPE_BRANCH_OVERRIDES[type] = branches[i];
+    });
+  }
+}
 
 /**
  * AI 是否逛商店。默认开——商店是阶段四的核心系统，AI 不用它就等于没验证过。
@@ -218,7 +253,7 @@ if (EXAM_ID && !EXAMS[EXAM_ID]) {
   throw new Error(`--exam 只能是 ${EXAM_ORDER.join(' / ')}，收到 ${EXAM_ID}`);
 }
 
-const FUSE_MODE = arg('fuse', 'late');
+const FUSE_MODE = arg('fuse', RECIPE_TYPE ? 'off' : 'late');
 if (!['off', 'late', 'greedy'].includes(FUSE_MODE)) {
   throw new Error(`--fuse 只能是 off / late / greedy，收到 ${FUSE_MODE}`);
 }
@@ -267,7 +302,6 @@ function greedyFuse(game, pid = 0) {
  * A = 每塔第一项，B = 第二项，smart = 按本波考题挑（没有就退回 A）；off 仅作对照。
  */
 function aiPickBranches(game, pid = game.viewPid) {
-  if (BRANCH_MODE === 'off') return;
   const exam = game.examFor ? game.examFor(game.wave) : null;
   const examId = exam?.id || '';
   const smartMap = {
@@ -280,16 +314,33 @@ function aiPickBranches(game, pid = game.viewPid) {
   };
   for (const t of game.towers) {
     if (t.owner !== pid || t.branch != null || !game.towerHasBranches(t)) continue;
+    if (RECIPE_TYPE && RECIPE_SKIP_TYPES.has(t.type)) continue;
     if (game.towerTier(t) < FUSE_TIER.lv3) continue;
     const cfg = TOWER_BRANCHES[t.type];
     if (!cfg) continue;
     const keys = Object.keys(cfg);
-    let want = BRANCH_MODE === 'B' ? keys[1] : keys[0];
-    if (BRANCH_MODE === 'smart') {
+    const override = RECIPE_TYPE ? RECIPE_BRANCH_OVERRIDES[t.type] : null;
+    if (BRANCH_MODE === 'off' && !override) continue;
+    let want = override || (BRANCH_MODE === 'B' ? keys[1] : keys[0]);
+    if (!override && BRANCH_MODE === 'smart') {
       const smart = smartMap[examId]?.[t.type];
       if (smart && cfg[smart]) want = smart;
     }
     game.pickBranch(t.id, want, pid);
+  }
+}
+
+/** 强制配方融合（0.52.0 · §4.8.9）：凑齐一对 P≥3 且同等级的源塔后融合一次；变种由源专精自动决定 */
+function aiForceRecipe(game, pid = 0) {
+  if (!RECIPE_TYPE) return;
+  if (game.towers.some((t) => t.owner === pid && t.type === RECIPE_TYPE)) return;
+  const [aType, bType] = TOWERS[RECIPE_TYPE].sources;
+  const own = game.towers.filter((t) => t.owner === pid && !t.crafted);
+  const as = own.filter((t) => t.type === aType && game.towerTier(t) >= FUSE_TIER.lv3);
+  const bs = own.filter((t) => t.type === bType && game.towerTier(t) >= FUSE_TIER.lv3);
+  for (const a of as) {
+    const b = bs.find((x) => x.level === a.level);
+    if (b && game.fuse(a.id, b.id, pid).ok) return;
   }
 }
 
@@ -356,6 +407,7 @@ function aiPrep(game, strategy = 'balanced') {
   }
 
   aiPickBranches(game, game.viewPid);
+  aiForceRecipe(game, game.viewPid);
   aiShop(game, strategy);
 }
 
@@ -636,6 +688,13 @@ function runOne(seed, strategy) {
     const cardId = TOWER_UNLOCK[tower];
     if (!cardId) throw new Error(`--unlock 里有未知塔：${tower}`);
     game.owned[cardId] = 1;
+  }
+  /** 强制配方融合（0.52.0）：自动解锁需要的源塔（狙击 / 电磁 / 陷阱），不改变金币与卡牌 */
+  if (RECIPE_TYPE) {
+    for (const srcType of TOWERS[RECIPE_TYPE].sources) {
+      const cardId = TOWER_UNLOCK[srcType];
+      if (cardId) game.owned[cardId] = 1;
+    }
   }
   // --grant：开局直接发牌（验收单卡强度用，不影响默认基线）
   // 走 applyCardTo 而不是 c.apply()：塔卡的「建设经费」是在 applyCardTo 里统一发的（0.21.0），

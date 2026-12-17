@@ -36,8 +36,8 @@
  *   前两个给「出场缩放」「召唤前的卵囊发光」用，后一个给「瞬移前的塌缩预告」用。
  *   都是纯表现/预告字段，服务端仍是唯一权威，客户端只读。
  */
-/** v16（0.51.0）：塔快照新增 branch / recipeSources；新增 pickBranch 指令（专精分支） */
-export const PROTOCOL_VERSION = 16;
+/** v17（0.52.0）：塔快照新增 recipeVariant（配方塔变种）；协议随 0.51.0 的 v16 连续升级 */
+export const PROTOCOL_VERSION = 17;
 
 /** 服务器逻辑帧率（tick/s），与 sim 的 DT 对应 */
 export const TICK_RATE = 20;
@@ -154,6 +154,8 @@ function packTower(t) {
     branch: t.branch || null,
     /** 配方融合时快照的两座源塔（等级 / 融合层数 / 原专精），供拆解还原 */
     recipeSources: t.recipeSources || null,
+    /** 配方塔专精变种 key（0.52.0）：null = 经典配方塔 / 未形成变种 */
+    recipeVariant: t.recipeVariant || null,
     /** 跨人融合的队友（0.49.7）：客户端重算塔属性时要合并两人的塔卡 */
     crossFrom: t.crossFrom ?? null,
     /** 增幅形态盯住的那座塔（0.42.0） */

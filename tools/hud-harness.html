@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>HUD 测试台 · 遗物 / 重铸 / Boss 掉落 / 专精分支（0.51.0）</title>
+<title>HUD 测试台 · 遗物 / 重铸 / Boss 掉落 / 专精分支 / 配方变种（0.52.0）</title>
 <style>
   /* 开发工具页：不加载 style.css（它假设了主界面的布局），只保证按钮可见、可点、不互相遮挡 */
   html, body { margin: 0; background: #f4f2ec; color: #2c2c2a;
@@ -118,12 +118,27 @@ game.build(0, 'arrow');
 const branchTower = game.towerAtSlot(0);
 game.upgrade(branchTower.id, 0);
 game.upgrade(branchTower.id, 0);
+// 场景五：配方塔变种（P3 箭塔[volley] + P3 冰塔[frostburst] → 霜矢塔·霜爆连珠）
+game.build(1, 'ice');
+game.build(2, 'arrow');
+const vIce = game.towerAtSlot(1);
+const vArrow = game.towerAtSlot(2);
+for (const t of [vIce, vArrow]) { game.upgrade(t.id, 0); game.upgrade(t.id, 0); }
+game.pickBranch(vIce.id, 'frostburst', 0);
+game.pickBranch(vArrow.id, 'volley', 0);
+game.fuse(vArrow.id, vIce.id, 0);
+const variantTower = game.towerAtSlot(2);
 hud.sel = { slot: -1, towerId: branchTower.id };
 
 render();
 
+function showVariant() {
+  hud.sel = { slot: -1, towerId: variantTower.id };
+  render();
+}
+
 // 给 e2e 读状态用（开发工具页自己的全局；主页面没有这个）
-window.__hudHarness = { game, hud, render, boss, branchTower };
+window.__hudHarness = { game, hud, render, boss, branchTower, variantTower, showVariant };
 </script>
 </body>
 </html>
