@@ -22,7 +22,7 @@ import {
   emptyProfile, loadProfile, saveProfile, normalizeProfile,
   stardustFor, metaBonuses, nextPrice, buyUnlock, applyRun,
 } from '../src/meta/profile.js';
-import { createMap, MAP_DEFS, MAP_ORDER, coopMapDef } from '../src/sim/map.js';
+import { createMap, MAP_DEFS, MAP_ORDER, COOP_MAP_ORDER, coopMapDef } from '../src/sim/map.js';
 import { SPRITES } from '../src/render/art.js';
 import { COMMANDS, PROTOCOL_VERSION, buildSnapshot, applySnapshot } from '../src/net/protocol.js';
 
@@ -1725,6 +1725,12 @@ section('地图（数据驱动，CHANGELOG 0.5.0）');
   // —— 多地图（0.13.0）：每张可选地图都要过同一套几何体检 ——
   ok('可选地图顺序：标准 → 蛇径 → 交叉口 → 隘口 → 沼泽 → 迷雾 → 传送门', MAP_ORDER.join(',') === 'standard,serpent,crossroads,gauntlet,swamp,fog,portal', MAP_ORDER.join(','));
   ok('MAP_ORDER 只列可选地图（plus 是模式专用，不算）', MAP_ORDER.length === Object.keys(MAP_DEFS).length - 1 && !MAP_ORDER.includes('plus'));
+  ok(
+    '联机房间可选全部单路规则图 + 3 张多路大图（0.50.1）',
+    COOP_MAP_ORDER.length === MAP_ORDER.length + 3 && MAP_ORDER.every((id) => COOP_MAP_ORDER.includes(id)) &&
+      ['coop2', 'coop3', 'coop4'].every((id) => COOP_MAP_ORDER.includes(id)),
+    COOP_MAP_ORDER.join(','),
+  );
   ok('Plus 有专用「两路合流」地图', !!MAP_DEFS.plus && MAP_DEFS.plus.lanes.length === 2);
   ok('每张可选地图都有名字 / 难度 / 一句话卖点', MAP_ORDER.every((id) => {
     const d = MAP_DEFS[id];
@@ -3384,6 +3390,15 @@ section('无尽模式（0.16.0）');
   ok('第 15 波补了 Boss', bossCount(15) === 1, String(bossCount(15)));
   ok('第 25 波有 2 个 Boss（越往后越多）', bossCount(25) === 2, String(bossCount(25)));
   ok('第 20 波是终局 Boss 波（1 只）', bossCount(20) === 1, String(bossCount(20)));
+  {
+    const w20 = std.waveGroups(20);
+    const mobs20 = w20.filter((x) => !MONSTERS[x.type].boss);
+    const boss20 = w20.find((x) => MONSTERS[x.type].boss);
+    const mobCount = mobs20.reduce((a, x) => a + x.count, 0);
+    const lastMobSpawn = Math.max(...mobs20.map((x) => (x.delay || 0) + Math.max(0, x.count - 1) * (x.interval || 0)));
+    ok('第 20 波 Boss 前有 7 类小怪（共 52 只）', mobs20.length === 7 && mobCount === 52, `${mobs20.length} 类 / ${mobCount} 只`);
+    ok('第 20 波 Boss 在小怪全部出完后才登场', boss20.delay === 14 && boss20.delay > lastMobSpawn, `boss ${boss20.delay}s / 最后小怪 ${lastMobSpawn.toFixed(2)}s`);
+  }
   ok('第 30 波有 3 个 Boss', bossCount(30) === 3, String(bossCount(30)));
   ok('非 5 的倍数不额外加 Boss', bossCount(11) === 0 && bossCount(12) === 0 && bossCount(13) === 0);
   ok('无尽模式所有波次引用的怪物都存在', [11, 15, 20, 25, 33].every((n) => g.waveGroups(n).every((x) => MONSTERS[x.type])));

@@ -508,9 +508,19 @@ export class Renderer {
           this.starBurst(e.x, e.y, 4, '#FFF1C9');
           break;
         case 'upgrade':
-          this.ring(e.x, e.y, 10, 38, '#C99A2E', 3, 0.45);
-          this.flash(e.x, e.y, 26, '#FFF1C9', 0.16);
-          this.starBurst(e.x, e.y, 7, '#FAC775');
+          {
+            const lv = Math.max(1, e.level || 2);
+            const high = lv >= 4;
+            const tier = Math.max(0, lv - 4);
+            this.ring(e.x, e.y, 10, high ? 58 + tier * 8 : 38, '#C99A2E', high ? 3.6 : 3, high ? 0.62 : 0.45);
+            this.flash(e.x, e.y, high ? 38 + tier * 6 : 26, '#FFF1C9', high ? 0.24 : 0.16);
+            this.starBurst(e.x, e.y, high ? 12 + tier * 3 : 7, '#FAC775');
+            if (high) {
+              this.ring(e.x, e.y, 6, 78 + tier * 10, '#FFF3D0', 2, 0.72, 0.06);
+              this.sparks(e.x, e.y, 8 + tier * 3, '#FFF3D0', 180, 2.2, 0.5);
+              this.text(e.x, e.y - 44, `Lv${lv}`, '#854F0B', 1.0, 14 + tier * 2);
+            }
+          }
           break;
         case 'sell':
           this.smoke(e.x, e.y + 6, 5, 'rgba(180,170,150,0.55)', 30, 6, 0.5);
@@ -523,12 +533,20 @@ export class Renderer {
           break;
         case 'fuse':
           // 融合（0.33.0）：材料塔沿一道金色光弧被吸进结果塔，然后合一。
-          this.add({ kind: 'warp', x1: e.x2, y1: e.y2, x2: e.x, y2: e.y, dur: 0.45, color: '#FAC775' });
-          this.ring(e.x2, e.y2, 15, 4, '#FAC775', 2.6, 0.36);
-          this.sparks(e.x2, e.y2, 5, '#FFF1C9', 110, 2, 0.3);
-          this.ring(e.x, e.y, 10, 50, '#FFF1C9', 3, 0.5);
-          this.flash(e.x, e.y, 30, '#FFF1C9', 0.2);
-          this.starBurst(e.x, e.y, 9, '#FAC775');
+          {
+            const high = (e.tier || 0) >= 4 || (e.level || 1) >= 4;
+            this.add({ kind: 'warp', x1: e.x2, y1: e.y2, x2: e.x, y2: e.y, dur: 0.45, color: '#FAC775' });
+            this.ring(e.x2, e.y2, 15, 4, '#FAC775', 2.6, 0.36);
+            this.sparks(e.x2, e.y2, 5, '#FFF1C9', 110, 2, 0.3);
+            this.ring(e.x, e.y, 10, high ? 68 : 50, '#FFF1C9', high ? 3.6 : 3, high ? 0.65 : 0.5);
+            this.flash(e.x, e.y, high ? 42 : 30, '#FFF1C9', high ? 0.26 : 0.2);
+            this.starBurst(e.x, e.y, high ? 14 : 9, '#FAC775');
+            if (high) {
+              this.ring(e.x, e.y, 5, 90, '#FFF3D0', 2.2, 0.8, 0.08);
+              this.sparks(e.x, e.y, 10, '#FFF3D0', 190, 2.3, 0.55);
+              this.text(e.x, e.y - 44, `Lv${e.level || 1}`, '#854F0B', 1.0, 15);
+            }
+          }
           break;
         case 'move':
           this.ring(e.x, e.y, 10, 32, '#1D9E75', 2, 0.4);
@@ -1796,6 +1814,82 @@ export class Renderer {
     ctx.setLineDash([]);
   }
 
+  /**
+   * 0.50.1：高级塔（Lv4 / Lv5 / Lv6）的常驻光环与环绕光点。
+   * 4 级一圈金色光环；5 级双环 + 十字星点；6 级双环 + 旋转八芒星 + 8 颗光点。
+   * 纯表现层（不碰 sim），被压制时变暗；让「升级了」在地图上不用看数字也能一眼认出。
+   */
+  drawTowerAura(ctx, t, x, y, now, stunned = false) {
+    const lv = Math.min(6, t.level || 1);
+    if (lv < 4) return;
+    const tier = lv - 3;
+    const phase = now * 1.5 + (t.id || 0) * 1.37;
+    const pulse = 0.5 + 0.5 * Math.sin(phase * 2.2);
+    const rgb = lv === 6 ? '255,243,208' : lv === 5 ? '255,225,170' : '250,199,117';
+    const alpha = (stunned ? 0.42 : 1) * (0.78 + tier * 0.08);
+    const glowR = 20 + tier * 5 + pulse * 3;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const glow = ctx.createRadialGradient(x, y, 3, x, y, glowR);
+    glow.addColorStop(0, `rgba(${rgb},${(0.13 * alpha).toFixed(3)})`);
+    glow.addColorStop(0.5, `rgba(${rgb},${(0.065 * alpha).toFixed(3)})`);
+    glow.addColorStop(1, `rgba(${rgb},0)`);
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(x, y, glowR, 0, TAU);
+    ctx.fill();
+
+    const r1 = 19 + tier * 2.2 + pulse * 1.5;
+    ctx.strokeStyle = `rgba(${rgb},${((0.38 + pulse * 0.28) * alpha).toFixed(3)})`;
+    ctx.lineWidth = 1.2 + tier * 0.35;
+    ctx.beginPath();
+    ctx.arc(x, y, r1, 0, TAU);
+    ctx.stroke();
+    if (lv >= 5) {
+      ctx.strokeStyle = `rgba(255,243,208,${((0.22 + pulse * 0.22) * alpha).toFixed(3)})`;
+      ctx.lineWidth = lv === 6 ? 1.5 : 1.1;
+      ctx.beginPath();
+      ctx.arc(x, y, r1 + 5, 0, TAU);
+      ctx.stroke();
+    }
+    if (lv === 6) {
+      ctx.strokeStyle = `rgba(255,243,208,${((0.35 + pulse * 0.28) * alpha).toFixed(3)})`;
+      ctx.lineWidth = 1.7;
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = now * 0.8 + (i * TAU) / 8 + (t.id || 0) * 0.4;
+        ctx.moveTo(x + Math.cos(a) * (r1 + 4), y + Math.sin(a) * (r1 + 4));
+        ctx.lineTo(x + Math.cos(a) * (r1 + 11 + pulse * 3), y + Math.sin(a) * (r1 + 11 + pulse * 3));
+      }
+      ctx.stroke();
+    }
+
+    const orbs = lv === 4 ? 4 : lv === 5 ? 6 : 8;
+    const orbitR = r1 + 6;
+    for (let i = 0; i < orbs; i++) {
+      const a = now * (0.65 + tier * 0.16) + (i * TAU) / orbs + (t.id || 0) * 0.9;
+      const ox = x + Math.cos(a) * orbitR;
+      const oy = y + Math.sin(a) * orbitR * 0.62;
+      ctx.beginPath();
+      ctx.arc(ox, oy, lv === 6 ? 2.2 : 1.6, 0, TAU);
+      ctx.fillStyle = lv === 6
+        ? `rgba(255,243,208,${(0.95 * alpha).toFixed(3)})`
+        : `rgba(255,225,170,${(0.85 * alpha).toFixed(3)})`;
+      ctx.fill();
+      if (lv >= 5) {
+        ctx.strokeStyle = `rgba(255,243,208,${(0.55 * alpha).toFixed(3)})`;
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.moveTo(ox - 3, oy);
+        ctx.lineTo(ox + 3, oy);
+        ctx.moveTo(ox, oy - 3);
+        ctx.lineTo(ox, oy + 3);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
   drawTowers(ctx, game, now) {
     for (const t of game.towers) {
       const def = TOWERS[t.type];
@@ -1808,6 +1902,7 @@ export class Renderer {
         x += Math.sin(now * 40 + t.id) * 1.5;
         y += Math.cos(now * 33 + t.id) * 1.2;
       }
+      if ((t.level || 1) >= 4) this.drawTowerAura(ctx, t, x, y, now, stunned);
 
       // 辅助塔 / 传送陷阱：先画作用范围，方便看清它罩住了谁
       if ((t.type === 'support' || t.type === 'trap') && !stunned) {

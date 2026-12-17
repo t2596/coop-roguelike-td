@@ -128,7 +128,7 @@ export class Room {
       t: 'lobby',
       room: this.id,
       mode: this.mode,
-      /** 房主选的地图（0.31.0） */
+  /** 房间里选的地图（0.31.0；0.50.1 起 10 张） */
       map: this.map,
       started: this.started,
       ended: this.ended,
@@ -263,7 +263,7 @@ export class Room {
 
   /**
    * 选地图（0.31.0）。开局前谁都能改，和选英雄同一套规则。
-   * 只在 `COOP_MAP_ORDER` 里选：4 张手工图 + 3 张多路大图。
+   * 只在 `COOP_MAP_ORDER` 里选（0.50.1 起）：7 张单路图（含 3 张规则图）+ 3 张多路大图。
    */
   pickMap(seat, map) {
     if (!seat) return { ok: false, reason: '还没有加入房间' };

@@ -738,10 +738,10 @@ export function coopMapDef(n) {
 }
 
 /**
- * 联机房间可选的地图（0.31.0）：4 张单机手工图 + 3 张多人专用大图。
- * 单机选图只用 `MAP_ORDER`（4 张），这里多出来的是「多路同时来怪」的大战场。
+ * 联机房间可选的地图（0.31.0；0.50.1 扩到 10 张）：
+ * 7 张单路图（单机全部 `MAP_ORDER`，含沼泽 / 迷雾 / 传送门规则图）+ 3 张多人专用大图。
  */
-export const COOP_MAP_ORDER = ['standard', 'serpent', 'crossroads', 'gauntlet', 'coop2', 'coop3', 'coop4'];
+export const COOP_MAP_ORDER = [...MAP_ORDER, 'coop2', 'coop3', 'coop4'];
 
 /**
  * 按 id 取地图定义（单机图 + 联机大图统一入口）。

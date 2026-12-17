@@ -1662,7 +1662,8 @@ export class Hud {
 
   /**
    * 房间选地图（0.31.0）：所有人共用一张图，所以开局前谁都能改。
-   * 列表 = 4 张手工图 + 3 张多路大图（`COOP_MAP_ORDER`），后者会同时从多条路来怪。
+   * 0.50.1：列表 = 7 张单路图（含 沼泽 / 迷雾 / 传送门 规则图）+ 3 张多路大图（`COOP_MAP_ORDER`）。
+   * 规则图在 chip 上标出规则名，避免房主只看图名不知道规则。
    */
   renderRoomMap(current, locked) {
     const box = $('room-map');
@@ -1673,10 +1674,13 @@ export class Hud {
         const def = resolveMapDef(id);
         const big = id.startsWith('coop');
         const lanes = def ? def.lanes.length : 1;
+        const rules = (def?.rules || []).map((r) => MAP_RULES[r]).filter(Boolean);
+        const tag = big ? `${lanes} 路` : rules.map((r) => r.name).join('+');
+        const title = `${def?.blurb || ''}${rules.length ? ` · 规则：${rules.map((r) => r.name).join(' + ')}` : ''}`;
         return `<button class="map-chip ${id === current ? 'on' : ''} ${big ? 'big' : ''}"
                   data-act="pick-room-map" data-arg="${id}" ${locked ? 'disabled' : ''}
-                  title="${big ? `多路大图：${lanes} 条路同时来怪` : '单路图'}">
-                  ${def ? def.name : id}${big ? `<i>${lanes} 路</i>` : ''}
+                  title="${title || (big ? `多路大图：${lanes} 条路同时来怪` : '单路图')}">
+                  ${def ? def.name : id}${tag ? `<i>${tag}</i>` : ''}
                 </button>`;
       }).join('')}`;
   }

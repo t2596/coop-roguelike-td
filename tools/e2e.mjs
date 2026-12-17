@@ -1255,9 +1255,10 @@ async function main() {
          */
         check(
           isScroll
-            ? `买「${pick.item}」后金币没有增加（${pick.gold} → ${after}）`
+            ? `买「${pick.item}」后金币为合法值（${pick.gold} → ${after}）`
             : `买「${pick.item}」后金币减少（${pick.gold} → ${after}）`,
-          isScroll ? after <= pick.gold : after < pick.gold,
+          // 经济类秘卷抽到的卡可能立刻返还金币（例如 +120），不能假设买秘卷一定只扣钱
+          isScroll ? after >= 0 : after < pick.gold,
           `${pick.gold} → ${after}`,
         );
         check('买过的商品显示售罄', (await cdp.text(`#sec-shop [data-act="buy"][data-arg="${pick.idx}"]`)).includes('售罄'));
@@ -1340,8 +1341,11 @@ async function main() {
     await cdp.shot('06-room');
 
     // 0.31.0：房间选地图（默认标准单路）。这里选 2 路大图 —— 后面的坐标断言都基于它。
-    check('房间里有地图选择（4 张手工图 + 3 张多路大图）', (await cdp.count('#room-map [data-act="pick-room-map"]')) === 7);
+    check('房间里有地图选择（7 张单路图 + 3 张多路大图）', (await cdp.count('#room-map [data-act="pick-room-map"]')) === 10);
     check('默认选中标准单路', (await cdp.eval(`!!document.querySelector('#room-map [data-arg="standard"].on')`)) === true);
+    await cdp.clickEl('#room-map [data-arg="swamp"]');
+    await sleep(200);
+    check('联机房间能选额外规则图（沼泽）', (await cdp.eval(`!!document.querySelector('#room-map [data-arg="swamp"].on')`)) === true);
     await cdp.clickEl('#room-map [data-arg="coop2"]');
     await sleep(350);
     check('选地图后高亮切过去', (await cdp.eval(`!!document.querySelector('#room-map [data-arg="coop2"].on')`)) === true);

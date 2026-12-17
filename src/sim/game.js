@@ -2710,6 +2710,25 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
      */
     if (n <= 20) {
       if (ACT2_BOSS_WAVES.includes(n)) {
+        /**
+         * 0.50.1：第 20 波是整局终局，不能只有一只 Boss。先来 52 只满血杂兵（密集出怪 + 治疗兵），
+         * Boss 第 14 秒登场 —— 所有小怪在 10.2 秒前出完，Boss 最后出场但场上仍有小怪可形成合围压力。
+         */
+        if (n === 20) {
+          return withBoss(
+            [
+              { type: 'grunt', count: 16, interval: 0.45, delay: 0, hpScale: 1 },
+              { type: 'runner', count: 12, interval: 0.35, delay: 1.5, hpScale: 1 },
+              { type: 'armored', count: 5, interval: 0.8, delay: 3, hpScale: 1 },
+              { type: 'flyer', count: 8, interval: 0.6, delay: 4.5, hpScale: 1 },
+              { type: 'bomber', count: 5, interval: 0.75, delay: 6, hpScale: 1 },
+              { type: 'healer', count: 2, interval: 1.5, delay: 8, hpScale: 1 },
+              { type: 'resist', count: 4, interval: 0.9, delay: 7.5, hpScale: 1 },
+              { type: 'boss', count: 1, interval: 0, delay: 14 },
+            ],
+            this.bossForWave(n),
+          );
+        }
         return withBoss(
           [{ type: 'boss', count: 1, interval: 0, delay: 6 }],
           this.bossForWave(n),
