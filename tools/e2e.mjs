@@ -1001,7 +1001,7 @@ async function main() {
       String(await cdp.count('#sec-wave .tag svg.art')),
     );
 
-    console.log('\n[3b1] 8 座塔（含 3 座解锁塔）都有 1–3 级美术');
+    console.log('\n[3b1] 13 座塔（含 5 座配方塔）都有 1–6 级美术');
     {
       // 直接在页面里 import 美术库：新塔的图标如果缺图层，towerIcon 会返回空串
       const missing = await cdp.eval(`(async () => {
@@ -1009,13 +1009,13 @@ async function main() {
         const cfg = await import('/src/sim/config.js');
         const bad = [];
         for (const t of cfg.TOWER_ORDER) {
-          for (let lv = 1; lv <= 3; lv++) {
+          for (let lv = 1; lv <= 6; lv++) {
             if (!art.towerIcon(t, 34, lv)) bad.push(t + ':' + lv);
           }
         }
         return bad;
       })()`);
-      check('8 座塔 × 3 级都有 SVG 图标', missing.length === 0, JSON.stringify(missing));
+      check('13 座塔 × 6 级都有 SVG 图标', missing.length === 0, JSON.stringify(missing));
     }
 
     console.log('\n[3b2] 音效开关（真实鼠标）');
@@ -1234,6 +1234,11 @@ async function main() {
           await cdp.click(pt.x, pt.y);
           await sleep(150);
           await cdp.clickEl('[data-act="sell"]');
+          await sleep(250);
+        }
+        // 0.49.8：点地图卖塔会收起商店浮层（避免压住塔弹窗），要重新打开才能继续购买
+        if ((await cdp.eval(`document.getElementById('drawer-shop').classList.contains('open')`)) === false) {
+          await cdp.clickEl('[data-act="drawer"][data-arg="shop"]');
           await sleep(250);
         }
         pick = await readPick();
@@ -1624,6 +1629,44 @@ async function main() {
         Math.abs(snapI.players[0].mods.shop.priceMul - 0.9) < 1e-9,
         String(snapI.players[0].mods.shop.priceMul),
       );
+
+      // 0.50.0：两座已经是配方塔的融合塔也能跨人同类请求（不再只能配方）
+      await cdp.key('Escape');
+      await sleep(150);
+      const mateF = snapI.towers.find((t) => t.owner === 1 && t.type === 'frostarrow');
+      const mateFPt = await cdp.toClient(MAP2, MAP2I.slots[mateF.slot].x, MAP2I.slots[mateF.slot].y);
+      await cdp.click(mateFPt.x, mateFPt.y);
+      await sleep(300);
+      const sameCtx = await cdp.text('#sec-context');
+      check('已融合配方塔也出现同类跨人请求', sameCtx.includes('跨人融合') && sameCtx.includes('同类'), sameCtx.slice(0, 140));
+      check(
+        '同类跨人请求按钮可点',
+        (await cdp.eval(`(() => { const b = document.querySelector('#sec-context [data-act="requestFuse"]'); return !!b && b.disabled === false; })()`)) === true,
+      );
+      const tickBeforeSame = mate.lastSnap().tick;
+      await cdp.clickEl('#sec-context [data-act="requestFuse"]');
+      await mate.waitFor(
+        (m) => m.t === 'snap' && m.tick > tickBeforeSame && Array.isArray(m.fuseReq) && m.fuseReq.some((r) => r.mode === 'same'),
+        5000,
+        'sameFuseReq',
+      );
+      const sameReq = mate.lastSnap().fuseReq.find((r) => r.mode === 'same');
+      check('服务器同类请求 mode=same 且没有 recipe', sameReq.mode === 'same' && sameReq.recipe === null, JSON.stringify(sameReq));
+      const sameAccept = await mate.cmd('respondFuse', [sameReq.id, 1]);
+      check('队友同意同类跨人融合', sameAccept.ok === true, JSON.stringify(sameAccept));
+      await mate.waitFor(
+        (m) => m.t === 'snap' && m.tick > tickBeforeSame && m.towers.some((t) => t.owner === 0 && t.type === 'frostarrow' && t.level === 2 && t.fused === 1),
+        5000,
+        'sameAccepted',
+      );
+      const snapS = mate.lastSnap();
+      const sf = snapS.towers.find((t) => t.owner === 0 && t.type === 'frostarrow');
+      check(
+        '同类跨人：两座配方塔合成 Lv2 / 融合 1 层',
+        sf && sf.level === 2 && sf.fused === 1 && sf.crafted === true && sf.crossFrom === 1,
+        JSON.stringify(sf),
+      );
+      check('同类跨人：队友那座配方塔消失', !snapS.towers.some((t) => t.owner === 1 && t.type === 'frostarrow'));
       check('跨人融合全程无报错', errors.length === 0, errors.slice(0, 3).join(' | '));
     }
 

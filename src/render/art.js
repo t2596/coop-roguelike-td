@@ -1934,6 +1934,42 @@ export const SPRITES = {
   },
 };
 
+/**
+ * 0.50.0：高级塔（Lv4 / Lv5 / Lv6）每级也有独立图层。
+ *
+ * 之前 2/3 级靠多加一层表现，4 级以上只在渲染层画一枚金色三角标，HUD 图标里更是和 3 级一模一样。
+ * 这里给「底座 + 炮台」统一补 4/5/6 级装饰：底座金环逐级变亮、炮台加光环 / 菱形 / 八芒星。
+ * 画在**已有图层之后**，所以 `drawSprite` 与 `towerIcon` 的 `lv` 过滤自动生效，不需要改调用方。
+ */
+function decorateHighTowerLevels() {
+  const baseLayers = [
+    { lv: 4, d: ell(0, 2, 22, 9.5), stroke: '#FAC775', sw: 2, fill: 'rgba(250,199,117,0.08)' },
+    { lv: 4, d: star(0, 2, 4.6, 2, 4), fill: '#FAC775', stroke: '#854F0B', sw: 0.6 },
+    { lv: 5, d: ell(0, 2, 23, 10.1), stroke: '#F6E2B8', sw: 1.3, fill: 'none' },
+    { lv: 5, d: star(0, 2, 7.2, 2.6, 4), fill: 'none', stroke: '#F6E2B8', sw: 1.1 },
+    { lv: 6, d: ell(0, 2, 23.4, 10.4), stroke: '#FFF3D0', sw: 2, fill: 'rgba(255,243,208,0.12)' },
+    { lv: 6, d: star(0, 2, 8.6, 2.8, 8), fill: '#FAC775', stroke: '#854F0B', sw: 0.8 },
+  ];
+  for (const [key, def] of Object.entries(SPRITES)) {
+    if (!/^t_.+_(base|top)$/.test(key)) continue;
+    const isBase = key.endsWith('_base');
+    if (isBase) {
+      def.layers.push(...baseLayers);
+      continue;
+    }
+    const [bx, by, bw, bh] = def.box;
+    const cy = by + bh / 2;
+    const r = Math.max(10, Math.min(bw, bh) / 2 - 3);
+    def.layers.push(
+      { lv: 4, d: circ(0, cy, r), stroke: '#FAC775', sw: 1.7, fill: 'none' },
+      { lv: 5, d: poly([[0, cy - r * 0.95], [r * 0.55, cy], [0, cy + r * 0.95], [-r * 0.55, cy]]), stroke: '#F6E2B8', sw: 1.1, fill: 'none' },
+      { lv: 6, d: circ(0, cy, r * 0.98), stroke: '#FFF3D0', sw: 2.2, fill: 'rgba(255,243,208,0.10)', anim: 'pulse', amp: 0.05, spd: 2.4 },
+      { lv: 6, d: star(0, cy, r * 0.9, r * 0.55, 8), fill: 'none', stroke: '#FAC775', sw: 1 },
+    );
+  }
+}
+decorateHighTowerLevels();
+
 // ───────────────────────── 绘制 ─────────────────────────
 
 const pathCache = new Map();
@@ -2080,7 +2116,7 @@ export function svgMarkup(def, o = {}) {
 export const SPRITE_GROUPS = [
   { name: '怪物', keys: ['m_grunt', 'm_runner', 'm_armored', 'm_resist', 'm_flyer', 'm_healer', 'm_splitter', 'm_bomber', 'm_elite', 'm_spawn', 'm_skeleton', 'm_eater', 'm_silencer', 'm_thief', 'm_shielded', 'm_aegis', 'm_swarm', 'm_pauser', 'm_void_decoy', 'm_necromancer', 'm_bogbeast', 'm_burrower', 'm_taxman', 'm_shadow', 'm_warper', 'm_boss', 'm_brood', 'm_void'] },
   { name: '英雄 / 基地', keys: ['hero', 'hero_ranger', 'hero_guardian', 'hero_dead', 'clone', 'keep', 'gate'] },
-  { name: '塔（1–3 级）', keys: ['t_arrow_base', 't_arrow_top', 't_cannon_base', 't_cannon_top', 't_ice_base', 't_ice_top', 't_poison_base', 't_poison_top', 't_support_base', 't_support_top', 't_sniper_base', 't_sniper_top', 't_emp_base', 't_emp_top', 't_trap_base', 't_trap_top',
+  { name: '塔（1–6 级）', keys: ['t_arrow_base', 't_arrow_top', 't_cannon_base', 't_cannon_top', 't_ice_base', 't_ice_top', 't_poison_base', 't_poison_top', 't_support_base', 't_support_top', 't_sniper_base', 't_sniper_top', 't_emp_base', 't_emp_top', 't_trap_base', 't_trap_top',
     't_frostarrow_base', 't_frostarrow_top', 't_plaguecannon_base', 't_plaguecannon_top', 't_siege_base', 't_siege_top',
     't_superconductor_base', 't_superconductor_top', 't_magtrap_base', 't_magtrap_top'] },
   { name: '地图装饰', keys: ['d_tree', 'd_pine', 'd_rock', 'd_bush', 'd_grass', 'd_flower', 'd_shroom', 'd_crystal', 'd_stump',

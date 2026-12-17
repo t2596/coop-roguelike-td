@@ -573,22 +573,12 @@ export function recipeKey(a, b) {
   return [a, b].sort().join('+');
 }
 
-/** 开局就有的配方（另外几条要靠锻造卡的图纸解锁，见 §6.6） */
 /**
- * 开局就有的配方（另外几条要靠锻造卡的「图纸」解锁，见 §6.6）。
- * ⚠️ §4.7 定的是**开局只开 2 条**（霜矢 / 瘟疫）—— 「全开 = 每局塔阵趋同，随机才是重玩价值」。
+ * 0.50.0：**所有配方开局就开**，不再靠「图纸卡」抽取解锁。
+ * 用户反馈「融合塔的配方抽取去掉」—— 冰 + 电磁这类组合不该因为没抽到图纸就整局做不出来。
+ * 5 条配方 + 增幅形态共 6 条。
  */
-export const RECIPE_OPEN = ['frostarrow', 'plaguecannon'];
-
-/** 每张图纸卡（`bp_*`）解锁哪条配方（§6.6 的 6 张图纸卡） */
-export const BLUEPRINTS = {
-  bp_frostarrow: 'frostarrow',
-  bp_plaguecannon: 'plaguecannon',
-  bp_superconductor: 'superconductor',
-  bp_siege: 'siege',
-  bp_magtrap: 'magtrap',
-  bp_amplifier: 'amplifier',
-};
+export const RECIPE_OPEN = ['frostarrow', 'plaguecannon', 'superconductor', 'siege', 'magtrap', 'amplifier'];
 
 /** 开局就能建的基础塔（显示顺序 = 建塔菜单顺序） */
 export const BASE_TOWER_ORDER = ['arrow', 'cannon', 'ice', 'poison', 'support'];

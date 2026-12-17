@@ -15,7 +15,7 @@ import {
   SHOP, SHOP_ITEMS, SHOP_ORDER, META, HEROES, HERO_ORDER, MAP_RULES, MAP_RULE_ORDER,
   HIDDEN_MAX_RANGE, SHIELD, EATER, SILENCER, THIEF,
   EXAMS, EXAM_ORDER, EXAM_WAVES, EXAM_SKELETON, EXAM_COUNT_MUL,
-  MAP_BOSSES, ALL_BOSSES, RECIPES, recipeKey, RECIPE_OPEN, BLUEPRINTS, TOWER_SUPER, FUSION_CORE, RELICS, RELIC_MAX, RELIC_BOX, REFORGE, BOSS_LOOT, PAUSER,
+  MAP_BOSSES, ALL_BOSSES, RECIPES, recipeKey, RECIPE_OPEN, TOWER_SUPER, FUSION_CORE, RELICS, RELIC_MAX, RELIC_BOX, REFORGE, BOSS_LOOT, PAUSER,
   ACTS, actOf, INTERMISSION,
 } from '../src/sim/config.js';
 import {
@@ -516,7 +516,7 @@ section('大招与自动施放（0.14.0）');
   }
 
   // —— 协议 v4：开关要能被客户端发出来、也要能同步回来 ——
-  ok('协议版本 14', PROTOCOL_VERSION === 14, String(PROTOCOL_VERSION));
+  ok('协议版本 15', PROTOCOL_VERSION === 15, String(PROTOCOL_VERSION));
   ok('setAutoCast 在指令白名单里', COMMANDS.setAutoCast === 1);
   {
     const d = new Game({ seed: 1 });
@@ -532,13 +532,13 @@ section('大招与自动施放（0.14.0）');
 // ───────────────────────── 卡牌 ─────────────────────────
 section('卡牌与选卡');
 {
-  ok('卡牌总数 94（58 + 24 扩充 + 12 锻造）', CARDS.length === 94, String(CARDS.length));
+  ok('卡牌总数 88（58 + 24 扩充 + 6 锻造）', CARDS.length === 88, String(CARDS.length));
   const byDir = { hero: 0, tower: 0, econ: 0, forge: 0 };
   for (const c of CARDS) byDir[c.dir] += 1;
   ok('英雄卡 34', byDir.hero === 34, String(byDir.hero));
   ok('塔防卡 29', byDir.tower === 29, String(byDir.tower));
   ok('资源卡 19', byDir.econ === 19, String(byDir.econ));
-  ok('锻造卡 12（0.42.0）', byDir.forge === 12, `实际 ${byDir.forge}`);
+  ok('锻造卡 6（0.50.0 去掉 6 张配方图纸）', byDir.forge === 6, `实际 ${byDir.forge}`);
   ok('卡牌 id 唯一', new Set(CARDS.map((c) => c.id)).size === CARDS.length);
   ok('稀有度都合法', CARDS.every((c) => RARITY[c.rarity]));
   ok('每张卡都有 apply', CARDS.every((c) => typeof c.apply === 'function'));
@@ -2633,7 +2633,7 @@ section('拆解与跨人融合');
     g5.build(1, 'ice', 1);
     const mineT = g5.towerAtSlot(0);
     const theirsT = g5.towerAtSlot(1);
-    ok('跨人只能配方融合', g5.requestFuse(mineT.id, theirsT.id, 0).ok);
+    ok('跨人配方融合请求', g5.requestFuse(mineT.id, theirsT.id, 0).ok);
     const req = g5.fuseReq[0];
     ok('请求进了队列且状态 pending', req.state === 'pending' && req.to === 1);
     ok('只有对方能回应', !g5.respondFuse(req.id, true, 0).ok);
@@ -2659,12 +2659,55 @@ section('拆解与跨人融合');
     );
   }
   {
-    // 同类塔不能跨人融合
+    // 0.50.0：同类跨人融合（升 1 级 / 融合层 +1），以及冰 + 电磁现在开局就能配超导
+    const g8 = new Game({ seed: 8, players: ['甲', '乙'] });
+    g8.gold = 99999;
+    g8.build(0, 'arrow', 0);
+    g8.build(1, 'arrow', 1);
+    const a = g8.towerAtSlot(0);
+    const b = g8.towerAtSlot(1);
+    ok('同类也能跨人请求融合', g8.requestFuse(a.id, b.id, 0).ok);
+    const r8 = g8.fuseReq[0];
+    ok('同类请求标记 mode=same', r8.mode === 'same' && r8.recipe === null);
+    const g8Before = g8.gold;
+    ok('同类跨人融合生效', g8.respondFuse(r8.id, true, 1).ok);
+    ok('同类跨人结果升到 Lv2 / 融合 1 层 / 记队友', a.level === 2 && a.fused === 1 && a.crossFrom === 1);
+    ok('同类跨人也被吞塔 70% 折金币', g8.gold > g8Before);
+
+    const g9 = new Game({ seed: 9, players: ['甲', '乙'] });
+    g9.gold = 99999;
+    g9.players[0].owned.emp_tower = 1;
+    g9.players[1].owned.emp_tower = 1;
+    g9.build(0, 'ice', 0);
+    g9.build(1, 'emp', 1);
+    const ice = g9.towerAtSlot(0);
+    const emp = g9.towerAtSlot(1);
+    const r9 = g9.requestFuse(ice.id, emp.id, 0);
+    ok('冰 + 电磁开局就能跨人配方融超导', r9.ok && g9.fuseReq[0].recipe === 'superconductor' && g9.fuseReq[0].mode === 'recipe');
+    ok('跨人超导塔生效', r9.ok && g9.respondFuse(g9.fuseReq[0].id, true, 1).ok && ice.type === 'superconductor');
+
+    // 已经是配方塔（已融合过一次）也能同类跨人融合
+    const g10 = new Game({ seed: 10, players: ['甲', '乙'] });
+    g10.gold = 99999;
+    g10.build(0, 'arrow', 0);
+    g10.build(1, 'ice', 0);
+    g10.build(2, 'arrow', 1);
+    g10.build(3, 'ice', 1);
+    ok('双方各自先融出配方塔', g10.fuse(g10.towerAtSlot(0).id, g10.towerAtSlot(1).id, 0).ok && g10.fuse(g10.towerAtSlot(2).id, g10.towerAtSlot(3).id, 1).ok);
+    const f0 = g10.towerAtSlot(0);
+    const f1 = g10.towerAtSlot(2);
+    ok('同为配方塔也能跨人请求', f0.type === 'frostarrow' && f1.type === 'frostarrow' && g10.requestFuse(f0.id, f1.id, 0).ok);
+    const r10 = g10.fuseReq[0];
+    ok('配方塔同类跨人结果升到 Lv2 / 融合 1 层', g10.respondFuse(r10.id, true, 1).ok && f0.type === 'frostarrow' && f0.level === 2 && f0.fused === 1);
+  }
+  {
+    // 同类但不同等级仍然不能跨人融合（同类跨人本身 0.50.0 已放开）
     const g6 = new Game({ seed: 6, players: ['甲', '乙'] });
     g6.gold = 99999;
     g6.build(0, 'arrow', 0);
     g6.build(1, 'arrow', 1);
-    ok('同类塔不能跨人融合', !g6.requestFuse(g6.towerAtSlot(0).id, g6.towerAtSlot(1).id, 0).ok);
+    g6.towerAtSlot(1).level = 2;
+    ok('同类不同等级不能跨人融合', !g6.requestFuse(g6.towerAtSlot(0).id, g6.towerAtSlot(1).id, 0).ok);
   }
   {
     // 30 秒超时
@@ -2815,21 +2858,17 @@ section('两幕结构：20 波 + 幕间整备');
 section('锻造卡与 forge 羁绊');
 {
   const forge = CARDS.filter((c) => c.dir === 'forge');
-  ok('锻造卡 12 张', forge.length === 12, String(forge.length));
+  ok('锻造卡 6 张', forge.length === 6, String(forge.length));
   ok('锻造卡都带 forge 标签', forge.every((c) => c.tags.includes('forge')));
   ok('锻造卡不进三个方向（DIR_ORDER 里没有 forge）', !DIR_ORDER.includes('forge'));
-  ok('6 张图纸卡都在 BLUEPRINTS 里', forge.filter((c) => c.id.startsWith('bp_')).length === 6 && Object.keys(BLUEPRINTS).length === 6);
-  ok('每张图纸指向一条真实配方', Object.values(BLUEPRINTS).every((r) => r === 'amplifier' || !!TOWERS[r]));
+  ok('已去掉所有图纸卡（bp_*）', forge.every((c) => !c.id.startsWith('bp_')));
 
-  // 开局只有 2 条配方；图纸解锁更多
+  // 0.50.0：所有配方开局可用（不再靠图纸卡抽取）
   {
     const g = new Game({ seed: 1 });
-    ok('开局只开 2 条配方（霜矢 / 瘟疫）', g.recipeSet(0).size === 2 && !g.recipeSet(0).has('siege'));
-    ok('攻城炮要图纸才能融', g.recipeFor('sniper', 'cannon', 0) === null);
-    g.applyCardTo(0, 'bp_siege');
-    ok('拿到攻城图纸后能融攻城炮', g.recipeFor('sniper', 'cannon', 0) === 'siege');
-    g.applyCardTo(0, 'bp_amplifier');
-    ok('增幅图纸解锁「辅助 + 任意战斗塔」', g.recipeFor('support', 'arrow', 0) === 'amplifier');
+    ok('所有 6 条配方式开局开放', g.recipeSet(0).size === RECIPE_OPEN.length && RECIPE_OPEN.length === 6);
+    ok('冰塔 + 电磁塔可以直接融超导塔', g.recipeFor('ice', 'emp', 0) === 'superconductor');
+    ok('攻城炮 / 增幅形态也都开局可用', g.recipeFor('sniper', 'cannon', 0) === 'siege' && g.recipeFor('support', 'arrow', 0) === 'amplifier');
   }
 
   // forge 羁绊：2 张同调（可差 1 级）/ 3 张熔铸（配方 +1 级）
@@ -2908,10 +2947,11 @@ section('跨类配方融合');
   ok('配方表：键与顺序无关', recipeKey('ice', 'arrow') === recipeKey('arrow', 'ice'));
   ok('配方表：炮 + 毒 → 瘟疫炮', RECIPES[recipeKey('cannon', 'poison')] === 'plaguecannon');
   ok('配方表：狙击 + 炮 → 攻城炮', RECIPES[recipeKey('cannon', 'sniper')] === 'siege');
-  ok('三座配方塔都在 TOWERS 里且标了 crafted', RECIPE_OPEN.every((id) => TOWERS[id] && TOWERS[id].crafted));
+  const recipeTowers = RECIPE_OPEN.filter((id) => id !== 'amplifier');
+  ok('五座配方塔 + 增幅形态都在 TOWERS 里且标了 crafted', RECIPE_OPEN.every((id) => TOWERS[id] && TOWERS[id].crafted));
   ok('配方塔不在建塔菜单里（BASE_TOWER_ORDER 不含它们）', RECIPE_OPEN.every((id) => !BASE_TOWER_ORDER.includes(id)));
   ok('配方塔也没有解锁卡（TOWER_UNLOCK 不含它们）', RECIPE_OPEN.every((id) => !TOWER_UNLOCK[id]));
-  ok('配方塔都在 TOWER_ORDER 里（美术画廊 / 数值表要遍历到）', RECIPE_OPEN.every((id) => TOWER_ORDER.includes(id)));
+  ok('五座配方塔都在 TOWER_ORDER 里（画廊 / 数值表要遍历到）', recipeTowers.every((id) => TOWER_ORDER.includes(id)));
 
   // —— 融合本体 ——
   const g = new Game({ seed: 1 });

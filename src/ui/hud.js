@@ -26,6 +26,7 @@ import {
   MODE_ORDER,
   MAP_RULES,
   RELICS,
+  FUSE_TIER,
   actOf,
 } from '../sim/config.js';
 import { nextPrice } from '../meta/profile.js';
@@ -879,18 +880,36 @@ export class Hud {
 
         /**
          * 跨人融合（0.45.0 · §4.7 末）：点队友的塔时，如果自己有一座同等级的配对塔，
-         * 就能发起「借用」请求。**只能配方融合**（同类融合跨人会变成抢塔位）。
+         * 就能发起「借用」请求。0.50.0 起**同类与配方都可以**（同类 = 结果升 1 级）。
          */
         const myMatch = !mine
-          ? g.towers.find((x) => x.owner === g.viewPid && x.level === tower.level && g.recipeFor(x.type, tower.type, g.viewPid))
+          ? g.towers.find((x) => {
+              if (x.owner !== g.viewPid || x.level !== tower.level) return false;
+              if (x.type === tower.type) return g.fuseResultLevel(x) > 0;
+              return !!g.recipeFor(x.type, tower.type, g.viewPid);
+            })
           : null;
+        const crossSame = !!(myMatch && myMatch.type === tower.type);
+        const crossPv = crossSame ? g.fusePreview(myMatch) : null;
+        const crossRecipe = !crossSame && myMatch ? g.recipeFor(myMatch.type, tower.type, g.viewPid) : null;
+        const crossNeedsCore =
+          crossSame && Math.max(myMatch.level, tower.level) + 1 >= FUSE_TIER.ult && ((g.players[g.viewPid]?.fusionCores || 0) <= 0);
         const crossFuseHtml = myMatch
-          ? `<div class="fuse-box recipe">
-              <div class="fuse-head">跨人融合 <em>借用队友的塔 · 只能配方</em></div>
+          ? `<div class="fuse-box ${crossSame ? '' : 'recipe'}">
+              <div class="fuse-head">跨人融合 <em>借用队友的塔 · ${crossSame ? '同类' : '配方'}</em></div>
               <p class="hint">用你的${TOWERS[myMatch.type].name}（${slotLabel(myMatch.slot)}）和他的${def.name}合体：
+          ${
+            crossSame
+              ? `同类融合，结果<b>升到 Lv${crossPv.level}</b>、融合层 +1`
+              : `配方融合 → ${TOWERS[crossRecipe]?.name || '配方塔'}（等级不变）`
+          }。
           结果归你；他被吞的那座按 70% 折成共享金币，并获得本局商店 9 折（协锻）。
-          结果塔会<b>同时吃你们两人的塔卡加成</b>。对方要在 30 秒内同意。</p>
-              <button class="btn" data-act="requestFuse" data-arg="${myMatch.id}" data-arg2="${tower.id}" ${!g.canBuild ? 'disabled' : ''}>请求融合</button>
+          结果塔会<b>同时吃你们两人的塔卡加成</b>。${
+            crossNeedsCore ? '<b>Lv6 融合需要融合核心</b>。' : ''
+          }对方要在 30 秒内同意。</p>
+              <button class="btn" data-act="requestFuse" data-arg="${myMatch.id}" data-arg2="${tower.id}" ${
+                !g.canBuild || crossNeedsCore ? 'disabled' : ''
+              }>请求融合</button>
             </div>`
           : '';
 
@@ -899,11 +918,16 @@ export class Hud {
         const incomingHtml = incoming.length
           ? incoming.map((r) => {
               const left = Math.max(0, Math.ceil(r.until - g.time));
-              const theirType = g.towers.find((x) => x.id === r.theirId)?.type;
-              return `<div class="fuse-box recipe">
+              const theirTower = g.towers.find((x) => x.id === r.theirId);
+              const theirType = theirTower?.type;
+              const same = r.mode === 'same' || !r.recipe;
+              return `<div class="fuse-box ${same ? '' : 'recipe'}">
                 <div class="fuse-head">收到融合请求 <em>${left} 秒后自动拒绝</em></div>
-                <p class="hint">队友想用他的塔 + 你的${TOWERS[theirType]?.name || '塔'}
-          融成「${TOWERS[r.recipe]?.name || r.recipe}」。同意的话你那座塔会消失，你拿 70% 金币 + 本局商店 9 折；
+                <p class="hint">${
+                  same
+                    ? `队友想用他的${TOWERS[theirType]?.name || '塔'} + 你的${TOWERS[theirType]?.name || '塔'}做<b>同类融合</b>（结果 Lv${(theirTower?.level || 1) + 1}、归发起者）。`
+                    : `队友想用他的塔 + 你的${TOWERS[theirType]?.name || '塔'}融成「${TOWERS[r.recipe]?.name || r.recipe}」。`
+                }同意的话你那座塔会消失，你拿 70% 金币 + 本局商店 9 折；
           结果塔会<b>同时吃你们两人的塔卡加成</b>。</p>
                 <div class="fuse-list">
                   <button class="btn primary" data-act="respondFuse" data-arg="${r.id}" data-arg2="1">同意</button>

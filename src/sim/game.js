@@ -83,7 +83,6 @@ import {
   RECIPE_OPEN,
   AMPLIFIER_ID,
   isCombatTower,
-  BLUEPRINTS,
   BOSS_PHASES,
   ALL_BOSSES,
   NECRO,
@@ -1051,7 +1050,7 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
    * 联机跨人融合（0.45.0 · §4.7 末）：「借队友的塔融一下」。
    *
    * 规则都是文档定死的：
-   *   · **只能配方融合，不能同类融合** —— 同类融合的收益是腾塔位，跨人会变成抢塔位的工具；
+   *   · 0.50.0：**允许同类型**（包括已经融合过的塔）跨人融合 —— 结果升 1 级、融合层 +1；也允许配方融合；
    *   · 结果塔**归发起者**；被吞的那座按造价 **70%** 折成金币进**共享池**；
    *   · 对方获得「协锻」：本局商店 9 折（把外部性一次性买断）；
    *   · 对方 30 秒不响应 = 自动拒绝。
@@ -1063,10 +1062,18 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
     if (!mine || !theirs) return fail('塔不存在');
     if (mine.owner !== pid) return fail('只能用你自己的塔发起融合');
     if (theirs.owner === pid) return fail('那是你自己的塔，直接融合就行');
-    if (mine.type === theirs.type) return fail('跨人只能配方融合（同类融合的收益是腾塔位，跨人会变成抢塔位）');
     if (mine.level !== theirs.level) return fail('两座塔需要同等级');
-    const recipe = this.recipeFor(mine.type, theirs.type, pid);
-    if (!recipe) return fail('这两座塔不能配方融合');
+    const same = mine.type === theirs.type;
+    let recipe = null;
+    if (same) {
+      if (this.fuseResultLevel(mine) === 0) return fail('已到阶位上限，不能再融合');
+      if (Math.max(mine.level, theirs.level) + 1 >= FUSE_TIER.ult && (this.players[pid]?.fusionCores || 0) <= 0) {
+        return fail('Lv6 融合需要「融合核心」');
+      }
+    } else {
+      recipe = this.recipeFor(mine.type, theirs.type, pid);
+      if (!recipe) return fail('这两座塔不能配方融合');
+    }
     if (this.fuseReq.some((r) => r.state === 'pending' && r.from === pid && r.myId === myTowerId)) {
       return fail('这座塔已经在请求融合了');
     }
@@ -1077,11 +1084,12 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       myId: myTowerId,
       theirId: theirTowerId,
       recipe,
+      mode: same ? 'same' : 'recipe',
       until: this.time + 30,
       state: 'pending',
     };
     this.fuseReq.push(req);
-    this.emit({ t: 'fuseReq', x: theirs.x, y: theirs.y, pid: theirs.owner, from: pid, recipe });
+    this.emit({ t: 'fuseReq', x: theirs.x, y: theirs.y, pid: theirs.owner, from: pid, recipe, mode: same ? 'same' : 'recipe' });
     return ok({ id: req.id });
   }
 
@@ -1105,15 +1113,44 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       req.state = 'rejected';
       return fail('塔已经不存在了');
     }
+    const p = this.players[req.from];
+    const same = req.mode === 'same' || mine.type === theirs.type;
+    /**
+     * 同类跨人融合（0.50.0）：和本机 `fuse` 的同类分支同一套规则 —— 结果升 1 级、融合层 +1；
+     * Lv6 要吃发起者的融合核心。配方融合（不同类型）仍走原来的「换形态、等级不变」。
+     */
+    if (same) {
+      if (this.fuseResultLevel(mine) === 0) {
+        req.state = 'rejected';
+        return fail('已到阶位上限，不能再融合');
+      }
+      if (Math.max(mine.level, theirs.level) + 1 >= FUSE_TIER.ult && (p?.fusionCores || 0) <= 0) {
+        req.state = 'rejected';
+        return fail('Lv6 融合需要「融合核心」');
+      }
+    }
     /**
      * 结果留在**发起者**的塔位（他保住了自己的位置），被吞的那座消失并折金币。
-     * 这样「塔位归属」不需要新规则 —— 只是发起者的一座塔换了形态。
+     * 这样「塔位归属」不需要新规则 —— 只是发起者的一座塔换了形态 / 升了级。
      */
     const refund = Math.round(theirs.invested * 0.7);
     const i = this.towers.indexOf(theirs);
-    mine.type = req.recipe;
-    mine.crafted = true;
-    mine.recipeFrom = [mine.type, theirs.type];
+    if (same) {
+      if (Math.max(mine.level, theirs.level) + 1 >= FUSE_TIER.ult) p.fusionCores -= 1;
+      mine.level = Math.min(
+        FUSE_TIER_MAX,
+        Math.max(mine.level, theirs.level) + 1 + (this.hasRelic('twin_pact') ? 1 : 0),
+      );
+      mine.fused = (mine.fused || 0) + 1;
+      const quench = p?.owned?.quench || 0;
+      if (quench) mine.forgeDmgMul = (mine.forgeDmgMul || 1) * (1 + 0.1 * quench);
+    } else {
+      const from = [mine.type, theirs.type];
+      /** 配方塔不能再配方；但同类型已融合的塔走上面的 same 分支，所以这里只处理新形态 */
+      mine.type = req.recipe;
+      mine.crafted = true;
+      mine.recipeFrom = from;
+    }
     /** 0.49.7：记住队友，塔的卡牌加成为「拥有者 + 队友」的合并（见 towerMods） */
     mine.crossFrom = req.to;
     mine.invested += theirs.invested;
@@ -1132,7 +1169,7 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
     this.emit({
       t: 'fuse', x: mine.x, y: mine.y, x2: theirs.x, y2: theirs.y, towerType: mine.type,
       level: mine.level, fused: mine.fused || 0, tier: this.towerTier(mine), pid: req.from,
-      crafted: req.recipe, cross: req.to,
+      crafted: same ? mine.crafted : req.recipe, cross: req.to,
     });
     return ok();
   }
@@ -1673,7 +1710,7 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
    *
    * 三条限制：
    *   · 配方塔**不能再配方**（只能同类融合）—— 否则组合数会爆炸；
-   *   · 配方必须在**这名玩家**已解锁的集合里（开局 2 条 + 锻造卡图纸，§6.6）；
+   *   · 配方**全部开局开放**（0.50.0 去掉图纸卡抽取）；
    *   · 两座塔同等级 —— 除非 forge 羁绊「同调」（可差 1 级，§6.3）。
    *   · **特例**：辅助塔 + 任意战斗塔 → 增幅形态（`AMPLIFIER_ID`）。它不换类型，只给辅助塔加 `focusId`。
    */
@@ -1691,24 +1728,9 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
     return id && own.has(id) ? id : null;
   }
 
-  /** 这名玩家已解锁的配方集合（开局 2 条 + 图纸卡，按 `owned` 派生 → 联机自动同步） */
-  recipeSet(pid = this.viewPid) {
-    const p = this.players[pid];
-    if (!p) return new Set(RECIPE_OPEN);
-    if (!p._recipes) {
-      const set = new Set(RECIPE_OPEN);
-      for (const [cardId, recipe] of Object.entries(BLUEPRINTS)) {
-        if (p.owned && p.owned[cardId]) set.add(recipe);
-      }
-      p._recipes = set;
-    }
-    return p._recipes;
-  }
-
-  /** 选了图纸卡之后要清缓存，下次 `recipeSet` 重新派生 */
-  refreshRecipes(pid = this.viewPid) {
-    const p = this.players[pid];
-    if (p) p._recipes = null;
+  /** 这名玩家可用的配方集合（0.50.0 起全开；保留这个入口给 UI / 测试） */
+  recipeSet() {
+    return new Set(RECIPE_OPEN);
   }
 
   /**
@@ -2193,8 +2215,6 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       p.mods.build.costMul *= TOWER_CARD_COST_MUL;
     }
     p.owned[cardId] = (p.owned[cardId] || 0) + 1;
-    /** 图纸卡（0.42.0 · §6.6）：解锁一条配方 —— `recipeSet` 是按 owned 派生的，清缓存即可 */
-    if (card.dir === 'forge' && BLUEPRINTS[cardId]) this.refreshRecipes(pid);
     this.stats.cardsPicked += 1;
     p.stats.cardsPicked += 1;
     const after = this.heroMaxHp(pid);

@@ -436,15 +436,7 @@ function aiDraft(game, strategy, rngSeed) {
       }
     }
   }
-  /**
-   * 锻造卡（0.42.0 · §6.6）：AI **只会用得上淬火 / 余烬 / 共鸣**（它们对「同类融合」生效），
-   * 图纸类它一张都用不了 —— 因为它不会配方融合（§4.7 的坑）。
-   * 所以这里让 AI 主动躲开图纸：否则测出来的 10 个点全是**仪器的锅**（和 0.18.0 的 econ 偏好同一个病）。
-   */
-  if (CARD_BY_ID[pick]?.id?.startsWith('bp_')) {
-    const better = opts.find((c) => !c.startsWith('bp_'));
-    if (better) pick = better;
-  }
+  // 0.50.0：图纸卡已整体去掉（配方全开），这里不再需要 AI 躲开 bp_* 的补丁。
   game.pickCard(pick);
 }
 

@@ -1840,20 +1840,8 @@ export class Renderer {
       const ty = rotating ? y - Math.sin(aim) * recoil : y;
       drawSprite(ctx, top, tx, ty, { ...opts, rot: rotating ? aim : 0 });
 
-      // 4 级（传奇）没有新图层，所以用一枚金色角标区分（0.19.0）。
-      // 不给每座塔画第 4 套精灵：3 级已经是最精细的一套，再叠图层在 22px 的塔上分不出来。
-      if (t.level > 3) {
-        ctx.beginPath();
-        ctx.moveTo(x - 5, y - 30);
-        ctx.lineTo(x, y - 38);
-        ctx.lineTo(x + 5, y - 30);
-        ctx.closePath();
-        ctx.fillStyle = '#FAC775';
-        ctx.strokeStyle = '#854F0B';
-        ctx.lineWidth = 1;
-        ctx.fill();
-        ctx.stroke();
-      }
+      // 0.50.0：4 / 5 / 6 级的外观由 art.js 的塔图层自己表现（金环 / 菱形 / 八芒星），
+      // 不再额外叠一枚对所有高等级都相同的金色三角标 —— 那样反而看不出具体等级。
 
       /**
        * 塔被压制（0.36.0 沉默者 / 0.37.0 巨像 P2 震晕）：灰环 + 三颗小星星。
