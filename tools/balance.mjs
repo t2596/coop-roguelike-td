@@ -19,7 +19,7 @@
 
 import { Game } from '../src/sim/game.js';
 import { CARD_BY_ID, SYNERGIES } from '../src/sim/cards.js';
-import { TOWERS, TAGS, COOP, SHOP_ITEMS, HEROES, HERO_ORDER, TOWER_UNLOCK, MAX_TOWER_LEVEL, TOWER_TIER_MAX, FUSE_TIER, FUSE_TIER_MAX, EXAMS, EXAM_ORDER, ALL_BOSSES, MONSTERS, WAVES, ACTS } from '../src/sim/config.js';
+import { TOWERS, TAGS, COOP, SHOP_ITEMS, HEROES, HERO_ORDER, TOWER_UNLOCK, MAX_TOWER_LEVEL, TOWER_TIER_MAX, FUSE_TIER, FUSE_TIER_MAX, EXAMS, EXAM_ORDER, ALL_BOSSES, MONSTERS, WAVES, ACTS, TOWER_BRANCHES } from '../src/sim/config.js';
 import { MAP_DEFS, COOP_GEO_HP } from '../src/sim/map.js';
 
 const args = process.argv.slice(2);
@@ -69,6 +69,11 @@ const GRANT = String(arg('grant', '')).split(',').filter(Boolean);
  * 两个数都要看，混在一起就分不清是塔太强还是金币太多。
  */
 const UNLOCK = String(arg('unlock', '')).split(',').filter(Boolean);
+/**
+ * 专精分支（0.51.0 · §4.8）：AI 默认选每座塔的 A 分支；B 对照 / smart 按考题选 / off 不选。
+ * off 只用于量化「未选 / 选错专精损失多少」，不能当作默认基线。
+ */
+const BRANCH_MODE = String(arg('branch', 'A'));
 
 /**
  * AI 是否逛商店。默认开——商店是阶段四的核心系统，AI 不用它就等于没验证过。
@@ -257,6 +262,37 @@ function greedyFuse(game, pid = 0) {
   }
 }
 
+/**
+ * 专精分支选择（0.51.0 · §4.8）：AI 不能「不选」——否则新系统在仪器里等于不存在。
+ * A = 每塔第一项，B = 第二项，smart = 按本波考题挑（没有就退回 A）；off 仅作对照。
+ */
+function aiPickBranches(game, pid = game.viewPid) {
+  if (BRANCH_MODE === 'off') return;
+  const exam = game.examFor ? game.examFor(game.wave) : null;
+  const examId = exam?.id || '';
+  const smartMap = {
+    armor:     { arrow: 'pierce', cannon: 'heavy', ice: 'shatter', poison: 'corrode', sniper: 'mark', emp: 'overload', support: 'focus', trap: 'recycle' },
+    air:       { arrow: 'volley', cannon: 'cluster', ice: 'shatter', poison: 'spread', sniper: 'mark', emp: 'chain', support: 'wide', trap: 'recycle' },
+    swarm:     { arrow: 'volley', cannon: 'cluster', ice: 'frostburst', poison: 'spread', sniper: 'mark', emp: 'chain', support: 'wide', trap: 'recycle' },
+    control:   { arrow: 'volley', cannon: 'cluster', ice: 'frostburst', poison: 'spread', sniper: 'mark', emp: 'overload', support: 'wide', trap: 'farpush' },
+    structure: { arrow: 'pierce', cannon: 'heavy', ice: 'shatter', poison: 'corrode', sniper: 'execute', emp: 'overload', support: 'focus', trap: 'farpush' },
+    econ:      { arrow: 'pierce', cannon: 'heavy', ice: 'shatter', poison: 'corrode', sniper: 'execute', emp: 'overload', support: 'focus', trap: 'recycle' },
+  };
+  for (const t of game.towers) {
+    if (t.owner !== pid || t.branch != null || !game.towerHasBranches(t)) continue;
+    if (game.towerTier(t) < FUSE_TIER.lv3) continue;
+    const cfg = TOWER_BRANCHES[t.type];
+    if (!cfg) continue;
+    const keys = Object.keys(cfg);
+    let want = BRANCH_MODE === 'B' ? keys[1] : keys[0];
+    if (BRANCH_MODE === 'smart') {
+      const smart = smartMap[examId]?.[t.type];
+      if (smart && cfg[smart]) want = smart;
+    }
+    game.pickBranch(t.id, want, pid);
+  }
+}
+
 function aiPrep(game, strategy = 'balanced') {
   const reserve = game.wave <= 5 ? 250 : 0;
   const order = buildOrderFor(game, game.viewPid);
@@ -319,6 +355,7 @@ function aiPrep(game, strategy = 'balanced') {
     if (!game.upgrade(cand.id).ok) break;
   }
 
+  aiPickBranches(game, game.viewPid);
   aiShop(game, strategy);
 }
 
@@ -786,6 +823,7 @@ function aiPrepFor(game, pid, strategy = 'balanced') {
     if (game.gold - cost < reserve) break;
     if (!game.upgrade(cand.id, pid).ok) break;
   }
+  aiPickBranches(game, pid);
   // 商店：货架全队共享，谁先逛谁买（viewPid 已切到 pid，价格与限购按他算）
   aiShop(game, strategy);
   game.viewPid = prev;

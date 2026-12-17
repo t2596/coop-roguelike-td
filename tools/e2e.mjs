@@ -1768,6 +1768,46 @@ async function main() {
       check('测试台全程无报错', errors.length === 0, errors.slice(0, 3).join(' | '));
     }
 
+    // ── 专精分支（0.51.0 · §4.8）：真实 Hud 面板的点选与锁定 + 移动端不溢出 ──
+    console.log('\n[16c] HUD 专精分支：P3 二选一 / 选定锁定 / 390px 不溢出');
+    {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+      await cdp.send('Page.navigate', { url: `${BASE}/tools/hud-harness.html` });
+      await sleep(900);
+      check(
+        'P3 未选专精时面板列出两条路线',
+        (await cdp.count('#sec-context [data-act="pickBranch"]')) === 2,
+        String(await cdp.count('#sec-context [data-act="pickBranch"]')),
+      );
+      const branchText = await cdp.text('#sec-context');
+      check('面板写明选定后本局永久锁定', branchText.includes('专精二选一') && branchText.includes('永久锁定'), branchText.slice(0, 100));
+      check(
+        '390px 宽度下专精面板与按钮都在视口内',
+        await cdp.eval(`(() => {
+          const r = document.getElementById('sec-context').getBoundingClientRect();
+          const bs = [...document.querySelectorAll('#sec-context [data-act="pickBranch"]')].map((b) => b.getBoundingClientRect());
+          return r.left >= -1 && r.right <= innerWidth + 1 && r.height > 0 && bs.length === 2 &&
+            bs.every((b) => b.left >= -1 && b.right <= innerWidth + 1 && b.height > 0) &&
+            document.documentElement.scrollWidth <= innerWidth + 1;
+        })()`),
+      );
+      await cdp.clickEl('#sec-context [data-act="pickBranch"][data-arg2="pierce"]');
+      await sleep(280);
+      const picked = await cdp.eval(`(() => {
+        const g = window.__hudHarness.game, t = window.__hudHarness.branchTower;
+        return { branch: t.branch, crit: g.towerStats(t).critChance, buttons: document.querySelectorAll('#sec-context [data-act="pickBranch"]').length, text: document.getElementById('sec-context').textContent };
+      })()`);
+      check('真实点选把专精写进 Game', picked.branch === 'pierce', JSON.stringify(picked).slice(0, 120));
+      check('点选后立即获得分支数值（暴击 12%）', picked.crit === 0.12, String(picked.crit));
+      check('选定后二选一按钮消失，不提供重选入口', picked.buttons === 0, String(picked.buttons));
+      check('选定后面板展示专精名称与效果', picked.text.includes('专精') && picked.text.includes('穿甲') && picked.text.includes('暴击'), picked.text.slice(0, 120));
+      await cdp.shot('10-branch-panel-mobile');
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+      await sleep(240);
+      await cdp.shot('10b-branch-panel-desktop');
+      check('专精面板环节无控制台报错', errors.length === 0, errors.slice(0, 3).join(' | '));
+    }
+
     // ═══════════════ 第三部分：局外成长的「结算 → 存档」闭环 ═══════════════
     //
     // 前面 [1b] 只验证了「读档 → 购买 → 开局加成」。这一节验证反方向：

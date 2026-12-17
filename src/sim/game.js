@@ -48,6 +48,7 @@ import {
   FUSE_TIER_MAX,
   TOWER_CARD_COST_MUL,
   TOWER_LV3,
+  TOWER_BRANCHES,
   TRAP_IMMUNE,
   SUPPORT_LEVEL,
   ARROW_BURN,
@@ -960,9 +961,23 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
     return Math.min(FUSE_TIER_MAX, (t.level || 1) + (t.fused || 0));
   }
 
+  /** 基础塔（8 座）才有专精分支；配方塔与增幅形态走旧的固定质变 */
+  towerHasBranches(t) {
+    return !!(t && TOWER_BRANCHES[t.type] && !t.crafted);
+  }
+
   /** 该塔当前吃到的 3 级质变（P≥3 起一直生效，升 4 级不会丢） */
   towerLv3Perk(t) {
+    // 0.51.0：基础塔的固定 T3 被专精分支替换；只有未选 / P<3 时没有 T3 效果
+    if (this.towerHasBranches(t)) return null;
     return this.towerTier(t) >= FUSE_TIER.lv3 ? TOWER_LV3[t.type] || null : null;
+  }
+
+  /** 已选定且已激活（P≥3）的专精；未选 / 未激活返回 null */
+  towerBranch(t) {
+    if (!this.towerHasBranches(t) || !t.branch) return null;
+    if (this.towerTier(t) < FUSE_TIER.lv3) return null;
+    return TOWER_BRANCHES[t.type]?.[t.branch] || null;
   }
 
   /**
@@ -1023,14 +1038,33 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       const from = t.recipeFrom;
       if (!Array.isArray(from) || from.length !== 2) return fail('这座塔没有记录来源，拆不了');
       const half = Math.round(t.invested / 2);
-      t.type = from[0];
-      t.level = Math.max(1, t.level);
-      t.fused = 0;
+      /**
+       * 0.51.0：优先按融合时存下的 `recipeSources` 还原两座源塔的等级 / 融合层数 / 原专精；
+       * 旧状态没有这个字段时退回旧的「类型 + 当前等级、无专精」行为。
+       */
+      const sources =
+        Array.isArray(t.recipeSources) && t.recipeSources.length === 2
+          ? t.recipeSources
+          : [
+              { type: from[0], level: Math.max(1, t.level), fused: 0, branch: null },
+              { type: from[1], level: Math.max(1, t.level), fused: 0, branch: null },
+            ];
+      const [a, b] = sources;
+      t.type = a.type;
+      t.level = Math.max(1, a.level ?? t.level);
+      t.fused = a.fused ?? 0;
+      t.branch = a.branch ?? null;
+      t.branchCount = 0;
       t.crafted = false;
       t.recipeFrom = null;
+      t.recipeSources = null;
+      t.focusId = null;
       t.crossFrom = null;
       t.invested = half;
-      this.addTower(from[1], slot.id, t.level, half, pid);
+      this.addTower(b.type, slot.id, Math.max(1, b.level ?? t.level), half, pid, {
+        fused: b.fused ?? 0,
+        branch: b.branch ?? null,
+      });
       this.emit({ t: 'dismantle', x: t.x, y: t.y, pid });
       return ok();
     }
@@ -1041,7 +1075,8 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
     t.level -= 1;
     t.fused = Math.max(0, (t.fused || 0) - 1);
     t.invested = half;
-    this.addTower(t.type, slot.id, t.level, half, pid);
+    // 0.51.0：拆出的两座都保留目标塔原来的专精；已丢失的材料塔专精不会回来
+    this.addTower(t.type, slot.id, t.level, half, pid, { branch: t.branch ?? null });
     this.emit({ t: 'dismantle', x: t.x, y: t.y, pid });
     return ok();
   }
@@ -1146,10 +1181,18 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       if (quench) mine.forgeDmgMul = (mine.forgeDmgMul || 1) * (1 + 0.1 * quench);
     } else {
       const from = [mine.type, theirs.type];
+      /** 0.51.0：配方融合保存双方源塔快照，供拆解还原原专精 / 等级 / 融合层数 */
+      const recipeSources = [
+        { type: mine.type, level: mine.level, fused: mine.fused ?? 0, branch: mine.branch ?? null },
+        { type: theirs.type, level: theirs.level, fused: theirs.fused ?? 0, branch: theirs.branch ?? null },
+      ];
       /** 配方塔不能再配方；但同类型已融合的塔走上面的 same 分支，所以这里只处理新形态 */
       mine.type = req.recipe;
       mine.crafted = true;
       mine.recipeFrom = from;
+      mine.recipeSources = recipeSources;
+      mine.branch = null;
+      mine.branchCount = 0;
     }
     /** 0.49.7：记住队友，塔的卡牌加成为「拥有者 + 队友」的合并（见 towerMods） */
     mine.crossFrom = req.to;
@@ -1339,7 +1382,11 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
     return ok({ card: pick.id });
   }
 
-  /** 直接摆一座塔（拆解 / 跨人融合用）。**不扣钱** —— 钱已经在 `invested` 里记过了 */  addTower(type, slotId, level, invested, pid) {
+  /**
+   * 直接摆一座塔（拆解 / 跨人融合用）。**不扣钱** —— 钱已经在 `invested` 里记过了。
+   * opts 用于配方拆解还原源塔的 fused / branch / recipeSources（0.51.0）。
+   */
+  addTower(type, slotId, level, invested, pid, opts = {}) {
     const slot = this.map.slotById(slotId);
     if (!slot) return null;
     const t = {
@@ -1351,7 +1398,10 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       x: slot.x,
       y: slot.y,
       level,
-      fused: 0,
+      fused: opts.fused ?? 0,
+      branch: opts.branch ?? null,
+      branchCount: 0,
+      recipeSources: opts.recipeSources ?? null,
       cd: 0,
       invested,
       stunUntil: 0,
@@ -1403,6 +1453,7 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
     const mt = this.towerMods(t);
     // 3 级质变按**有效阶位**判定（0.33.0：融合能让它提前到来）
     const lv3 = this.towerLv3Perk(t);
+    const br = this.towerBranch(t);
     /**
      * 锻造卡的塔伤加成（0.42.0 · §6.6）：
      * · 淬火：这座塔每次融合后 +10%（叠在塔自己身上，`forgeDmgMul`）
@@ -1421,7 +1472,7 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       rate: def.rate * (TOWERS[t.type]?.crafted ? mt.recipeRateMul || 1 : 1),
       range: def.range * TOWER_LEVEL_RANGE[lv] * mt.rangeMul,
       aoe: def.aoe
-        ? def.aoe * (lv3?.aoeMul ?? 1) * mt.cannonRadiusMul
+        ? def.aoe * (lv3?.aoeMul ?? 1) * (br?.aoeMul ?? 1) * mt.cannonRadiusMul
         : 0,
       slow: def.slow
         ? Math.min(
@@ -1440,6 +1491,7 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       poisonStacks: def.poisonStacks
         ? def.poisonStacks +
           (lv3?.extraStacks ?? 0) +
+          (br?.extraStacks ?? 0) +
           mt.poisonMaxStacks +
           (def.id === 'plaguecannon' && own.plague_mastery ? 2 : 0)
         : 0,
@@ -1448,7 +1500,7 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       goldPerWave: 0,
       // —— 电磁塔专用（0.17.0）——
       /** 一次攻击总共命中几个目标（含主目标），3 级质变再加 2 */
-      chain: def.chain ? def.chain + (lv3?.chainExtra ?? 0) + (def.id === 'emp' ? mt.chainExtra || 0 : 0) : 0,
+      chain: def.chain ? def.chain + (lv3?.chainExtra ?? 0) + (br?.chainExtra ?? 0) + (def.id === 'emp' ? mt.chainExtra || 0 : 0) : 0,
       /** 电弧跳跃半径 */
       jumpR: def.jumpR ?? 0,
       /** 瘫痪时长（秒）。只停移动，与冰塔冻结同义 */
@@ -1458,9 +1510,9 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       pierce: !!lv3?.pierce,
       // —— 传送陷阱专用（0.17.0）——
       /** 每次往回推的路径比例（每级 +15%，见 config.js 的 TOWERS.trap） */
-      push: def.push ? def.push * (1 + 0.15 * lv) : 0,
+      push: def.push ? def.push * (1 + 0.15 * lv) * (br?.pushMul ?? 1) : 0,
       /** 充能时间（秒）；3 级质变 -25% */
-      recharge: def.cd ? def.cd * (lv3?.cdMul ?? 1) : 0,
+      recharge: def.cd ? def.cd * (lv3?.cdMul ?? 1) * (br?.rechargeMul ?? 1) : 0,
       /** 超导塔（0.42.0 · §4.7）：脉冲冻结时长 + 冻结期间易伤 */
       pulseFreeze: def.pulseFreeze ?? 0,
       vuln: def.vuln ?? 0,
@@ -1471,10 +1523,12 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
        * 质变参数（3 级就位，超阶 / 终极在函数末尾覆盖）。
        * **攻击分支统一读 `st.*`，不要再直接读 `TOWER_LV3`** —— 否则超阶改不动它们。
        */
-      critChance: lv3?.critChance ?? 0,
-      critMul: lv3?.critMul ?? TOWER_LV3.arrow.critMul,
-      freezeChance: lv3?.freezeChance ?? 0,
-      freezeDur: lv3?.freezeDur ?? 0,
+      critChance: lv3?.critChance ?? br?.critChance ?? 0,
+      critMul: lv3?.critMul ?? br?.critMul ?? TOWER_LV3.arrow.critMul,
+      critPierce: 0,
+      armorPen: br?.armorPen ?? 0,
+      freezeChance: lv3?.freezeChance ?? br?.freezeChance ?? 0,
+      freezeDur: lv3?.freezeDur ?? br?.freezeDur ?? 0,
     };
     if (t.type === 'support') {
       // 辅助塔的光环表只有 4 档（1–4 级），融合把 P 顶到 5/6 时取最后一档，
@@ -1482,6 +1536,10 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       st.aura = SUPPORT_LEVEL.aura[Math.min(lv, SUPPORT_LEVEL.aura.length - 1)] * mt.supportAuraMul;
       st.goldPerWave = SUPPORT_LEVEL.gold[Math.min(lv, SUPPORT_LEVEL.gold.length - 1)];
       st.range = def.range * (lv3?.rangeMul ?? 1) * mt.rangeMul * (mt.supportRangeMul || 1);
+      if (br) {
+        st.aura *= br.auraMul ?? 1;
+        st.range *= br.rangeMul ?? 1;
+      }
       /**
        * 增幅形态（0.42.0 · §4.7）：**光环从「团队」变「赌一座塔」** ——
        * 攻速 +60%（普通辅助塔 +30%），但半径 170 → 120、只对 `focusId` 生效、产金 35 → 20。
@@ -1504,9 +1562,9 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
     const perks = this.towerTierPerks(t);
     for (const p of [perks.p5, perks.p6]) {
       if (!p) continue;
-      if (p.aoeMul) st.aoe = (def.aoe || 0) * p.aoeMul * mt.cannonRadiusMul;
+      if (p.aoeMul) st.aoe = (def.aoe || 0) * p.aoeMul * (br?.aoeMul ?? 1) * mt.cannonRadiusMul;
       if (p.rechargeMul) st.recharge *= p.rechargeMul;
-      if (p.aura !== undefined) st.aura = p.aura;
+      if (p.aura !== undefined) st.aura = p.aura * (br?.auraMul ?? 1);
       if (p.critChance !== undefined) st.critChance = p.critChance;
       if (p.freezeChance !== undefined) st.freezeChance = p.freezeChance;
       if (p.freezeDur !== undefined) st.freezeDur = p.freezeDur;
@@ -1637,6 +1695,10 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       level: this.hasRelic('flawless') ? 2 : 1,
       /** 融合层数（0.33.0）。P = level + fused；见 towerTier */
       fused: 0,
+      /** 专精（0.51.0）：选定后本局锁定；P<3 时暂不激活 */
+      branch: null,
+      branchCount: 0,
+      recipeSources: null,
       cd: 0,
       invested: cost,
       stunUntil: 0,
@@ -1665,6 +1727,26 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
     t.invested += cost;
     this.emit({ t: 'upgrade', x: t.x, y: t.y, level: t.level, pid });
     return ok();
+  }
+
+  /**
+   * 选择专精分支（0.51.0 · §4.8）：只在备战阶段、P≥3、尚未选择时可选。
+   * 选定后本局永久锁定；拆解保留 / 还原原专精，不提供重选。
+   */
+  pickBranch(towerId, branchId, pid = this.viewPid) {
+    if (this.phase !== 'prep') return fail('只能在备战阶段选择专精');
+    const t = this.towers.find((x) => x.id === towerId);
+    if (!t) return fail('塔不存在');
+    if (t.owner !== pid) return fail('只能选择自己塔的专精');
+    if (!this.towerHasBranches(t)) return fail('这座塔没有专精分支');
+    if (this.towerTier(t) < FUSE_TIER.lv3) return fail('达到 P3 才能选择专精');
+    if (t.branch != null) return fail('专精已锁定，本局不能重选');
+    const cfg = TOWER_BRANCHES[t.type]?.[branchId];
+    if (!cfg) return fail('未知的专精分支');
+    t.branch = branchId;
+    t.branchCount = 0;
+    this.emit({ t: 'branch', x: t.x, y: t.y, towerType: t.type, branch: branchId, pid });
+    return ok({ branch: branchId });
   }
 
   sell(towerId, pid = this.viewPid) {
@@ -1837,8 +1919,15 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       if (!recipe) return fail('这两座塔不能配方融合');
       const i = this.towers.indexOf(s);
       const from = [t.type, s.type];
-      // 记下来源：拆解（0.45.0 的「回炉」）要把这两座原样还回去
-      t.recipeFrom = from;
+      /**
+       * 0.51.0：先快照两座源塔的等级 / 融合层 / 专精，再改结果塔。
+       * 基础塔阶段配方塔本身 `branch = null`（源专精暂不生效，等 §4.8.9 变种）；
+       * 但 `recipeSources` 必须留下 —— 配方拆解要按它还原两座源塔的原专精。
+       */
+      const recipeSources = [
+        { type: t.type, level: t.level, fused: t.fused ?? 0, branch: t.branch ?? null },
+        { type: s.type, level: s.level, fused: s.fused ?? 0, branch: s.branch ?? null },
+      ];
       if (recipe === AMPLIFIER_ID) {
         /**
          * 增幅形态：辅助塔盯住**自己最近的另一座己方塔**（材料塔要被吞掉，不能盯它）。
@@ -1858,6 +1947,11 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
         const bonus = this.forgeRecipeBonus(pid) + (this.hasRelic('twin_pact') ? 1 : 0);
         if (bonus) t.level = Math.min(MAX_TOWER_LEVEL + 2, t.level + bonus);
       }
+      // 记下来源：拆解（0.45.0 的「回炉」）要把这两座原样还回去
+      t.recipeFrom = from;
+      t.recipeSources = recipeSources;
+      t.branch = null;
+      t.branchCount = 0;
       t.invested += s.invested;
       if (quench) t.forgeDmgMul = (t.forgeDmgMul || 1) * (1 + 0.1 * quench);
       this.towers.splice(i, 1);
@@ -3277,6 +3371,11 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
     m.poisonUntil = 0;
     m.burnDps = 0;
     m.burnUntil = 0;
+    /** 专精附加状态（0.51.0）：阶段转换清空霜爆待触发与标记 */
+    m.freezeBurst = null;
+    m.freezeBurstAt = 0;
+    m.markUntil = 0;
+    m.markBonus = 0;
     m.invulnUntil = this.time + PHASE_INVULN;
     this.emit({ t: 'phase', x: m.x, y: m.y, phase: want, bossType: m.type });
 
@@ -3436,11 +3535,23 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
      * 放在抗性之前 —「易伤」应该是**乘在最终伤害上**的，而不是只放大某一类。
      */
     if (this.time < (m.vulnUntil || 0)) d *= 1 + (m.vuln || 0);
+    /** 标记（0.51.0）：全队伤害 +10%，不叠加；Boss 转阶段清掉 */
+    if (this.time < (m.markUntil || 0)) d *= 1 + (m.markBonus || 0.1);
     if (type !== 'true') {
       // 「破甲之刃」：英雄伤害无视一部分抗性
-      const pen = src === 'hero' ? p.mods.hero.armorPen : 0;
-      if (type === 'phys') d *= 1 - m.armor * (1 - pen);
-      else d *= 1 - m.magicResist * (1 - pen);
+      const pen = Math.min(1, (src === 'hero' ? p.mods.hero.armorPen : 0) + (opts?.armorPen || 0));
+      if (type === 'phys') {
+        let armor = m.armor || 0;
+        /** 蚀甲（0.51.0）：每层毒按配置降低护甲（最多 3 层；Boss / 精英减半） */
+        if (m.corrodePerStack && (m.poisonStacks || 0) > 0 && this.time < (m.poisonUntil || 0)) {
+          const def = MONSTERS[m.type];
+          const scale = def?.boss || def?.elite ? 0.5 : 1;
+          armor *= 1 - Math.min(0.3, m.poisonStacks * m.corrodePerStack * scale);
+        }
+        d *= 1 - armor * (1 - pen);
+      } else {
+        d *= 1 - m.magicResist * (1 - pen);
+      }
     }
     if (src === 'hero' && p.mods.hero.eliteDmg > 0) {
       const def = MONSTERS[m.type];
@@ -3496,9 +3607,38 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
 
   killMonster(m, src, pid = this.viewPid) {
     if (m.dead) return;
+    /** 霜爆（0.51.0）：冻结中的目标被击杀也触发范围减速 */
+    if (m.freezeBurst) this.triggerFreezeBurst(m);
     m.dead = true;
     m.hp = 0;
     this.stats.kills += 1;
+
+    /**
+     * 蔓延（0.51.0）：毒达到 4 层后，目标死亡时把 2 层毒扩散给 90px 内最近的 1 个敌人。
+     * 只扩散一次，不消耗原目标的毒层；目标没有可扩散对象就无事发生。
+     */
+    if (
+      m.poisonSpreadBranch &&
+      (m.poisonStacks || 0) >= (m.poisonSpreadThreshold || 4) &&
+      (m.poisonDps || 0) > 0 &&
+      this.time < (m.poisonUntil || 0)
+    ) {
+      const radius = m.poisonSpreadRadius || 90;
+      const o = this.nearestMonster(m, [m], radius, false, false);
+      if (o) {
+        this.emit({ t: 'boom', x: m.x, y: m.y, r: radius, kind: 'poison' });
+        for (let i = 0; i < (m.poisonSpreadLayers || 2); i++) {
+          this.applyPoison(
+            o,
+            m.poisonDps || 0,
+            m.poisonMaxStacks || 4,
+            4,
+            m.poisonOwner ?? pid,
+            m.poisonMods || null,
+          );
+        }
+      }
+    }
 
     /**
      * 「疫病绽放」（0.43.0）：**中毒的目标死亡时**，把剩余毒伤按比例炸给周围的怪。
@@ -3687,6 +3827,26 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
    *   'bash'  英雄震地 / 重锤
    * 规则：**新到期时间不早于旧的才覆盖来源**，否则短眩晕会把长冰冻的外观改掉。
    */
+  /** 是否处于被控状态（减速 / 冻结 / 瘫痪）——过载、碎冰共用 */
+  isControlled(m) {
+    return this.time < (m.stunUntil || 0) || this.time < (m.slowUntil || 0);
+  }
+
+  /** 霜爆（0.51.0）：冻结结束或冻结目标死亡时，给周围敌人施加减速 */
+  triggerFreezeBurst(m) {
+    const fb = m.freezeBurst;
+    if (!fb) return;
+    m.freezeBurst = null;
+    m.freezeBurstAt = 0;
+    const r2 = (fb.radius || 70) ** 2;
+    this.emit({ t: 'freeze', x: m.x, y: m.y, r: fb.radius || 70 });
+    for (const o of this.monsters) {
+      if (o.dead || o === m) continue;
+      if (dist2(o.x, o.y, m.x, m.y) > r2) continue;
+      this.applySlow(o, fb.slow ?? 0.3, fb.dur ?? 1.5, fb.pid ?? 0, fb.mods || null);
+    }
+  }
+
   applyStun(m, dur, kind, pid = this.viewPid) {
     // 沼泽规则（0.34.0）：冻结 / 瘫痪时长减半。**英雄的震地（bash）不算**——
     // 规则针对的是塔的控制流，英雄技能不该被地图砍。
@@ -3968,6 +4128,7 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
   towerAttack(t, st, def, target) {
     const pid = t.owner ?? 0;
     const mt = this.towerMods(t);
+    const br = this.towerBranch(t);
 
     /**
      * 配方塔（0.40.0 · §4.7）：每条配方一个**动词**，不是 A + B 的数值相加。
@@ -4043,33 +4204,68 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       }
       /** 「齐射」（0.43.0）：一定概率追加一支 60% 伤害的箭（在下面统一结算） */
       const volley = mt.arrowVolley > 0 && this.rng.chance(mt.arrowVolley);
+      const applyArrowBurn = (tg) => {
+        if (!mt.arrowBurn || tg.dead) return;
+        tg.burnDps = Math.max(tg.burnDps, ARROW_BURN.dps * TOWER_LEVEL_MUL[t.level - 1] * mt.burnMul);
+        tg.burnUntil = Math.max(tg.burnUntil, this.time + ARROW_BURN.dur);
+        tg.burnOwner = pid;
+        tg.burnMods = mt;
+        if (mt.burnExplode) tg.burnExplode = true;
+      };
+      const hitOpts = { mods: mt, armorPen: st.armorPen || 0 };
       for (const tg of targets) {
         let dmg = st.dmg;
         // 质变按有效阶位判定（0.33.0：融合出来的 Lv2 也能暴击）
         const crit = this.rng.chance(st.critChance || 0);
         if (crit) dmg *= st.critMul;
         this.emit({ t: 'tracer', x1: t.x, y1: t.y, x2: tg.x, y2: tg.y, kind: 'arrow', crit });
-        this.dealDamage(tg, dmg, 'phys', 'tower', pid, { mods: mt });
-        if (mt.arrowBurn) {
-          tg.burnDps = Math.max(tg.burnDps, ARROW_BURN.dps * TOWER_LEVEL_MUL[t.level - 1] * mt.burnMul);
-          tg.burnUntil = Math.max(tg.burnUntil, this.time + ARROW_BURN.dur);
-          tg.burnOwner = pid;
-          tg.burnMods = mt;
-          if (mt.burnExplode) tg.burnExplode = true;
+        this.dealDamage(tg, dmg, 'phys', 'tower', pid, hitOpts);
+        applyArrowBurn(tg);
+        /**
+         * 穿甲（0.51.0）：暴击额外穿透 1 个目标；超阶 P6 的 critPierce 也在这里统一结算。
+         * 穿透箭不再额外判定暴击，避免一条链无限触发。
+         */
+        const extraPierce = Math.min(
+          2,
+          (br?.id === 'pierce' ? br.critPierce || 1 : 0) + (st.critPierce || 0),
+        );
+        if (crit && extraPierce > 0) {
+          for (let k = 0; k < extraPierce; k++) {
+            const extra = this.findTowerTarget(t.x, t.y, st.range, def.canHitFlying, tg);
+            if (!extra) break;
+            this.emit({ t: 'tracer', x1: t.x, y1: t.y, x2: extra.x, y2: extra.y, kind: 'arrow', crit: true });
+            this.dealDamage(extra, dmg, 'phys', 'tower', pid, hitOpts);
+            applyArrowBurn(extra);
+          }
+        }
+      }
+      /** 连珠（0.51.0）：每第 4 次攻击追加 1 支 65% 伤害的箭，优先打不同目标 */
+      if (br?.id === 'volley') {
+        t.branchCount = (t.branchCount || 0) + 1;
+        if (t.branchCount % (br.every || 4) === 0) {
+          const extra = this.findTowerTarget(t.x, t.y, st.range, def.canHitFlying, target) || target;
+          const extraDmg = st.dmg * (br.extraDmg || 0.65);
+          this.emit({ t: 'tracer', x1: t.x, y1: t.y, x2: extra.x, y2: extra.y, kind: 'arrow', crit: false });
+          this.dealDamage(extra, extraDmg, 'phys', 'tower', pid, hitOpts);
+          applyArrowBurn(extra);
         }
       }
       /** 「齐射」（0.43.0）：追加一击，60% 伤害 */
       if (volley && !target.dead) {
         this.emit({ t: 'tracer', x1: t.x, y1: t.y, x2: target.x, y2: target.y, kind: 'arrow' });
-        this.dealDamage(target, st.dmg * 0.6, 'phys', 'tower', pid, { mods: mt });
+        this.dealDamage(target, st.dmg * 0.6, 'phys', 'tower', pid, hitOpts);
       }
       return;
     }
 
     if (t.type === 'sniper') {
-      // 狙击塔（0.17.0）：单体 · 超远 · 对 Boss 双倍；3 级穿甲弹改成 true 伤害（无视一切抗性）
+      // 狙击塔（0.17.0）：单体 · 超远 · 对 Boss 双倍；3 级固定穿甲已被专精分支替换
       const isBoss = !!MONSTERS[target.type].boss;
-      const dmg = isBoss ? st.dmg * def.bossMul : st.dmg;
+      let dmg = isBoss ? st.dmg * def.bossMul : st.dmg;
+      /** 处决（0.51.0）：对生命低于 25% 的敌人 ×2 */
+      if (br?.id === 'execute' && target.hp <= target.maxHp * (br.threshold || 0.25)) {
+        dmg *= br.mul || 2;
+      }
       this.emit({
         t: 'tracer',
         x1: t.x,
@@ -4080,6 +4276,11 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
         boss: isBoss,
       });
       this.dealDamage(target, dmg, st.pierce ? 'true' : 'phys', 'tower', pid, { ignoreAegis: !!st.pierce, mods: mt });
+      /** 标记（0.51.0）：命中后 4 秒内受到的伤害 +10%，全队生效、不叠加 */
+      if (br?.id === 'mark' && !target.dead) {
+        target.markUntil = Math.max(target.markUntil || 0, this.time + (br.dur || 4));
+        target.markBonus = Math.max(target.markBonus || 0, br.vuln || 0.1);
+      }
       return;
     }
 
@@ -4095,11 +4296,14 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       let fx = t.x;
       let fy = t.y;
       for (const m of chained) {
+        let dmg = st.dmg;
+        /** 过载（0.51.0）：对已瘫痪 / 被控（减速也算）目标 +40% */
+        if (br?.id === 'overload' && this.isControlled(m)) dmg *= br.controlledMul || 1.4;
         this.emit({ t: 'tracer', x1: fx, y1: fy, x2: m.x, y2: m.y, kind: 'arc' });
-        this.dealDamage(m, st.dmg, 'magic', 'tower', pid, { mods: mt });
+        this.dealDamage(m, dmg, 'magic', 'tower', pid, { mods: mt });
         // 瘫痪 = 停移动，与冰塔冻结完全同义（不打断近战），见 config.js 的 emp.stun
         if (!m.dead && !m.controlImmune) {
-          this.applyStun(m, st.stun, 'shock', pid);
+          this.applyStun(m, st.stun + (br?.id === 'overload' ? br.stunBonus || 0.15 : 0), 'shock', pid);
           this.emit({ t: 'stun', kind: 'shock', x: m.x, y: m.y });
         }
         fx = m.x;
@@ -4112,23 +4316,51 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       this.emit({ t: 'tracer', x1: t.x, y1: t.y, x2: target.x, y2: target.y, kind: 'shell' });
       this.emit({ t: 'boom', x: target.x, y: target.y, r: st.aoe, kind: 'shell' });
       const r2 = st.aoe * st.aoe;
+      const centerR2 = (st.aoe * (br?.centerRadius ?? 0.5)) ** 2;
       for (const m of this.monsters) {
         if (m.dead || m.flying) continue;
         if (dist2(m.x, m.y, target.x, target.y) > r2) continue;
-        this.dealDamage(m, st.dmg, 'phys', 'tower', pid, { mods: mt });
+        let dmg = st.dmg;
+        /** 重炮（0.51.0）：爆炸中心区域 +35% 伤害 */
+        if (br?.id === 'heavy' && dist2(m.x, m.y, target.x, target.y) <= centerR2) {
+          dmg *= br.centerMul || 1.35;
+        }
+        this.dealDamage(m, dmg, 'phys', 'tower', pid, { mods: mt });
         if (mt.cannonSlow) this.applySlow(m, CANNON_SLOW.factor, CANNON_SLOW.dur, pid, mt);
+      }
+      /** 集束（0.51.0）：主爆后分裂 3 个 55% 伤害、半径 65% 的次级爆炸 */
+      if (br?.id === 'cluster') {
+        const sr = st.aoe * (br.shardRadius || 0.65);
+        const sr2 = sr * sr;
+        const off = st.aoe * (br.shardOffset || 0.95);
+        const n = br.shards || 3;
+        for (let i = 0; i < n; i++) {
+          const a = (i * Math.PI * 2) / n - Math.PI / 2 + (t.id || 0) * 0.37;
+          const ox = target.x + Math.cos(a) * off;
+          const oy = target.y + Math.sin(a) * off;
+          this.emit({ t: 'boom', x: ox, y: oy, r: sr, kind: 'shell' });
+          for (const m of this.monsters) {
+            if (m.dead || m.flying) continue;
+            if (dist2(m.x, m.y, ox, oy) > sr2) continue;
+            this.dealDamage(m, st.dmg * (br.shardDmg || 0.55), 'phys', 'tower', pid, { mods: mt });
+            if (mt.cannonSlow) this.applySlow(m, CANNON_SLOW.factor, CANNON_SLOW.dur, pid, mt);
+          }
+        }
       }
       return;
     }
 
     if (t.type === 'ice') {
       this.emit({ t: 'tracer', x1: t.x, y1: t.y, x2: target.x, y2: target.y, kind: 'ice' });
-        this.dealDamage(target, st.dmg, 'phys', 'tower', pid, { mods: mt });
-        this.applySlow(target, st.slow, st.slowDur, pid, mt);
+      let dmg = st.dmg;
+      /** 碎冰（0.51.0）：对已经减速 / 冻结的目标 +35% 伤害 */
+      if (br?.id === 'shatter' && this.isControlled(target)) dmg *= br.controlledMul || 1.35;
+      this.dealDamage(target, dmg, 'phys', 'tower', pid, { mods: mt });
+      this.applySlow(target, st.slow, st.slowDur, pid, mt);
       // 「剧毒冰刺」：冰塔命中叠 1 层毒
       if (mt.venomIce && !target.dead) {
         const cap = TOWERS.poison.poisonStacks + mt.poisonMaxStacks + (this.towerLv3Perk(t)?.extraStacks ?? 0);
-          this.applyPoison(target, VENOM_ICE.dps, cap, VENOM_ICE.dur, pid, mt);
+        this.applyPoison(target, VENOM_ICE.dps, cap, VENOM_ICE.dur, pid, mt);
       }
       if (
         (st.freezeChance || 0) > 0 &&
@@ -4137,14 +4369,37 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
         this.rng.chance(st.freezeChance)
       ) {
         this.applyStun(target, st.freezeDur || 1, 'ice', pid);
-        this.emit({ t: 'freeze', x: target.x, y: target.y });
+        /** 霜爆（0.51.0）：冻结结束时（或冻结目标被击杀时）爆出范围减速 */
+        if (br?.id === 'frostburst') {
+          target.freezeBurst = {
+            pid,
+            mods: mt,
+            radius: br.burstRadius || 70,
+            slow: br.burstSlow || 0.3,
+            dur: br.burstDur || 1.5,
+          };
+          target.freezeBurstAt = target.stunUntil;
+        }
+        this.emit({ t: 'freeze', x: target.x, y: target.y, r: br?.id === 'frostburst' ? br.burstRadius : undefined });
       }
       return;
     }
 
     if (t.type === 'poison') {
       this.emit({ t: 'tracer', x1: t.x, y1: t.y, x2: target.x, y2: target.y, kind: 'poison' });
-        this.applyPoison(target, st.poisonDps, st.poisonStacks, def.poisonDur, pid, mt);
+      this.applyPoison(target, st.poisonDps, st.poisonStacks, def.poisonDur, pid, mt);
+      if (!target.dead && br?.id === 'spread') {
+        /** 蔓延（0.51.0）：击杀时若达到 4 层，向附近 1 个敌人扩散 2 层 */
+        target.poisonSpreadBranch = true;
+        target.poisonSpreadThreshold = br.threshold || 4;
+        target.poisonSpreadRadius = br.radius || 90;
+        target.poisonSpreadLayers = br.layers || 2;
+        target.poisonMaxStacks = Math.max(target.poisonMaxStacks || 0, st.poisonStacks);
+      }
+      if (!target.dead && br?.id === 'corrode') {
+        target.corrodePerStack = Math.max(target.corrodePerStack || 0, br.perStack || 0.1);
+      }
+      return;
     }
   }
 
@@ -4359,6 +4614,8 @@ oForge：关掉锻造卡替换制（0.42.0），只给 alance.mjs --forge off �
       this.dealDamage(m, m.burnDps * DT, 'magic', 'dot', m.burnOwner ?? 0, m.burnMods ? { mods: m.burnMods } : null);
         if (m.dead) continue;
       }
+      /** 霜爆（0.51.0）：冻结自然结束时触发范围减速（击杀在 killMonster 里触发） */
+      if (m.freezeBurstAt && this.time >= m.freezeBurstAt) this.triggerFreezeBurst(m);
       if (m.regen) m.hp = Math.min(m.maxHp, m.hp + m.maxHp * m.regen * DT);
 
       /**

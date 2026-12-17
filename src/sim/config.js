@@ -844,6 +844,97 @@ export const TOWER_LV3 = {
 };
 
 /**
+ * 塔的专精分支（0.51.0 · §4.8）：8 座基础塔在 P≥3 时二选一，**替换**旧的固定 T3 质变。
+ *
+ * - 对象 key 顺序 = UI 的 A / B（每个塔第一项是 A，第二项是 B）。
+ * - 只在 `TOWER_BRANCHES[type]` 且塔不是 crafted 时可用；选后本局永久锁定。
+ * - 配方塔 + 增幅形态不在这张表里，继续沿用 TOWER_LV3。
+ * - 数值是首版，必须用 balance.mjs --branch A|B|off / smart 逐塔扫参。
+ */
+export const TOWER_BRANCHES = {
+  arrow: {
+    volley: {
+      id: 'volley', name: '连珠', desc: '每第 4 次攻击额外射 1 支 65% 伤害的箭（优先不同目标）',
+      every: 4, extraDmg: 0.65,
+    },
+    pierce: {
+      id: 'pierce', name: '穿甲', desc: '箭矢无视 35% 护甲；12% 暴击（×2），暴击额外穿透 1 个目标',
+      armorPen: 0.35, critChance: 0.12, critMul: 2, critPierce: 1,
+    },
+  },
+  cannon: {
+    cluster: {
+      id: 'cluster', name: '集束', desc: '爆炸分裂为 3 个 45% 伤害、半径 60% 的次级爆炸',
+      shards: 3, shardDmg: 0.45, shardRadius: 0.6, shardOffset: 0.9,
+    },
+    heavy: {
+      id: 'heavy', name: '重炮', desc: '爆炸半径 +12%，中心区域伤害 +15%',
+      aoeMul: 1.12, centerMul: 1.15, centerRadius: 0.4,
+    },
+  },
+  ice: {
+    frostburst: {
+      id: 'frostburst', name: '霜爆', desc: '15% 冻结 0.8 秒；冻结结束或冻结目标被击杀时，对 70px 内敌人施加 1.5 秒减速',
+      freezeChance: 0.15, freezeDur: 0.8, burstRadius: 70, burstSlow: 0.3, burstDur: 1.5,
+    },
+    shatter: {
+      id: 'shatter', name: '碎冰', desc: '15% 冻结 0.8 秒；对已减速 / 冻结目标伤害 +20%',
+      freezeChance: 0.15, freezeDur: 0.8, controlledMul: 1.2,
+    },
+  },
+  poison: {
+    spread: {
+      id: 'spread', name: '蔓延', desc: '毒层上限 +1（4 层）；达到 4 层后，击杀时把 2 层毒扩散到 90px 内 1 个敌人',
+      extraStacks: 1, threshold: 4, radius: 90, layers: 2,
+    },
+    corrode: {
+      id: 'corrode', name: '蚀甲', desc: '每层毒使目标护甲 -6%（最多 3 层，Boss / 精英减半）',
+      perStack: 0.06, maxStacks: 3, eliteMul: 0.5,
+    },
+  },
+  support: {
+    wide: {
+      id: 'wide', name: '广域', desc: '光环范围 +30%，光环攻速加成 -5%',
+      rangeMul: 1.3, auraMul: 0.95,
+    },
+    focus: {
+      id: 'focus', name: '强能', desc: '光环攻速加成 +10%，光环范围 -10%',
+      auraMul: 1.1, rangeMul: 0.9,
+    },
+  },
+  sniper: {
+    execute: {
+      id: 'execute', name: '处决', desc: '对生命低于 25% 的敌人伤害 ×1.85',
+      threshold: 0.25, mul: 1.85,
+    },
+    mark: {
+      id: 'mark', name: '标记', desc: '命中后标记 4 秒，使其受到全队伤害 +7%（不叠加）',
+      dur: 4, vuln: 0.07,
+    },
+  },
+  emp: {
+    chain: {
+      id: 'chain', name: '连锁', desc: '电弧连锁目标 +2',
+      chainExtra: 2,
+    },
+    overload: {
+      id: 'overload', name: '过载', desc: '对已瘫痪 / 被控目标伤害 +25%，瘫痪时间 +0.1 秒',
+      controlledMul: 1.25, stunBonus: 0.1,
+    },
+  },
+  trap: {
+    farpush: {
+      id: 'farpush', name: '远送', desc: '推回距离 +25%，充能时间 +5%',
+      pushMul: 1.25, rechargeMul: 1.05,
+    },
+    recycle: {
+      id: 'recycle', name: '回充', desc: '充能时间 -18%，推回距离 -15%',
+      rechargeMul: 0.82, pushMul: 0.85,
+    },
+  },
+};
+
+/**
  * 塔卡的「工程折扣」（0.21.0）：每抽到一张塔防强化卡，建塔与升级费用 ×0.985。
  *
  * 为什么需要它：0.20.0 的基线里**纯塔防流是最弱的（39.0%）**，而且它的问题和经济流正好相反——

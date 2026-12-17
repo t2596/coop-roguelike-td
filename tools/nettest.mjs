@@ -287,6 +287,11 @@ async function main() {
     ok('快照：结果塔 Lv2 · 融合 1 层', ft && ft.level === 2 && ft.fused === 1, JSON.stringify(ft));
     ok('快照：材料塔消失（塔位腾出来）', ra.towers.length === 3, String(ra.towers.length));
     ok('副本上的 towerTier 也一致（fused 确实进了协议 v8）', ft && ra.towerTier(ft) === 3 && rb.towerTier(ft) === 3);
+    ok(
+      '快照塔带 branch / recipeSources 默认值（协议 v16）',
+      ft && 'branch' in ft && 'recipeSources' in ft && ft.branch === null && ra.towers.every((t) => 'branch' in t && 'recipeSources' in t),
+      JSON.stringify(ft),
+    );
 
     // ───────────────────────── 拆解（0.45.0，协议 v11） ─────────────────────────
     section('拆解与跨人融合（0.45.0，协议 v11）');
@@ -309,6 +314,16 @@ async function main() {
     );
     const noFused = await a.cmd('dismantle', [mineAfter[0].id]);
     ok('没有融合层的塔拆不了', noFused.ok === false, JSON.stringify(noFused));
+    // 协议 v16：pickBranch 白名单存在；真实指令会被服务器接收，并因 P3 前不可选被拒
+    ok('pickBranch 进了指令白名单（协议 v16）', COMMANDS.pickBranch === 2);
+    const earlyBranch = await a.cmd('pickBranch', [mineAfter[0].id, 'pierce']);
+    ok(
+      'pickBranch 被服务器接收并按规则拒绝（P3 前不可选）',
+      earlyBranch.ok === false && (earlyBranch.reason.includes('P3') || earlyBranch.reason.includes('备战阶段')),
+      JSON.stringify(earlyBranch),
+    );
+    const badBranchArgs = await a.cmd('pickBranch', [mineAfter[0].id]);
+    ok('pickBranch 参数个数校验', badBranchArgs.ok === false, JSON.stringify(badBranchArgs));
 
     // ───────────────────────── 跨人融合（0.45.0，协议 v11） ─────────────────────────
     // 规则：只能配方融合；结果归发起者；被吞的塔 70% 折共享金币；对方拿协锻（商店 9 折）

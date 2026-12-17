@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>HUD 测试台 · 遗物 / 重铸 / Boss 掉落（0.49.1）</title>
+<title>HUD 测试台 · 遗物 / 重铸 / Boss 掉落 / 专精分支（0.51.0）</title>
 <style>
   /* 开发工具页：不加载 style.css（它假设了主界面的布局），只保证按钮可见、可点、不互相遮挡 */
   html, body { margin: 0; background: #f4f2ec; color: #2c2c2a;
@@ -32,9 +32,10 @@
   <div id="sec-wave" class="wave box"></div>
   <div id="sec-owned" class="owned box"></div>
   <div id="owned-badge" class="badge"></div>
+  <div id="sec-context" class="box"></div>
 
   <div class="hidden">
-    <div id="sec-hero"></div><div id="sec-team"></div><div id="sec-context"></div>
+    <div id="sec-hero"></div><div id="sec-team"></div>
     <div id="sec-shop"></div><div id="toast"></div>
     <div id="ov-start"></div><div id="ov-lobby"></div><div id="ov-draft"></div>
     <div id="ov-end"></div><div id="ov-meta"></div><div id="meta-list"></div>
@@ -79,6 +80,11 @@ const actions = new Proxy(
       render();
       return r;
     },
+    pickBranch(towerId, branchId) {
+      const r = game.pickBranch(towerId, branchId, 0);
+      render();
+      return r;
+    },
   },
   { get: (t, k) => (k in t ? t[k] : noop) },
 );
@@ -91,6 +97,7 @@ function render() {
   hud.sig = {};
   hud.renderWave(game);
   hud.renderOwned(game);
+  hud.renderContext(game);
 }
 
 // 场景一：遗物匣三选一（pendingRelic）
@@ -104,11 +111,19 @@ game.phase = 'prep';
 const boss = game.spawnMonster('boss', 300);
 game.dealDamage(boss, 1e9, 'true', 'tower', 0);
 game.events.length = 0;
+// 场景四：专精分支（P3 箭塔未选专精 —— 面板显示二选一，选定后锁定）
+game.gold = 1e7;
+game.phase = 'prep';
+game.build(0, 'arrow');
+const branchTower = game.towerAtSlot(0);
+game.upgrade(branchTower.id, 0);
+game.upgrade(branchTower.id, 0);
+hud.sel = { slot: -1, towerId: branchTower.id };
 
 render();
 
 // 给 e2e 读状态用（开发工具页自己的全局；主页面没有这个）
-window.__hudHarness = { game, hud, render, boss };
+window.__hudHarness = { game, hud, render, boss, branchTower };
 </script>
 </body>
 </html>

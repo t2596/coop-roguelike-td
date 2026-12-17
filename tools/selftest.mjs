@@ -8,7 +8,7 @@ import { Game } from '../src/sim/game.js';
 import { CARDS, CARD_BY_ID, SYNERGIES, SYNERGY_BY_TAG, DIR_ORDER } from '../src/sim/cards.js';
 import {
   HERO, TOWERS, TOWER_ORDER, BASE_TOWER_ORDER, TOWER_UNLOCK, MONSTERS, ECON, WAVES, RARITY, HP_GROWTH, MODES, MODE_ORDER,
-  TAGS, TRAITS, ELITE_TRAIT_POOL, ELITE_TRAIT_COUNT, SUPPORT_LEVEL, TOWER_LV3, MAX_TOWER_LEVEL,
+  TAGS, TRAITS, ELITE_TRAIT_POOL, ELITE_TRAIT_COUNT, SUPPORT_LEVEL, TOWER_LV3, TOWER_BRANCHES, MAX_TOWER_LEVEL,
   TOWER_TIER_MAX, FUSE_TIER,
   TOWER_CARD_COST_MUL, DT, BOSS_ORDER,
   ARROW_BURN, KILLSTREAK, SNOWBALL, SACRIFICE, AFTERIMAGE, OVERLOAD_MUL, COOP, BASE_HP,
@@ -159,7 +159,8 @@ section('塔的融合（同类 / 同等级 / 同主人）');
   ok('结果塔融合层 +1', a.fused === 1, `实际 ${a.fused}`);
   ok('材料塔消失并腾出塔位', g.towers.length === 1 && !g.towerAtSlot(1));
   ok('有效阶位 P = 等级 + 层数 = 3', g.towerTier(a) === 3, `实际 ${g.towerTier(a)}`);
-  ok('Lv2 但有 P3 → 3 级质变提前生效', g.towerLv3Perk(a)?.critChance === TOWER_LV3.arrow.critChance);
+  ok('Lv2 但有 P3 → 专精未选时没有旧固定 T3 效果', g.towerLv3Perk(a) === null && g.towerStats(a).critChance === 0);
+  ok('P3 选择「穿甲」后立即生效', g.pickBranch(a.id, 'pierce').ok && g.towerStats(a).critChance === 0.12);
   near('累计投入 = 两座之和（出售不因融合亏钱）', a.invested, TOWERS.arrow.cost * 2);
   near('出售按累计投入返还', g.sellValue(a), Math.round(TOWERS.arrow.cost * 2 * ECON.sellRefund));
   ok('融合计入 stats.fuses', g.stats.fuses === 1);
@@ -232,7 +233,7 @@ section('塔的融合（同类 / 同等级 / 同主人）');
   g4.build(1, 'support');
   const s1 = g4.towerAtSlot(0);
   g4.fuse(s1.id, g4.towerAtSlot(1).id);
-  near('辅助塔融合到 P3：光环范围 ×1.3', g4.towerStats(s1).range, TOWERS.support.range * 1.3);
+  near('辅助塔融合到 P3 但未选专精：没有旧固定 T3', g4.towerStats(s1).range, TOWERS.support.range);
   near('辅助塔融合后光环取 Lv2 的 40%', g4.towerStats(s1).aura, SUPPORT_LEVEL.aura[1]);
 
   // 联机：只能融自己的塔
@@ -516,7 +517,7 @@ section('大招与自动施放（0.14.0）');
   }
 
   // —— 协议 v4：开关要能被客户端发出来、也要能同步回来 ——
-  ok('协议版本 15', PROTOCOL_VERSION === 15, String(PROTOCOL_VERSION));
+  ok('协议版本 16', PROTOCOL_VERSION === 16, String(PROTOCOL_VERSION));
   ok('setAutoCast 在指令白名单里', COMMANDS.setAutoCast === 1);
   {
     const d = new Game({ seed: 1 });
@@ -712,7 +713,10 @@ section('辅助塔');
   near('1 级每波产金 = 25', st.goldPerWave, SUPPORT_LEVEL.gold[0]);
   ok('辅助塔升级成功', g.upgrade(t.id).ok && g.upgrade(t.id).ok && t.level === 3);
   near('3 级光环 = 28%', g.towerStats(t).aura, SUPPORT_LEVEL.aura[2]);
-  near('3 级光环范围 ×1.3', g.towerStats(t).range, TOWERS.support.range * TOWER_LV3.support.rangeMul);
+  near('P3 未选专精：没有旧的固定光环范围 T3', g.towerStats(t).range, TOWERS.support.range);
+  ok('P3 选择「广域」', g.pickBranch(t.id, 'wide').ok);
+  near('广域：光环范围 ×1.3', g.towerStats(t).range, TOWERS.support.range * 1.3);
+  near('广域：光环攻速 ×0.95', g.towerStats(t).aura, SUPPORT_LEVEL.aura[2] * 0.95);
 
   // 辅助塔自己不吃自己的光环
   ok('辅助塔不吃自己的光环', g.supportAuraAt(t.x, t.y, t) === 0);
@@ -841,7 +845,7 @@ section('新塔解锁（狙击 / 电磁 / 传送陷阱）');
   const gruntHp0 = grunt.hp;
   gs.towerAttack(tw, gs.towerStats(tw), TOWERS.sniper, grunt);
   near('狙击塔对小兵不翻倍', gruntHp0 - grunt.hp, TOWERS.sniper.dmg);
-  // 3 级：穿甲弹无视护甲（重甲兵 60% 护甲）
+  // 3 级专精：旧固定穿甲被替换，先用「处决」验证物理护甲仍生效 + 残血 ×2
   gs.upgrade(tw.id);
   gs.upgrade(tw.id);
   const armored = gs.spawnMonster('armored', 0, 10);
@@ -849,7 +853,12 @@ section('新塔解锁（狙击 / 电磁 / 传送陷阱）');
   armored.y = tw.y;
   const armHp0 = armored.hp;
   gs.towerAttack(tw, gs.towerStats(tw), TOWERS.sniper, armored);
-  near('3 级穿甲弹无视 60% 护甲', armHp0 - armored.hp, TOWERS.sniper.dmg * 2.4);
+  near('P3 未选专精：物理狙击仍受 60% 护甲', armHp0 - armored.hp, TOWERS.sniper.dmg * 2.4 * 0.4);
+  ok('P3 选择「处决」', gs.pickBranch(tw.id, 'execute').ok);
+  armored.hp = armored.maxHp * 0.2;
+  const armHp1 = armored.hp;
+  gs.towerAttack(tw, gs.towerStats(tw), TOWERS.sniper, armored);
+  near('处决：生命低于 25% 时伤害 ×1.85', armHp1 - armored.hp, TOWERS.sniper.dmg * 2.4 * 0.4 * 1.85);
 
   // —— 电磁塔：电弧连锁 4 个 + 瘫痪 ——
   const ge = new Game({ seed: 3 });
@@ -2745,7 +2754,8 @@ section('超阶 / 终极质变');
     const st0 = g.towerStats(a);
     near('Lv1 没有暴击', st0.critChance, 0, 1e-9);
     for (let k = 1; k < 3; k++) g.upgrade(a.id); // → Lv3（P3）
-    near('Lv3（P3）暴击率 20%', g.towerStats(a).critChance, 0.2, 1e-9);
+    near('Lv3（P3）未选专精时暴击率 0', g.towerStats(a).critChance, 0, 1e-9);
+    ok('Lv3（P3）选择穿甲后有 12% 暴击', g.pickBranch(a.id, 'pierce').ok && Math.abs(g.towerStats(a).critChance - 0.12) < 1e-9);
     /**
      * 0.45.0 的修正：超阶 / 终极**额外要求塔等级 ≥ MAX_TOWER_LEVEL**，
      * 否则「Lv3 + 两次融合 = P5」会让 260 金的塔拿到超阶质变。
@@ -3930,6 +3940,386 @@ section('联机：多玩家 / 分路 / 作用域 / 贡献');
   };
   ok('联机同种子同指令 → 结果一致', coopScript(99) === coopScript(99));
   ok('联机不同种子 → 结果不同', coopScript(99) !== coopScript(1234));
+}
+
+// ───────────────────────── 专精分支（0.51.0 · §4.8） ─────────────────────────
+section('塔的专精分支（0.51.0 · §4.8）');
+{
+  const mk = (seed = 1) => {
+    const g = new Game({ seed });
+    g.gold = 1e7;
+    for (const type of ['sniper', 'emp', 'trap']) g.owned[TOWER_UNLOCK[type]] = 1;
+    return g;
+  };
+  const build = (g, type, slot = 0, pid) => {
+    const r = pid == null ? g.build(slot, type) : g.build(slot, type, pid);
+    if (!r.ok) throw new Error(`build ${type}: ${r.reason}`);
+    return pid == null ? g.towerAtSlot(slot) : g.towers.find((x) => x.slot === slot && x.owner === pid);
+  };
+  const toP3 = (g, t) => {
+    g.upgrade(t.id, t.owner ?? 0);
+    g.upgrade(t.id, t.owner ?? 0);
+  };
+  const mon = (g, type, x, y, hp = 1e6) => {
+    const m = g.spawnMonster(type, 100, 1, 0);
+    m.x = x;
+    m.y = y;
+    m.hp = m.maxHp = hp;
+    m.speed = 0;
+    m.dist = 100;
+    return m;
+  };
+
+  ok('8 座基础塔各有两条专精分支', [...BASE_TOWER_ORDER, 'sniper', 'emp', 'trap'].every((t) => TOWER_BRANCHES[t] && Object.keys(TOWER_BRANCHES[t]).length === 2),
+    Object.keys(TOWER_BRANCHES).join(','));
+  ok('配方塔没有专精分支表', ['frostarrow', 'plaguecannon', 'siege', 'superconductor', 'magtrap', 'amplifier'].every((t) => !TOWER_BRANCHES[t]));
+  ok('每条专精都有 id / name / desc', Object.values(TOWER_BRANCHES).every((bs) => Object.values(bs).every((b) => b.id && b.name && b.desc)));
+
+  // —— 选择规则：P3 前不可选、P3 二选一、选定永久锁定 ——
+  {
+    const g = mk();
+    const a = build(g, 'arrow');
+    ok('P3 之前不能选专精', !g.pickBranch(a.id, 'volley').ok);
+    toP3(g, a);
+    ok('未知专精被拒', !g.pickBranch(a.id, 'nope').ok);
+    ok('P3 可以选择专精', g.pickBranch(a.id, 'volley').ok);
+    ok('选定后本局锁定，不能重选', g.pickBranch(a.id, 'pierce').ok === false && a.branch === 'volley');
+    ok('已选专精在 P3 生效', g.towerBranch(a)?.id === 'volley' && g.towerLv3Perk(a) === null);
+    a.level = 1; // 降回 P<3（模拟拆解后的保存态）：专精仍在，但暂不激活
+    a.fused = 1; // P=2
+    ok('P<3 时保存专精但不激活', a.branch === 'volley' && g.towerBranch(a) === null && g.towerStats(a).critChance === 0);
+    a.level = 2; // P=3 自动恢复激活
+    ok('回到 P3 自动恢复专精', g.towerBranch(a)?.id === 'volley');
+  }
+  {
+    const g = mk();
+    const a = build(g, 'arrow');
+    const b = build(g, 'ice', 1);
+    ok('配方融合成功', g.fuse(a.id, b.id).ok);
+    const f = g.towers[0];
+    ok('配方塔没有专精二选一', !g.pickBranch(f.id, 'volley').ok && f.branch === null);
+    f.level = 3;
+    ok('配方塔继续走旧的固定 T3', f.type === 'frostarrow' && g.towerLv3Perk(f)?.slowCap === 0.5);
+  }
+  {
+    // 增幅形态（support 的 crafted）也不能选基础塔专精
+    const g = mk();
+    const a = build(g, 'support');
+    const b = build(g, 'arrow', 1);
+    const c = build(g, 'arrow', 2);
+    ok('增幅形态融合成功', g.fuse(a.id, b.id).ok);
+    ok('增幅形态不能选基础专精', !g.pickBranch(a.id, 'wide').ok && !g.towerHasBranches(a));
+    ok('增幅形态保留旧固定 T3 来源', !!TOWER_LV3[a.type] && a.crafted === 'amplifier');
+  }
+
+  // —— 箭塔：连珠 / 穿甲 ——
+  {
+    const g = mk();
+    const t = build(g, 'arrow');
+    toP3(g, t);
+    g.pickBranch(t.id, 'volley');
+    const st = g.towerStats(t);
+    const a = mon(g, 'grunt', t.x + 10, t.y);
+    const b = mon(g, 'grunt', t.x + 25, t.y);
+    b.dist = 90;
+    const b0 = b.hp;
+    for (let i = 0; i < 3; i++) g.towerAttack(t, st, TOWERS.arrow, a);
+    near('连珠：前 3 次不追加', b0 - b.hp, 0, 1e-6);
+    g.towerAttack(t, st, TOWERS.arrow, a);
+    near('连珠：每第 4 次追加 65% 伤害到不同目标', b0 - b.hp, st.dmg * 0.65, 1e-6);
+    ok('连珠：计数为 4', t.branchCount === 4);
+  }
+  {
+    const g = mk();
+    const t = build(g, 'arrow');
+    toP3(g, t);
+    g.pickBranch(t.id, 'pierce');
+    const st = g.towerStats(t);
+    near('穿甲：12% 暴击、×2', st.critChance, 0.12);
+    near('穿甲：无视 35% 护甲', st.armorPen, 0.35);
+    g.rng.chance = () => false;
+    const armored = mon(g, 'armored', t.x + 10, t.y);
+    const h0 = armored.hp;
+    g.towerAttack(t, st, TOWERS.arrow, armored);
+    near('穿甲：对 60% 护甲造成 61% 伤害', h0 - armored.hp, st.dmg * 0.61, 1e-6);
+    g.rng.chance = () => true; // 强制暴击 + 穿透
+    const p = mon(g, 'grunt', t.x + 10, t.y);
+    const q = mon(g, 'grunt', t.x + 25, t.y);
+    q.dist = 200;
+    const q0 = q.hp;
+    g.towerAttack(t, g.towerStats(t), TOWERS.arrow, p);
+    near('穿甲：暴击额外穿透 1 个目标', q0 - q.hp, st.dmg * 2, 1e-6);
+  }
+
+  // —— 炮塔：集束 / 重炮 ——
+  {
+    const g = mk();
+    const t = build(g, 'cannon');
+    toP3(g, t);
+    g.pickBranch(t.id, 'cluster');
+    const st = g.towerStats(t);
+    near('集束：主爆范围保持基础 60', st.aoe, 60);
+    const target = mon(g, 'grunt', t.x + 20, t.y);
+    const off = st.aoe * 0.9;
+    const ang = -Math.PI / 2 + (t.id || 0) * 0.37;
+    const side = mon(g, 'grunt', target.x + Math.cos(ang) * off, target.y + Math.sin(ang) * off);
+    side.dist = 90;
+    const s0 = side.hp;
+    g.events.length = 0;
+    g.towerAttack(t, st, TOWERS.cannon, target);
+    const booms = g.events.filter((e) => e.t === 'boom' && e.kind === 'shell');
+    ok('集束：一次攻击 1 个主爆 + 3 个次级爆炸', booms.length === 4, `实际 ${booms.length}`);
+    ok('集束：次级爆炸半径为 60%', booms.slice(1).every((e) => Math.abs(e.r - 36) < 1e-6), booms.map((e) => e.r).join(','));
+    near('集束：次级爆炸 45% 伤害（外加主爆命中）', s0 - side.hp, st.dmg * 1.45, 1e-6);
+  }
+  {
+    const g = mk();
+    const t = build(g, 'cannon');
+    toP3(g, t);
+    g.pickBranch(t.id, 'heavy');
+    const st = g.towerStats(t);
+    near('重炮：爆炸范围 +12%', st.aoe, 60 * 1.12);
+    const target = mon(g, 'grunt', t.x + 30, t.y);
+    const inner = mon(g, 'grunt', t.x + 40, t.y);
+    const outer = mon(g, 'grunt', t.x + 80, t.y);
+    outer.dist = 90;
+    const i0 = inner.hp, o0 = outer.hp;
+    g.towerAttack(t, st, TOWERS.cannon, target);
+    near('重炮：中心区域 +15% 伤害', i0 - inner.hp, st.dmg * 1.15, 1e-6);
+    near('重炮：边缘仍按正常伤害', o0 - outer.hp, st.dmg, 1e-6);
+  }
+
+  // —— 冰塔：霜爆 / 碎冰 ——
+  {
+    const g = mk();
+    const t = build(g, 'ice');
+    toP3(g, t);
+    g.pickBranch(t.id, 'frostburst');
+    g.rng.chance = () => true;
+    const st = g.towerStats(t);
+    const a = mon(g, 'grunt', t.x + 10, t.y);
+    const b = mon(g, 'grunt', t.x + 30, t.y);
+    b.dist = 90;
+    g.towerAttack(t, st, TOWERS.ice, a);
+    ok('霜爆：冻结成功并挂上待触发标记', a.stunUntil > g.time && !!a.freezeBurst);
+    const bSlow0 = b.slowUntil || 0;
+    g.triggerFreezeBurst(a);
+    ok('霜爆：冻结结束给 70px 内敌人减速', bSlow0 <= 0 && b.slowUntil > g.time && Math.abs(b.slowFactor - 0.3) < 1e-9 && !a.freezeBurst);
+
+    const g2 = mk();
+    const t2 = build(g2, 'ice');
+    toP3(g2, t2);
+    g2.pickBranch(t2.id, 'frostburst');
+    g2.rng.chance = () => true;
+    const a2 = mon(g2, 'grunt', t2.x + 10, t2.y);
+    const b2 = mon(g2, 'grunt', t2.x + 30, t2.y);
+    b2.dist = 90;
+    g2.towerAttack(t2, g2.towerStats(t2), TOWERS.ice, a2);
+    a2.hp = 1;
+    g2.killMonster(a2, 'tower', 0);
+    ok('霜爆：冻结目标被击杀也触发范围减速', b2.slowUntil > g2.time && Math.abs(b2.slowFactor - 0.3) < 1e-9);
+  }
+  {
+    const g = mk();
+    const t = build(g, 'ice');
+    toP3(g, t);
+    g.pickBranch(t.id, 'shatter');
+    g.rng.chance = () => false;
+    const st = g.towerStats(t);
+    const slowed = mon(g, 'grunt', t.x + 10, t.y);
+    g.applySlow(slowed, 0.4, 2, 0, {});
+    const s0 = slowed.hp;
+    g.towerAttack(t, st, TOWERS.ice, slowed);
+    near('碎冰：对已减速目标 +20% 伤害', s0 - slowed.hp, st.dmg * 1.2, 1e-6);
+    const fresh = mon(g, 'grunt', t.x + 10, t.y);
+    const f0 = fresh.hp;
+    g.towerAttack(t, st, TOWERS.ice, fresh);
+    near('碎冰：对未被控目标正常伤害', f0 - fresh.hp, st.dmg, 1e-6);
+  }
+
+  // —— 毒塔：蔓延 / 蚀甲 ——
+  {
+    const g = mk();
+    const t = build(g, 'poison');
+    toP3(g, t);
+    g.pickBranch(t.id, 'spread');
+    const st = g.towerStats(t);
+    near('蔓延：毒层上限 +1 → 4', st.poisonStacks, 4);
+    const a = mon(g, 'grunt', t.x + 10, t.y);
+    const b = mon(g, 'grunt', t.x + 25, t.y);
+    b.dist = 90;
+    for (let i = 0; i < 4; i++) g.towerAttack(t, st, TOWERS.poison, a);
+    near('蔓延：目标叠到 4 层', a.poisonStacks, 4);
+    g.killMonster(a, 'tower', 0);
+    near('蔓延：击杀时向 90px 内 1 个敌人扩散 2 层毒', b.poisonStacks, 2);
+  }
+  {
+    const g = mk();
+    const t = build(g, 'poison');
+    toP3(g, t);
+    g.pickBranch(t.id, 'corrode');
+    const st = g.towerStats(t);
+    const a = mon(g, 'armored', t.x + 10, t.y);
+    for (let i = 0; i < 3; i++) g.towerAttack(t, st, TOWERS.poison, a);
+    ok('蚀甲：叠到 3 层毒后获得蚀甲标记', a.poisonStacks === 3 && Math.abs(a.corrodePerStack - 0.06) < 1e-9);
+    near('蚀甲：3 层使 60% 护甲降到 49.2%，物理伤害 50.8', g.dealDamage(a, 100, 'phys', 'tower', 0, { mods: {} }), 50.8, 1e-6);
+    const e = mon(g, 'elite', t.x + 10, t.y);
+    for (let i = 0; i < 3; i++) g.towerAttack(t, st, TOWERS.poison, e);
+    // 精英：0.3 × (1 − 0.06×3×0.5) = 0.273 → 72.7
+    near('蚀甲：精英减半（护甲 30% → 27.3%）', g.dealDamage(e, 100, 'phys', 'tower', 0, { mods: {} }), 72.7, 1e-6);
+  }
+
+  // —— 辅助塔：广域 / 强能 ——
+  for (const [branch, auraMul, rangeMul] of [['wide', 0.95, 1.3], ['focus', 1.1, 0.9]]) {
+    const g = mk();
+    const t = build(g, 'support');
+    toP3(g, t);
+    g.pickBranch(t.id, branch);
+    const st = g.towerStats(t);
+    near(`辅助专精 ${branch}：光环倍率`, st.aura, SUPPORT_LEVEL.aura[2] * auraMul, 1e-9);
+    near(`辅助专精 ${branch}：范围倍率`, st.range, TOWERS.support.range * rangeMul, 1e-9);
+  }
+
+  // —— 狙击塔：处决（旧测试已测）/ 标记 ——
+  {
+    const g = mk();
+    const t = build(g, 'sniper');
+    toP3(g, t);
+    g.pickBranch(t.id, 'mark');
+    const st = g.towerStats(t);
+    const a = mon(g, 'grunt', t.x + 10, t.y);
+    g.towerAttack(t, st, TOWERS.sniper, a);
+    ok('标记：命中后标记 4 秒', a.markUntil > g.time + 3.9 && Math.abs(a.markBonus - 0.07) < 1e-9);
+    near('标记：全队伤害 +7%', g.dealDamage(a, 100, 'true', 'tower', 0, { mods: {} }), 107, 1e-6);
+  }
+
+  // —— 电磁塔：连锁 / 过载 ——
+  {
+    const g = mk();
+    const t = build(g, 'emp');
+    toP3(g, t);
+    g.pickBranch(t.id, 'chain');
+    const st = g.towerStats(t);
+    const ms = [];
+    for (let i = 0; i < 6; i++) ms.push(mon(g, 'grunt', t.x + 10 + i * 8, t.y));
+    g.towerAttack(t, st, TOWERS.emp, ms[0]);
+    ok('连锁：电弧一次命中 6 个目标', ms.filter((m) => m.stunUntil > g.time).length === 6, `st.chain=${st.chain}`);
+  }
+  {
+    const g = mk();
+    const t = build(g, 'emp');
+    toP3(g, t);
+    g.pickBranch(t.id, 'overload');
+    const st = g.towerStats(t);
+    const a = mon(g, 'grunt', t.x + 10, t.y);
+    const b = mon(g, 'grunt', t.x + 25, t.y);
+    g.applySlow(a, 0.4, 1, 0, {}); // 被控但未瘫痪
+    const a0 = a.hp, b0 = b.hp;
+    g.towerAttack(t, st, TOWERS.emp, a);
+    near('过载：对已瘫痪 / 被控目标伤害 +25%', a0 - a.hp, st.dmg * 1.25, 1e-6);
+    near('过载：对未被控目标正常伤害', b0 - b.hp, st.dmg, 1e-6);
+    near('过载：瘫痪时间 +0.1 秒', a.stunUntil - g.time, 0.4, 1e-6);
+  }
+
+  // —— 传送陷阱：远送 / 回充 ——
+  for (const [branch, pushMul, rechargeMul] of [['farpush', 1.25, 1.05], ['recycle', 0.85, 0.82]]) {
+    const g = mk();
+    const t = build(g, 'trap');
+    toP3(g, t);
+    g.pickBranch(t.id, branch);
+    const st = g.towerStats(t);
+    const basePush = 0.12 * (1 + 0.15 * 2);
+    near(`陷阱 ${branch}：推回距离`, st.push, basePush * pushMul, 1e-9);
+    near(`陷阱 ${branch}：充能时间`, st.recharge, 15 * rechargeMul, 1e-9);
+    const m = g.spawnMonster('grunt', 0, 1, 0);
+    m.dist = g.map.lanes[0].pathLen * 0.5;
+    m.x = t.x + 10;
+    m.y = t.y;
+    const d0 = m.dist;
+    ok(`陷阱 ${branch}：实际推回生效`, g.fireTrap(t, st) === true);
+    near(`陷阱 ${branch}：推回路径长度`, d0 - m.dist, g.map.lanes[0].pathLen * st.push, 1e-3);
+  }
+
+  // —— 同类融合 / 拆解：保留目标塔专精；材料塔专精丢失，拆解不恢复材料 ——
+  {
+    const g = mk();
+    const a = build(g, 'arrow', 0);
+    const b = build(g, 'arrow', 1);
+    toP3(g, a);
+    toP3(g, b);
+    ok('同类融合前各自选不同专精', g.pickBranch(a.id, 'volley').ok && g.pickBranch(b.id, 'pierce').ok);
+    ok('同类融合成功', g.fuse(a.id, b.id).ok);
+    ok('同类融合保留目标塔专精，材料塔专精消失', a.branch === 'volley' && b.dead !== true && g.towers.length === 1);
+    ok('同类拆解成功', g.dismantle(a.id).ok);
+    ok('同类拆解拆出两座', g.towers.length === 2);
+    ok('同类拆解两座都保留目标塔专精', g.towers.every((t) => t.branch === 'volley') && g.towers.every((t) => g.towerBranch(t)?.id === 'volley'));
+    ok('拆解后不能重选', g.towers.every((t) => !g.pickBranch(t.id, 'pierce').ok));
+  }
+
+  // —— 配方融合 / 拆解：基础阶段 branch=null；recipeSources 记录并在拆解时还原双方原专精 ——
+  {
+    const g = mk();
+    const a = build(g, 'arrow', 0);
+    const b = build(g, 'ice', 1);
+    toP3(g, a);
+    toP3(g, b);
+    ok('配方融合前选专精', g.pickBranch(a.id, 'pierce').ok && g.pickBranch(b.id, 'shatter').ok);
+    ok('配方融合成功', g.fuse(a.id, b.id).ok);
+    const f = g.towerAtSlot(0);
+    ok('基础阶段配方塔 branch=null', f.type === 'frostarrow' && f.crafted && f.branch === null);
+    ok('配方塔记录双方源塔快照', Array.isArray(f.recipeSources) && f.recipeSources.length === 2 &&
+      f.recipeSources[0].type === 'arrow' && f.recipeSources[0].branch === 'pierce' &&
+      f.recipeSources[1].type === 'ice' && f.recipeSources[1].branch === 'shatter' &&
+      f.recipeSources.every((s) => s.level === 3 && s.fused === 0));
+    ok('源专精暂不在配方塔生效', g.towerHasBranches(f) === false && g.towerLv3Perk(f)?.slowCap === 0.5);
+    ok('没有「回炉」不能拆配方塔', !g.dismantle(f.id).ok);
+    g.players[0].owned.refold = 1;
+    ok('有「回炉」可以拆配方塔', g.dismantle(f.id).ok);
+    const arrow = g.towers.find((t) => t.type === 'arrow');
+    const ice = g.towers.find((t) => t.type === 'ice');
+    ok('配方拆解还原两座源塔的等级与融合层数', arrow && ice && arrow.level === 3 && ice.level === 3 && arrow.fused === 0 && ice.fused === 0);
+    ok('配方拆解还原两座源塔各自原来的专精', arrow?.branch === 'pierce' && ice?.branch === 'shatter' &&
+      g.towerBranch(arrow)?.id === 'pierce' && g.towerBranch(ice)?.id === 'shatter');
+  }
+
+  // —— 跨人配方融合：记录双方原专精，拆解由拥有者还原（帮助者的专精也回来） ——
+  {
+    const g = new Game({ seed: 2, players: ['A', 'B'], map: 'coop2' });
+    g.gold = 1e7;
+    const a = build(g, 'arrow', g.map.slots[0].id, 0);
+    const b = build(g, 'ice', g.map.slots[1].id, 1);
+    toP3(g, a);
+    toP3(g, b);
+    g.pickBranch(a.id, 'pierce');
+    g.pickBranch(b.id, 'shatter', 1);
+    ok('跨人配方请求成功', g.requestFuse(a.id, b.id, 0).ok);
+    const req = g.fuseReq[g.fuseReq.length - 1];
+    ok('帮助者接受请求', g.respondFuse(req.id, 1, 1).ok);
+    const f = g.towers.find((t) => t.type === 'frostarrow');
+    ok('跨人配方结果归发起者且 branch=null', f && f.owner === 0 && f.crafted && f.branch === null && f.crossFrom === 1);
+    ok('跨人配方记录帮助者原专精', f?.recipeSources?.[1]?.branch === 'shatter' && f?.recipeSources?.[1]?.type === 'ice');
+    g.players[0].owned.refold = 1;
+    ok('跨人配方拆解成功', f && g.dismantle(f.id).ok);
+    ok('跨人配方拆解还原双方原专精', g.towers.some((t) => t.type === 'ice' && t.branch === 'shatter') &&
+      g.towers.some((t) => t.type === 'arrow' && t.branch === 'pierce'));
+  }
+
+  // —— 协议：pickBranch 白名单 + 快照带 branch / recipeSources ——
+  {
+    ok('pickBranch 在指令白名单里', COMMANDS.pickBranch === 2);
+    const g = mk();
+    const a = build(g, 'arrow');
+    const b = build(g, 'ice', 1);
+    toP3(g, a);
+    toP3(g, b);
+    g.pickBranch(a.id, 'pierce');
+    g.pickBranch(b.id, 'shatter');
+    g.fuse(a.id, b.id);
+    // 只验证 buildSnapshot 的输出字段；副本应用路径由 nettest 走真实 WebSocket 覆盖
+    const snap = buildSnapshot(g);
+    ok('快照塔带 branch 字段', 'branch' in snap.towers[0] && snap.towers[0].branch === null);
+    ok('快照塔带 recipeSources 字段', Array.isArray(snap.towers[0].recipeSources) && snap.towers[0].recipeSources.length === 2);
+  }
 }
 
 // ───────────────────────── 汇总 ─────────────────────────

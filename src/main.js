@@ -445,6 +445,11 @@ const actions = {
     dispatch('dismantle', [id]);
   },
 
+  /** 选择专精分支（0.51.0 · §4.8）：P≥3 的己方基础塔二选一，选定后本局锁定 */
+  pickBranch(towerId, branchId) {
+    dispatch('pickBranch', [towerId, branchId]);
+  },
+
   /** 跨人融合（0.45.0 · §4.7 末）：向队友发起请求 / 回应请求 */
   requestFuse(mine, theirs) {
     dispatch('requestFuse', [mine, theirs]);
